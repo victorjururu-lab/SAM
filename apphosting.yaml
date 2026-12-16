@@ -64,11 +64,10 @@ env:
   #   availability: [RUNTIME]
 
   # Chave gratuita da Groq compartilhada para TODOS os usuários (armazenada no Secret Manager do Firebase).
-  # Para ativar, crie o segredo rodando: firebase apphosting:secrets:set GROQ_API_KEY
-  # e depois descomente as 3 linhas abaixo:
-  # - variable: GROQ_API_KEY
-  #   secret: GROQ_API_KEY
-  #   availability: [RUNTIME]
+  - variable: GROQ_API_KEY
+    secret: GROQ_API_KEY
+    availability:
+      - RUNTIME
 
   # Opcional: chave da API do Gemini armazenada com segurança no Secret Manager
   # (crie rodando: firebase apphosting:secrets:set GOOGLE_GENERATIVE_AI_API_KEY)
