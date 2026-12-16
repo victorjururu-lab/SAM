@@ -487,7 +487,7 @@ export function AiSettingsDrawer({
             onChange={(e) => setChatModel(e.target.value)}
             placeholder={
               provider === "google"
-                ? "gemini-2.5-flash"
+                ? "gemini-3.5-flash-lite"
                 : provider === "openai"
                   ? "gpt-4o"
                   : provider === "anthropic"

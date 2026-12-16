@@ -627,7 +627,7 @@ export function AiAgentSidePanel({
 
       const resolvedEngineLabel =
         data.usedProvider === "google"
-          ? data.modelId || "Gemini 2.5 Flash"
+          ? data.modelId || "Gemini 3.5 Flash Lite"
           : data.usedProvider === "openai"
             ? data.modelId || "ChatGPT"
             : data.usedProvider === "anthropic"

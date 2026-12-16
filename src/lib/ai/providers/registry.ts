@@ -51,8 +51,8 @@ export function getSamLanguageModel(
   }
 
   const google = createGoogleGenerativeAI({ apiKey: cfg.apiKey ?? undefined });
-  // gemini-2.5-flash oferece altíssima qualidade, janela de 1M tokens e cota gratuita muito estável
-  const modelId = pick("gemini-2.5-flash", "gemini-2.5-flash");
+  // gemini-3.5-flash-lite é o modelo gratuito atual recomendado pelo Google AI Studio
+  const modelId = pick("gemini-3.5-flash-lite", "gemini-3.5-flash-lite");
   return { provider: "google", modelId, model: google(modelId) };
 }
 
