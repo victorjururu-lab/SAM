@@ -20,6 +20,7 @@ import {
   LocateFixed,
   Minus,
   MousePointer2,
+  Move,
   Palette,
   Pencil,
   Plus,
@@ -328,6 +329,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const [editingFocusTarget, setEditingFocusTarget] = useState<"title" | "body">("body");
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const [draftConn, setDraftConn] = useState<DraftConnection | null>(null);
+  const [tapConnectFrom, setTapConnectFrom] = useState<{
+    nodeId: string;
+    side: CanvasAnchorSide;
+    color: CanvasColorKey;
+  } | null>(null);
   const [isPanning, setIsPanning] = useState(false);
 
   // Popovers da barra de seleção e do dock inferior
@@ -425,6 +431,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
       if (e.key === "Escape") {
         setEditingNodeId(null);
+        setTapConnectFrom(null);
         setColorPickerOpen(false);
         setAlignMenuOpen(false);
         setTextMenuOpen(false);
@@ -617,6 +624,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
       const t = e.touches[0];
       setEditingNodeId(null);
+      setTapConnectFrom(null);
       setColorPickerOpen(false);
       setAlignMenuOpen(false);
       setTextMenuOpen(false);
@@ -714,8 +722,69 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     }
   };
 
+  // Helper compartilhado para arrastar um conjunto de nós selecionados (usado no desktop e na alça "Mover" mobile)
+  const beginDraggingSelection = (
+    activeSelection: string[],
+    startClientX: number,
+    startClientY: number,
+    minThreshold = 2.5
+  ) => {
+    const idsToMove = new Set<string>(activeSelection);
+    for (const id of activeSelection) {
+      const n = board.nodes.find((x) => x.id === id);
+      if (n && n.type === "GROUP_CARD") {
+        board.nodes.forEach((other) => {
+          if (
+            other.id !== n.id &&
+            other.x >= n.x - 10 &&
+            other.y >= n.y - 10 &&
+            other.x + other.width <= n.x + n.width + 10 &&
+            other.y + other.height <= n.y + n.height + 10
+          ) {
+            idsToMove.add(other.id);
+          }
+        });
+      }
+    }
+
+    const initialPositions = board.nodes
+      .filter((n) => idsToMove.has(n.id))
+      .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+
+    let hasMoved = minThreshold <= 0;
+
+    const onMove = (ev: PointerEvent) => {
+      if (pinchStateRef.current) return;
+      const dx = (ev.clientX - startClientX) / zoomRef.current;
+      const dy = (ev.clientY - startClientY) / zoomRef.current;
+      if (!hasMoved && Math.hypot(dx, dy) > minThreshold) {
+        hasMoved = true;
+      }
+      if (!hasMoved) return;
+
+      updateCanvasNodesBatch(
+        page.id,
+        initialPositions.map((p) => ({
+          id: p.id,
+          patch: { x: Math.round(p.x + dx), y: Math.round(p.y + dy) },
+        }))
+      );
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
   // =========================================================================
   // MOVER CARTÃO (OU MÚLTIPLOS CARTÕES SELECIONADOS / CONTEÚDO DE UM GRUPO)
+  // No PC: 1 clique + arrastar no cartão move; 2 cliques edita.
+  // No Celular: 1 toque seleciona e exibe o botão "Mover" dedicado (evita mover sem querer); 2 toques edita.
   // =========================================================================
   const startDragNodes = (
     clickedNode: SamCanvasNode,
@@ -727,6 +796,25 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     if (editingNodeId === clickedNode.id) return;
 
     e.stopPropagation();
+
+    // Se o usuário tocou em um ponto de extremidade no celular e agora tocou na nota de destino, cria a seta!
+    if (tapConnectFrom) {
+      if (tapConnectFrom.nodeId !== clickedNode.id && clickedNode.type !== "GROUP_CARD") {
+        const pt = screenToWorld(e.clientX, e.clientY);
+        const targetSide = closestSideToPoint(clickedNode, pt);
+        addCanvasEdge(
+          page.id,
+          tapConnectFrom.nodeId,
+          clickedNode.id,
+          tapConnectFrom.color,
+          "",
+          tapConnectFrom.side,
+          targetSide
+        );
+      }
+      setTapConnectFrom(null);
+      return;
+    }
 
     // Duplo toque rápido no celular entra em edição do cartão de texto
     if (e.pointerType === "touch") {
@@ -763,58 +851,24 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setSelectedIds(activeSelection);
     }
 
-    // Se o usuário clicou em um Grupo, move também todos os cartões que estão dentro dele!
-    const idsToMove = new Set<string>(activeSelection);
-    for (const id of activeSelection) {
-      const n = board.nodes.find((x) => x.id === id);
-      if (n && n.type === "GROUP_CARD") {
-        board.nodes.forEach((other) => {
-          if (
-            other.id !== n.id &&
-            other.x >= n.x - 10 &&
-            other.y >= n.y - 10 &&
-            other.x + other.width <= n.x + n.width + 10 &&
-            other.y + other.height <= n.y + n.height + 10
-          ) {
-            idsToMove.add(other.id);
-          }
-        });
-      }
+    // No celular/touch, tocar na nota apenas seleciona e mostra o botão "Mover" dedicado (arraste explícito)
+    if (e.pointerType === "touch") {
+      return;
     }
 
-    const startClientX = e.clientX;
-    const startClientY = e.clientY;
-    const initialPositions = board.nodes
-      .filter((n) => idsToMove.has(n.id))
-      .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+    beginDraggingSelection(activeSelection, e.clientX, e.clientY, 2.5);
+  };
 
-    let hasMoved = false;
-
-    const onMove = (ev: PointerEvent) => {
-      const dx = (ev.clientX - startClientX) / zoomRef.current;
-      const dy = (ev.clientY - startClientY) / zoomRef.current;
-      if (!hasMoved && Math.hypot(dx, dy) > 2.5) {
-        hasMoved = true;
-      }
-      if (!hasMoved) return;
-
-      updateCanvasNodesBatch(
-        page.id,
-        initialPositions.map((p) => ({
-          id: p.id,
-          patch: { x: Math.round(p.x + dx), y: Math.round(p.y + dy) },
-        }))
-      );
-    };
-
-    const onUp = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", onUp);
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", onUp);
+  // Arraste direto pelo botão "Mover" (mobile) — funciona para 1 nota ou várias selecionadas!
+  const startMobileMoveHandle = (
+    nodeIdsToMove: string[],
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setColorPickerOpen(false);
+    setAlignMenuOpen(false);
+    beginDraggingSelection(nodeIdsToMove, e.clientX, e.clientY, 0);
   };
 
   // =========================================================================
@@ -864,6 +918,10 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     };
 
     const onUp = () => {
+      const dragDist = Math.hypot(
+        latest.currentPoint.x - latest.startPoint.x,
+        latest.currentPoint.y - latest.startPoint.y
+      );
       if (latest.hoverTargetId) {
         addCanvasEdge(
           page.id,
@@ -874,6 +932,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           latest.fromSide,
           latest.hoverTargetSide ?? undefined
         );
+        setTapConnectFrom(null);
+      } else if (dragDist < 12) {
+        // Se apenas tocou no ponto (ótimo no celular!), permite tocar na nota de destino para conectar
+        setTapConnectFrom({
+          nodeId: fromNode.id,
+          side: fromSide,
+          color: fromNode.color === "default" ? "default" : fromNode.color,
+        });
       }
       setDraftConn(null);
       window.removeEventListener("pointermove", onMove);
@@ -1138,33 +1204,35 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         data-canvas-ui
         className="absolute top-3 right-3 z-20 flex items-center gap-1 px-2 py-1 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs text-xs"
       >
-        {/* Alternador de toque com 1 dedo para celular/tablet */}
+        {/* Alternador de toque com 1 dedo para celular/tablet (Mover quadro vs Selecionar área) */}
         <div className="flex md:hidden items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5 mr-1">
           <button
             type="button"
             onClick={() => setMobileTouchTool("PAN")}
             className={cn(
-              "p-1 rounded-xs transition-colors",
+              "px-1.5 py-1 rounded-xs transition-colors flex items-center gap-1 text-[10px] font-medium",
               mobileTouchTool === "PAN"
                 ? "bg-sam-accent text-sam-accent-fg"
                 : "text-sam-ink-muted"
             )}
             title="Arrastar quadro com 1 dedo"
           >
-            <Hand className="w-3.5 h-3.5" />
+            <Hand className="w-3 h-3" />
+            <span>Quadro</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileTouchTool("SELECT")}
             className={cn(
-              "p-1 rounded-xs transition-colors",
+              "px-1.5 py-1 rounded-xs transition-colors flex items-center gap-1 text-[10px] font-medium",
               mobileTouchTool === "SELECT"
                 ? "bg-sam-accent text-sam-accent-fg"
                 : "text-sam-ink-muted"
             )}
-            title="Selecionar área com 1 dedo"
+            title="Arrastar para selecionar várias notas"
           >
-            <MousePointer2 className="w-3.5 h-3.5" />
+            <MousePointer2 className="w-3 h-3" />
+            <span>Área</span>
           </button>
         </div>
 
@@ -1207,6 +1275,25 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           <LocateFixed className="w-3.5 h-3.5" />
         </button>
       </div>
+
+      {/* Aviso de conexão por toque (mobile) */}
+      {tapConnectFrom && (
+        <div
+          data-canvas-ui
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sam-accent text-sam-accent-fg text-[11px] font-medium shadow-sam-float max-w-[92vw]"
+        >
+          <span className="truncate">
+            Toque em outra nota para conectar com seta
+          </span>
+          <button
+            type="button"
+            onClick={() => setTapConnectFrom(null)}
+            className="underline shrink-0 text-[10px] opacity-90"
+          >
+            Cancelar
+          </button>
+        </div>
+      )}
 
       {/* Camada Transformada (Pan + Zoom) */}
       <div
@@ -1377,7 +1464,31 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           />
         )}
 
-        {/* Barra Flutuante de Ações sobre 1 ou mais notas selecionadas (na ordem exata do print!) */}
+        {/* Botão dedicado "Mover" no celular ao tocar/selecionar 1 ou mais notas! */}
+        {selectionBounds && !editingNodeId && !marquee && !draftConn && (
+          <button
+            type="button"
+            data-canvas-ui
+            onPointerDown={(e) => startMobileMoveHandle(selectedIds, e)}
+            style={{
+              left: `${selectionBounds.x + selectionBounds.width / 2}px`,
+              top: `${selectionBounds.y - 44}px`,
+              transform: `translateX(-50%) scale(${1 / zoom})`,
+              transformOrigin: "bottom center",
+            }}
+            className="flex md:hidden pointer-events-auto absolute z-40 items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-accent text-sam-accent-fg text-xs font-semibold shadow-sam-float touch-none active:scale-95"
+            title="Segure e arraste para mover"
+          >
+            <Move className="w-3.5 h-3.5" />
+            <span>
+              {selectedNodes.length > 1
+                ? `Mover (${selectedNodes.length})`
+                : "Mover"}
+            </span>
+          </button>
+        )}
+
+        {/* Barra Flutuante de Ações (Desktop: posicionada acima da seleção na ordem exata do print!) */}
         {selectionBounds && !editingNodeId && !marquee && !draftConn && (
           <div
             data-canvas-ui
@@ -1389,7 +1500,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             }}
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
-            className="pointer-events-auto absolute z-40 flex flex-col items-center gap-1.5"
+            className="hidden md:flex pointer-events-auto absolute z-40 flex-col items-center gap-1.5"
           >
             {/* Submenu de cores (quando clicar no pincel/paleta) */}
             {colorPickerOpen && (
@@ -1662,37 +1773,45 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 isEditing ? "cursor-text" : "cursor-grab active:cursor-grabbing"
               )}
             >
-              {/* 4 Pontos de Conexão nas Extremidades (aparecem no hover ou ao selecionar!) */}
+              {/* 4 Pontos de Conexão nas Extremidades (aparecem no hover ou ao selecionar; maiores no celular!) */}
               {!isEditing &&
                 ANCHOR_SIDES.map((side) => {
                   const posClass =
                     side === "top"
-                      ? "-top-2 left-1/2 -translate-x-1/2"
+                      ? "-top-2.5 md:-top-2 left-1/2 -translate-x-1/2"
                       : side === "right"
-                        ? "-right-2 top-1/2 -translate-y-1/2"
+                        ? "-right-2.5 md:-right-2 top-1/2 -translate-y-1/2"
                         : side === "bottom"
-                          ? "-bottom-2 left-1/2 -translate-x-1/2"
-                          : "-left-2 top-1/2 -translate-y-1/2";
+                          ? "-bottom-2.5 md:-bottom-2 left-1/2 -translate-x-1/2"
+                          : "-left-2.5 md:-left-2 top-1/2 -translate-y-1/2";
                   const isHoveredTargetDot =
                     draftConn?.hoverTargetId === node.id &&
                     draftConn?.hoverTargetSide === side;
+                  const isTapSourceDot =
+                    tapConnectFrom?.nodeId === node.id &&
+                    tapConnectFrom?.side === side;
 
                   return (
                     <button
                       key={side}
                       type="button"
                       onPointerDown={(e) => startDragConnection(node, side, e)}
-                      title="Arraste até outra nota para conectar com seta"
+                      title="Arraste (ou toque no celular) para conectar com seta"
                       style={{
                         backgroundColor:
-                          isHoveredTargetDot || node.color === "default"
+                          isHoveredTargetDot ||
+                          isTapSourceDot ||
+                          node.color === "default"
                             ? "hsl(var(--sam-accent))"
                             : palette.dot,
                       }}
                       className={cn(
-                        "absolute z-30 w-3.5 h-3.5 rounded-full border-2 border-sam-elevated shadow-xs transition-all cursor-crosshair",
+                        "absolute z-30 w-5 h-5 md:w-3.5 md:h-3.5 rounded-full border-2 border-sam-elevated shadow-xs transition-all cursor-crosshair touch-none",
                         posClass,
-                        isSelected || isHoveredTargetDot || isDropTarget
+                        isSelected ||
+                          isHoveredTargetDot ||
+                          isTapSourceDot ||
+                          isDropTarget
                           ? "opacity-100 scale-105"
                           : "opacity-0 group-hover/card:opacity-100 hover:scale-125"
                       )}
@@ -1863,10 +1982,15 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 )}
               </div>
 
-              {/* Alça discreta de redimensionamento no canto inferior direito */}
+              {/* Alça discreta de redimensionamento no canto inferior direito (maior no celular quando selecionada) */}
               <div
                 onPointerDown={(e) => startResizeNode(node, e)}
-                className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize rounded-tl opacity-0 group-hover/card:opacity-70 hover:!opacity-100 bg-sam-borderStrong/60 hover:bg-sam-accent transition-opacity"
+                className={cn(
+                  "absolute right-0 bottom-0 cursor-nwse-resize rounded-tl bg-sam-borderStrong/70 hover:bg-sam-accent transition-opacity touch-none",
+                  isSelected
+                    ? "w-6 h-6 md:w-3.5 md:h-3.5 opacity-80"
+                    : "w-3.5 h-3.5 opacity-0 group-hover/card:opacity-70 hover:!opacity-100"
+                )}
               />
             </div>
           );
@@ -1885,6 +2009,149 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           />
         )}
       </div>
+
+      {/* ================================================================
+          BARRA DE AÇÕES MOBILE (fixa acima do dock inferior para nunca sair da tela do celular!)
+         ================================================================ */}
+      {selectionBounds && !editingNodeId && !marquee && !draftConn && (
+        <div
+          data-canvas-ui
+          onPointerDown={(e) => e.stopPropagation()}
+          className="flex md:hidden absolute bottom-16 left-1/2 -translate-x-1/2 z-30 flex-col items-center gap-1.5 max-w-[94vw]"
+        >
+          {colorPickerOpen && (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float">
+              {ALL_COLORS.map((ck) => (
+                <button
+                  key={ck}
+                  type="button"
+                  onClick={() => {
+                    updateCanvasNodesBatch(
+                      page.id,
+                      selectedNodes.map((n) => ({
+                        id: n.id,
+                        patch: { color: ck },
+                      }))
+                    );
+                    setColorPickerOpen(false);
+                  }}
+                  style={{ backgroundColor: CARD_COLOR_STYLES[ck].dot }}
+                  className="w-6 h-6 rounded-full border border-white/25"
+                  title={CARD_COLOR_STYLES[ck].label}
+                />
+              ))}
+            </div>
+          )}
+
+          {alignMenuOpen && selectedNodes.length >= 2 && (
+            <div className="flex items-center flex-wrap justify-center gap-1 px-2 py-1.5 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float text-sam-ink-secondary">
+              <ToolbarIconBtn
+                icon={<AlignStartVertical className="w-4 h-4" />}
+                title="Alinhar à esquerda"
+                onClick={() => handleAlignSelected("LEFT")}
+              />
+              <ToolbarIconBtn
+                icon={<AlignCenterVertical className="w-4 h-4" />}
+                title="Centralizar horizontalmente"
+                onClick={() => handleAlignSelected("CENTER_X")}
+              />
+              <ToolbarIconBtn
+                icon={<AlignEndVertical className="w-4 h-4" />}
+                title="Alinhar à direita"
+                onClick={() => handleAlignSelected("RIGHT")}
+              />
+              <ToolbarIconBtn
+                icon={<AlignStartHorizontal className="w-4 h-4" />}
+                title="Alinhar no topo"
+                onClick={() => handleAlignSelected("TOP")}
+              />
+              <ToolbarIconBtn
+                icon={<AlignCenterHorizontal className="w-4 h-4" />}
+                title="Centralizar verticalmente"
+                onClick={() => handleAlignSelected("CENTER_Y")}
+              />
+              <ToolbarIconBtn
+                icon={<AlignEndHorizontal className="w-4 h-4" />}
+                title="Alinhar embaixo"
+                onClick={() => handleAlignSelected("BOTTOM")}
+              />
+              {selectedNodes.length >= 3 && (
+                <>
+                  <ToolbarIconBtn
+                    icon={<AlignHorizontalSpaceAround className="w-4 h-4" />}
+                    title="Distribuir horizontalmente"
+                    onClick={() => handleAlignSelected("DIST_X")}
+                  />
+                  <ToolbarIconBtn
+                    icon={<AlignVerticalSpaceAround className="w-4 h-4" />}
+                    title="Distribuir verticalmente"
+                    onClick={() => handleAlignSelected("DIST_Y")}
+                  />
+                </>
+              )}
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 px-2 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-sam-ink-secondary">
+            <ToolbarIconBtn
+              icon={<Trash2 className="w-4 h-4" />}
+              title="Apagar"
+              danger
+              onClick={() => {
+                deleteCanvasNodes(page.id, selectedIds);
+                setSelectedIds([]);
+              }}
+            />
+            <ToolbarIconBtn
+              icon={<Palette className="w-4 h-4" />}
+              title="Cor"
+              active={colorPickerOpen}
+              onClick={() => {
+                setAlignMenuOpen(false);
+                setColorPickerOpen((v) => !v);
+              }}
+            />
+            <ToolbarIconBtn
+              icon={<ScanSearch className="w-4 h-4" />}
+              title="Ampliar na seleção"
+              onClick={() => zoomToNodes(selectedNodes)}
+            />
+            <ToolbarIconBtn
+              icon={<Group className="w-4 h-4" />}
+              title="Criar grupo"
+              onClick={handleCreateGroupFromSelection}
+            />
+            {selectedNodes.length >= 2 && (
+              <ToolbarIconBtn
+                icon={<AlignStartVertical className="w-4 h-4" />}
+                title="Alinhar"
+                active={alignMenuOpen}
+                onClick={() => {
+                  setColorPickerOpen(false);
+                  setAlignMenuOpen((v) => !v);
+                }}
+              />
+            )}
+            {selectedNodes.length === 1 &&
+              (selectedNodes[0].type === "TEXT_CARD" ||
+                selectedNodes[0].type === "GROUP_CARD") && (
+                <>
+                  <span className="w-px h-4 bg-sam-border mx-0.5" />
+                  <ToolbarIconBtn
+                    icon={<Pencil className="w-4 h-4" />}
+                    title="Editar texto"
+                    onClick={() => {
+                      setEditingNodeId(selectedNodes[0].id);
+                      setEditingFocusTarget(
+                        selectedNodes[0].type === "GROUP_CARD" ? "title" : "body"
+                      );
+                    }}
+                  />
+                </>
+              )}
+          </div>
+        </div>
+      )}
 
       {/* ================================================================
           DOCK INFERIOR DE CRIAÇÃO (Caixa de Texto Padrão vs Com Título, Nota, Imagem, PDF, Site)
