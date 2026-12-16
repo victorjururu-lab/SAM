@@ -20,10 +20,13 @@ const GROQ_CACHE_TTL_MS = 30 * 60 * 1000;
  */
 export async function discoverBestGroqChatModel(
   apiKey: string,
-  preferFast = false
+  preferFast = false,
+  excludeIds: string[] = []
 ): Promise<string | null> {
+  const excluded = new Set(excludeIds.map((x) => x.toLowerCase()));
   if (
     !preferFast &&
+    excluded.size === 0 &&
     cachedGroqAutoModel &&
     Date.now() - cachedGroqAutoModel.ts < GROQ_CACHE_TTL_MS
   ) {
@@ -44,6 +47,7 @@ export async function discoverBestGroqChatModel(
       .map((m) => m.id)
       .filter(
         (id) =>
+          !excluded.has(id.toLowerCase()) &&
           !/whisper|tts|orpheus|guard|safeguard|prompt-guard|embed|moderation|distil-whisper|playai/i.test(
             id
           )
@@ -73,7 +77,7 @@ export async function discoverBestGroqChatModel(
     for (const pattern of preferredOrder) {
       const hit = allIds.find((id) => pattern.test(id));
       if (hit) {
-        if (!preferFast) {
+        if (!preferFast && excluded.size === 0) {
           cachedGroqAutoModel = { id: hit, ts: Date.now() };
         }
         return hit;
@@ -81,7 +85,7 @@ export async function discoverBestGroqChatModel(
     }
 
     const fallback = allIds[0];
-    if (!preferFast) {
+    if (!preferFast && excluded.size === 0) {
       cachedGroqAutoModel = { id: fallback, ts: Date.now() };
     }
     return fallback;

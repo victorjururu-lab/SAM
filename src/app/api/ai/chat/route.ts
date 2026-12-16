@@ -174,17 +174,22 @@ export async function POST(request: Request) {
           uid: user.uid,
         });
 
+        const isGroqProvider = provider === "groq";
         const activePage = payload.pages.find((p) => p.id === payload.activePageId);
         const activeNotePreview = activePage
-          ? `NOTA/QUADRO ABERTO AGORA: "${activePage.title}"\n${getPageMarkdown(payload, activePage.id, 4000)}`
+          ? `NOTA/QUADRO ABERTO AGORA: "${activePage.title}"\n${getPageMarkdown(
+              payload,
+              activePage.id,
+              isGroqProvider ? 2200 : 4000
+            )}`
           : "Nenhuma nota aberta no momento.";
 
         const hitPageIds = [...new Set(retrieval.hits.map((h) => h.page.id))];
         const notesContext = buildSmartContextForLlm({
           payload,
           hitPageIds,
-          maxTotalChars: 28000,
-          maxPerPageChars: 4500,
+          maxTotalChars: isGroqProvider ? 11500 : 28000,
+          maxPerPageChars: isGroqProvider ? 2800 : 4500,
         });
 
         const memoriesBlock =
@@ -291,24 +296,47 @@ ${notesContext}`;
           const toolMsg =
             toolErr instanceof Error ? toolErr.message : String(toolErr);
 
-          // Auto-recuperação para Groq caso um modelo seja renomeado/descontinuado: descobre o modelo ativo na conta!
-          if (
+          // Auto-recuperação + rodízio inteligente na Groq:
+          // 1) Se o modelo não existir, descobre o melhor ativo na conta.
+          // 2) Se atingir cota/limite (429 / TPM / RPD / 413), alterna automaticamente para outro modelo (ex: gpt-oss-120b -> gpt-oss-20b), dobrando a cota gratuita!
+          const isGroqModelMissing =
             isGroq &&
-            config.apiKey &&
             /does not exist|not found|decommissioned|do not have access/i.test(
               toolMsg
-            )
-          ) {
-            const discovered = await discoverBestGroqChatModel(config.apiKey, false);
-            if (discovered && discovered !== modelId) {
-              modelId = discovered;
-              activeModel = createGroqModelById(config.apiKey, discovered);
+            );
+          const isGroqQuotaOrSize =
+            isGroq &&
+            /429|rate.?limit|tokens per minute|requests per day|too large|413|quota|limit reached/i.test(
+              toolMsg
+            );
+
+          if (isGroq && config.apiKey && (isGroqModelMissing || isGroqQuotaOrSize)) {
+            const fallbackId =
+              isGroqQuotaOrSize && /^openai\/gpt-oss-120b$/i.test(modelId)
+                ? "openai/gpt-oss-20b"
+                : await discoverBestGroqChatModel(
+                    config.apiKey,
+                    isGroqQuotaOrSize,
+                    [modelId]
+                  );
+
+            if (fallbackId && fallbackId !== modelId) {
+              modelId = fallbackId;
+              activeModel = createGroqModelById(config.apiKey, fallbackId);
+              const compactSystem = isGroqQuotaOrSize
+                ? `${systemPrompt.slice(0, 7500)}\n\n(Contexto compactado automaticamente para economizar cota)`
+                : systemPrompt;
               result = await generateText({
                 model: activeModel,
-                system: systemPrompt,
-                messages,
+                system: compactSystem,
+                messages: isGroqQuotaOrSize ? messages.slice(-3) : messages,
                 temperature: 0.2,
               });
+              extraSteps.push(
+                isGroqQuotaOrSize
+                  ? `Limite temporário no modelo principal — alternado automaticamente para ${fallbackId}.`
+                  : `Modelo atualizado automaticamente para ${fallbackId}.`
+              );
             } else {
               throw toolErr;
             }
