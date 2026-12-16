@@ -199,6 +199,16 @@ export function AiSettingsDrawer({
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<
+    Array<{
+      provider: string;
+      label: string;
+      modelId: string;
+      ok: boolean;
+      latencyMs: number;
+      detail: string;
+    }>
+  >([]);
   const [clearingCache, setClearingCache] = useState(false);
   const browserLlm = useBrowserLlmState();
 
@@ -268,10 +278,32 @@ export function AiSettingsDrawer({
   const testConnection = async () => {
     setTesting(true);
     setStatusMsg(null);
+    setTestResults([]);
     try {
-      const res = await samFetch("/api/ai/config", { method: "POST" });
-      const data = (await res.json()) as { ok: boolean; message: string };
+      const res = await samFetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetProvider: provider,
+          apiKey: apiKeyInput.trim() || undefined,
+          chatModel: chatModel.trim() || undefined,
+          ollamaBaseUrl: ollamaUrl.trim() || undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok: boolean;
+        message: string;
+        results?: Array<{
+          provider: string;
+          label: string;
+          modelId: string;
+          ok: boolean;
+          latencyMs: number;
+          detail: string;
+        }>;
+      };
       setStatusMsg(data.message);
+      setTestResults(data.results ?? []);
     } catch {
       setStatusMsg("Erro ao testar conexão.");
     } finally {
@@ -641,13 +673,43 @@ export function AiSettingsDrawer({
                 className="py-2 px-3 rounded-xl bg-sam-subtle text-sam-ink-primary hover:bg-sam-border/70 flex items-center gap-1"
               >
                 {testing && <Loader2 className="w-3 h-3 animate-spin" />}
-                Testar
+                {provider === "auto" ? "Testar todas" : "Testar"}
               </button>
             </div>
 
             {statusMsg && (
-              <div className="text-[11px] px-3 py-2 rounded-xl bg-sam-elevated border border-sam-border text-sam-ink-secondary">
-                {statusMsg}
+              <div className="text-[11px] px-3 py-2 rounded-xl bg-sam-elevated border border-sam-border text-sam-ink-secondary space-y-2">
+                <div className="font-medium text-sam-ink-primary">{statusMsg}</div>
+                {testResults.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-sam-border/70">
+                    {testResults.map((r) => (
+                      <div
+                        key={`${r.provider}_${r.modelId}`}
+                        className="flex items-start justify-between gap-2 text-[10px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-medium text-sam-ink-primary">
+                            <span
+                              className={cn(
+                                "w-1.5 h-1.5 rounded-full shrink-0",
+                                r.ok ? "bg-emerald-500" : "bg-rose-500"
+                              )}
+                            />
+                            <span className="truncate">{r.label}</span>
+                          </div>
+                          {!r.ok && (
+                            <div className="text-sam-ink-muted break-words pl-3 mt-0.5">
+                              {r.detail}
+                            </div>
+                          )}
+                        </div>
+                        <span className="shrink-0 text-sam-ink-muted">
+                          {r.ok ? `${r.latencyMs}ms` : "Erro"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>

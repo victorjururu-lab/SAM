@@ -192,74 +192,191 @@ export async function PUT(request: Request) {
   }
 }
 
+interface ProviderTestItem {
+  provider: string;
+  label: string;
+  modelId: string;
+  ok: boolean;
+  latencyMs: number;
+  detail: string;
+}
+
+async function testSingleCandidate(
+  cand: ReturnType<typeof buildCascadeCandidates>[number]
+): Promise<ProviderTestItem> {
+  const started = Date.now();
+  let model = cand.model;
+  let modelId = cand.modelId;
+
+  const runWithTimeout = async (m: typeof model) => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
+    try {
+      return await generateText({
+        model: m,
+        prompt: 'Responda apenas com "OK".',
+        maxTokens: 12,
+        abortSignal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  try {
+    const r = await runWithTimeout(model);
+    return {
+      provider: cand.provider,
+      label: cand.label,
+      modelId,
+      ok: true,
+      latencyMs: Date.now() - started,
+      detail: r.text.trim().slice(0, 40) || "OK",
+    };
+  } catch (testErr) {
+    const msg = testErr instanceof Error ? testErr.message : String(testErr);
+    if (
+      (cand.provider === "groq" || cand.provider === "nvidia") &&
+      /does not exist|not found|decommissioned|do not have access/i.test(msg)
+    ) {
+      const discovered =
+        cand.provider === "groq"
+          ? await discoverBestGroqChatModel(cand.apiKey, true, [modelId])
+          : await discoverBestNvidiaModel(cand.apiKey, [modelId]);
+      if (discovered) {
+        try {
+          modelId = discovered;
+          model = createModelForProvider(cand.provider, cand.apiKey, discovered);
+          const r = await runWithTimeout(model);
+          return {
+            provider: cand.provider,
+            label: `${cand.provider} · ${discovered}`,
+            modelId,
+            ok: true,
+            latencyMs: Date.now() - started,
+            detail: r.text.trim().slice(0, 40) || "OK",
+          };
+        } catch (retryErr) {
+          const rMsg =
+            retryErr instanceof Error ? retryErr.message : String(retryErr);
+          return {
+            provider: cand.provider,
+            label: cand.label,
+            modelId,
+            ok: false,
+            latencyMs: Date.now() - started,
+            detail: rMsg.slice(0, 140),
+          };
+        }
+      }
+    }
+    return {
+      provider: cand.provider,
+      label: cand.label,
+      modelId,
+      ok: false,
+      latencyMs: Date.now() - started,
+      detail: msg.slice(0, 140),
+    };
+  }
+}
+
 export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
-    const { effective } = await getEffectiveAiConfigForUser(user.uid);
-    if (!hasConfiguredLlm(effective)) {
-      return NextResponse.json(
-        { ok: false, message: "Nenhuma chave configurada ainda (usando modo local)." },
-        { status: 200 }
-      );
-    }
-    const candidates = buildCascadeCandidates(effective);
-    if (candidates.length === 0) {
-      return NextResponse.json(
-        { ok: false, message: "Nenhum provedor com chave ativa encontrado." },
-        { status: 200 }
-      );
+    let body: {
+      targetProvider?: SamAiProvider;
+      apiKey?: string;
+      chatModel?: string;
+      ollamaBaseUrl?: string;
+    } = {};
+    try {
+      const text = await request.text();
+      if (text.trim()) body = JSON.parse(text);
+    } catch {
+      // corpo vazio permitido
     }
 
-    let lastErr = "";
-    for (const cand of candidates) {
-      let model = cand.model;
-      let modelId = cand.modelId;
-      try {
-        const r = await generateText({
-          model,
-          prompt: 'Responda apenas com "OK".',
-          maxTokens: 12,
-        });
-        return NextResponse.json({
-          ok: true,
-          provider: cand.provider,
-          modelId,
-          message: `Conectado com sucesso (${cand.provider} / ${modelId}): ${r.text.trim()}`,
-        });
-      } catch (testErr) {
-        const msg = testErr instanceof Error ? testErr.message : String(testErr);
-        if (
-          (cand.provider === "groq" || cand.provider === "nvidia") &&
-          /does not exist|not found|decommissioned/i.test(msg)
-        ) {
-          const discovered =
-            cand.provider === "groq"
-              ? await discoverBestGroqChatModel(cand.apiKey, true, [modelId])
-              : await discoverBestNvidiaModel(cand.apiKey, [modelId]);
-          if (discovered) {
-            modelId = discovered;
-            model = createModelForProvider(cand.provider, cand.apiKey, discovered);
-            const r = await generateText({
-              model,
-              prompt: 'Responda apenas com "OK".',
-              maxTokens: 12,
-            });
-            return NextResponse.json({
-              ok: true,
-              provider: cand.provider,
-              modelId,
-              message: `Conectado com sucesso (${cand.provider} / ${modelId}): ${r.text.trim()}`,
-            });
-          }
-        }
-        lastErr = `${cand.provider}: ${msg.slice(0, 100)}`;
-      }
-    }
-
-    return NextResponse.json(
-      { ok: false, message: `Não foi possível conectar (${lastErr}).` },
-      { status: 200 }
+    const { raw, effective: baseEffective } = await getEffectiveAiConfigForUser(
+      user.uid
     );
+
+    // Permite testar a chave/modelo ainda digitado na tela antes mesmo de salvar
+    const testRaw = {
+      ...raw,
+      provider: body.targetProvider ?? baseEffective.provider,
+      chatModel: body.chatModel !== undefined ? body.chatModel : raw.chatModel,
+      ollamaBaseUrl: body.ollamaBaseUrl || raw.ollamaBaseUrl,
+      keys: {
+        ...(raw.keys ?? {}),
+        ...(body.apiKey &&
+        body.targetProvider &&
+        body.targetProvider !== "auto" &&
+        body.targetProvider !== "ollama"
+          ? { [body.targetProvider]: body.apiKey.trim() }
+          : {}),
+      },
+    };
+    const effective = resolveEffectiveAiConfig(testRaw);
+
+    const requestedProvider = body.targetProvider ?? effective.provider;
+
+    // 1) Modo Automático: testa TODOS os provedores configurados em paralelo!
+    if (requestedProvider === "auto") {
+      const allCandidates = buildCascadeCandidates(effective);
+      // Mantém 1 candidato principal por provedor para o diagnóstico ficar limpo
+      const uniqueByProvider = allCandidates.filter(
+        (c, idx, arr) => arr.findIndex((x) => x.provider === c.provider) === idx
+      );
+      if (uniqueByProvider.length === 0) {
+        return NextResponse.json(
+          {
+            ok: false,
+            message: "Nenhum provedor com chave configurada no servidor ou na conta.",
+            results: [],
+          },
+          { status: 200 }
+        );
+      }
+
+      const results = await Promise.all(
+        uniqueByProvider.map((cand) => testSingleCandidate(cand))
+      );
+      const okCount = results.filter((r) => r.ok).length;
+      return NextResponse.json({
+        ok: okCount > 0,
+        message: `${okCount} de ${results.length} provedores funcionando perfeitamente.`,
+        results,
+      });
+    }
+
+    // 2) Provedor individual: testa EXCLUSIVAMENTE o provedor escolhido (sem cair em outro!)
+    const allForSelected = buildCascadeCandidates({
+      ...effective,
+      provider: requestedProvider,
+    }).filter((c) => c.provider === requestedProvider);
+
+    if (allForSelected.length === 0) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message: `Nenhuma chave configurada para "${requestedProvider}".`,
+          results: [],
+        },
+        { status: 200 }
+      );
+    }
+
+    const single = await testSingleCandidate(allForSelected[0]);
+    return NextResponse.json({
+      ok: single.ok,
+      provider: single.provider,
+      modelId: single.modelId,
+      message: single.ok
+        ? `Conectado (${single.provider} · ${single.modelId}) em ${single.latencyMs}ms`
+        : `Erro em ${single.provider}: ${single.detail}`,
+      results: [single],
+    });
   } catch (err) {
     if (err instanceof SamAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -271,6 +388,7 @@ export async function POST(request: Request) {
           err instanceof Error
             ? `Não foi possível conectar: ${err.message}`
             : "Falha ao testar conexão.",
+        results: [],
       },
       { status: 200 }
     );
