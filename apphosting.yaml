@@ -23,7 +23,7 @@ env:
       - RUNTIME
 
   - variable: AI_PROVIDER
-    value: "google"
+    value: "groq"
     availability:
       - RUNTIME
 
@@ -61,6 +61,13 @@ env:
   # Opcional: restrinja o acesso apenas ao seu e-mail (separe vários por vírgula).
   # - variable: SAM_ALLOWED_EMAILS
   #   value: "seu-email@gmail.com"
+  #   availability: [RUNTIME]
+
+  # Chave gratuita da Groq compartilhada para TODOS os usuários (armazenada no Secret Manager do Firebase).
+  # Para ativar, crie o segredo rodando: firebase apphosting:secrets:set GROQ_API_KEY
+  # e depois descomente as 3 linhas abaixo:
+  # - variable: GROQ_API_KEY
+  #   secret: GROQ_API_KEY
   #   availability: [RUNTIME]
 
   # Opcional: chave da API do Gemini armazenada com segurança no Secret Manager

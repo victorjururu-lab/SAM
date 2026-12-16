@@ -261,14 +261,15 @@ ${notesContext}`;
         messages.push({ role: "user", content: userParts });
 
         const isGemini3 = provider === "google" && /^gemini-3/i.test(modelId);
+        const isGroq = provider === "groq";
         const wantsWorkspaceTools =
           payload.mode !== "CHAT" ||
           /\b(crie|criar|anote|anota|mova|mover|coloque na pasta|adicione tag|lembre[- ]me|lembrete|faxina|limpar|mapa mental|quiz|cart[oõ]es de estudo|tarefas? pendentes?|minhas tarefas|resumo do dia|revis[aã]o da semana|organize|organizar)\b/i.test(
             effectiveQuestion
           );
 
-        const useTools = !isGemini3 || wantsWorkspaceTools;
-        const stepLimit = isGemini3 ? 1 : 6;
+        const useTools = (!isGemini3 && !isGroq) || wantsWorkspaceTools;
+        const stepLimit = isGemini3 ? 1 : isGroq ? 3 : 6;
 
         let result;
         try {
@@ -282,8 +283,11 @@ ${notesContext}`;
         } catch (toolErr) {
           const toolMsg =
             toolErr instanceof Error ? toolErr.message : String(toolErr);
-          if (useTools && /thought_?signature|functionCall|tool/i.test(toolMsg)) {
-            // Fallback imediato sem tools caso o modelo exija thoughtSignature em chamadas de ferramenta
+          if (
+            useTools &&
+            /thought_?signature|functionCall|tool_use_failed|tool/i.test(toolMsg)
+          ) {
+            // Fallback imediato sem tools caso o modelo rejeite o esquema de ferramenta
             result = await generateText({
               model,
               system: systemPrompt,

@@ -10,7 +10,7 @@ import {
  * - Modo Local: gravada em `X:/sam/.data/ai-config.json` (nunca no Disco C:).
  * - Modo Nuvem (Firebase): gravada por usuário em `users/{uid}/sam/aiConfig` no Firestore.
  */
-export type SamAiProvider = "google" | "openai" | "anthropic" | "ollama";
+export type SamAiProvider = "groq" | "google" | "openai" | "anthropic" | "ollama";
 
 export interface SamAiMemoryItem {
   id: string;
@@ -137,25 +137,37 @@ export async function updateUserAiConfigFile(
 }
 
 export function resolveEffectiveAiConfig(file: SamAiConfigFile): EffectiveAiConfig {
-  const provider = (file.provider ??
-    (process.env.AI_PROVIDER as SamAiProvider | undefined) ??
-    "google") as SamAiProvider;
+  const defaultServerProvider: SamAiProvider = process.env.GROQ_API_KEY
+    ? "groq"
+    : ((process.env.AI_PROVIDER as SamAiProvider | undefined) ?? "groq");
 
-  const envKey =
-    provider === "openai"
-      ? process.env.OPENAI_API_KEY
-      : provider === "anthropic"
-        ? process.env.ANTHROPIC_API_KEY
-        : provider === "google"
-          ? process.env.GOOGLE_GENERATIVE_AI_API_KEY
-          : "ollama";
+  const getKeyFor = (p: SamAiProvider): string => {
+    if (p === "ollama") return "ollama";
+    const envKey =
+      p === "groq"
+        ? process.env.GROQ_API_KEY
+        : p === "openai"
+          ? process.env.OPENAI_API_KEY
+          : p === "anthropic"
+            ? process.env.ANTHROPIC_API_KEY
+            : process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    const fileKey = file.keys?.[p];
+    return (fileKey || envKey || "").trim();
+  };
 
-  const fileKey =
-    provider === "ollama" ? "ollama" : file.keys?.[provider] ?? undefined;
+  let provider = (file.provider ?? defaultServerProvider) as SamAiProvider;
+  let apiKey = getKeyFor(provider) || null;
+
+  // Se o provedor escolhido não tem chave, mas o servidor já tem Groq gratuita ativa,
+  // usa automaticamente a Groq do servidor para que qualquer usuário possa usar de imediato!
+  if (!apiKey && process.env.GROQ_API_KEY) {
+    provider = "groq";
+    apiKey = process.env.GROQ_API_KEY.trim();
+  }
 
   return {
     provider,
-    apiKey: (fileKey || envKey || "").trim() || null,
+    apiKey,
     chatModel: file.chatModel || process.env.AI_CHAT_MODEL || undefined,
     fastModel: file.fastModel || process.env.AI_FAST_MODEL || undefined,
     embeddingModel:

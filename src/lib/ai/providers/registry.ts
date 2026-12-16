@@ -28,6 +28,16 @@ export function getSamLanguageModel(
   const pick = (reasoning: string, fast: string) =>
     tier === "reasoning" ? cfg.chatModel || reasoning : cfg.fastModel || fast;
 
+  if (provider === "groq") {
+    const groq = createOpenAI({
+      baseURL: "https://api.groq.com/openai/v1",
+      apiKey: cfg.apiKey ?? undefined,
+      compatibility: "compatible",
+    });
+    const modelId = pick("llama-3.3-70b-versatile", "llama-3.1-8b-instant");
+    return { provider: "groq", modelId, model: groq(modelId) };
+  }
+
   if (provider === "openai") {
     const openai = createOpenAI({ apiKey: cfg.apiKey ?? undefined });
     const modelId = pick("gpt-4o", "gpt-4o-mini");

@@ -72,11 +72,11 @@ import {
 
 const DEFAULT_CLIENT_CONFIG: ClientAiConfigState = {
   configured: false,
-  provider: "google",
+  provider: "groq",
   chatModel: "",
   fastModel: "",
   ollamaBaseUrl: "http://localhost:11434/v1",
-  maskedKeys: { google: null, openai: null, anthropic: null },
+  maskedKeys: { groq: null, google: null, openai: null, anthropic: null },
   preferences: {
     readOnly: false,
     answerLength: "SHORT",
@@ -626,17 +626,19 @@ export function AiAgentSidePanel({
         data.answer || "Desculpe, não consegui processar sua pergunta agora.";
 
       const resolvedEngineLabel =
-        data.usedProvider === "google"
-          ? data.modelId || "Gemini 3.5 Flash Lite"
-          : data.usedProvider === "openai"
-            ? data.modelId || "ChatGPT"
-            : data.usedProvider === "anthropic"
-              ? data.modelId || "Claude"
-              : data.usedProvider === "ollama"
-                ? data.modelId || "Ollama Local"
-                : data.usedProvider === "privacy-guard"
-                  ? "Cofre Privado"
-                  : "Busca Rápida";
+        data.usedProvider === "groq"
+          ? data.modelId || "Groq · Llama 3.3 70B"
+          : data.usedProvider === "google"
+            ? data.modelId || "Gemini 3.5 Flash Lite"
+            : data.usedProvider === "openai"
+              ? data.modelId || "ChatGPT"
+              : data.usedProvider === "anthropic"
+                ? data.modelId || "Claude"
+                : data.usedProvider === "ollama"
+                  ? data.modelId || "Ollama Local"
+                  : data.usedProvider === "privacy-guard"
+                    ? "Cofre Privado"
+                    : "Busca Rápida";
 
       appendAiChatMessage(activeConv.id, {
         id: generateId("msg"),
@@ -681,13 +683,15 @@ export function AiAgentSidePanel({
     aiConfig.configured && !browserLlm.prefs.preferLocalEngine;
 
   const providerBadgeLabel = usingCloudEngine
-    ? aiConfig.provider === "google"
-      ? "Gemini"
-      : aiConfig.provider === "openai"
-        ? "ChatGPT"
-        : aiConfig.provider === "anthropic"
-          ? "Claude"
-          : "Ollama"
+    ? aiConfig.provider === "groq"
+      ? "Groq"
+      : aiConfig.provider === "google"
+        ? "Gemini"
+        : aiConfig.provider === "openai"
+          ? "ChatGPT"
+          : aiConfig.provider === "anthropic"
+            ? "Claude"
+            : "Ollama"
     : browserLlm.status === "ready" && browserLlm.loadedTier
       ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
       : browserLlm.status === "downloading"

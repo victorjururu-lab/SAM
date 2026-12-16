@@ -30,10 +30,14 @@ export async function GET(request: Request) {
       embeddingModel: effective.embeddingModel ?? "",
       ollamaBaseUrl: effective.ollamaBaseUrl,
       maskedKeys: {
+        groq: maskKey(raw.keys?.groq || process.env.GROQ_API_KEY),
         google: maskKey(raw.keys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
         openai: maskKey(raw.keys?.openai || process.env.OPENAI_API_KEY),
         anthropic: maskKey(raw.keys?.anthropic || process.env.ANTHROPIC_API_KEY),
       },
+      serverDefaultActive: Boolean(
+        process.env.GROQ_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
+      ),
       preferences: effective.preferences,
       memories: effective.memories,
     });
@@ -129,10 +133,14 @@ export async function PUT(request: Request) {
       preferences: effective.preferences,
       memories: next.memories ?? [],
       maskedKeys: {
+        groq: maskKey(next.keys?.groq || process.env.GROQ_API_KEY),
         google: maskKey(next.keys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
         openai: maskKey(next.keys?.openai || process.env.OPENAI_API_KEY),
         anthropic: maskKey(next.keys?.anthropic || process.env.ANTHROPIC_API_KEY),
       },
+      serverDefaultActive: Boolean(
+        process.env.GROQ_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
+      ),
     });
   } catch (err) {
     if (err instanceof SamAuthError) {

@@ -30,11 +30,13 @@ import {
 
 export interface ClientAiConfigState {
   configured: boolean;
-  provider: "google" | "openai" | "anthropic" | "ollama";
+  provider: "groq" | "google" | "openai" | "anthropic" | "ollama";
   chatModel: string;
   fastModel: string;
   ollamaBaseUrl: string;
+  serverDefaultActive?: boolean;
   maskedKeys: {
+    groq: string | null;
     google: string | null;
     openai: string | null;
     anthropic: string | null;
@@ -61,6 +63,7 @@ const PROVIDERS: Array<{
   label: string;
   hint: string;
 }> = [
+  { id: "groq", label: "Groq (Llama 3.3 70B)", hint: "Ultra-rápida e gratuita sem cartão" },
   { id: "google", label: "Google Gemini", hint: "Rápido e lê fotos/PDFs" },
   { id: "openai", label: "ChatGPT (OpenAI)", hint: "Ótimo para redação e tarefas" },
   { id: "anthropic", label: "Claude", hint: "Excelente para textos longos" },
@@ -438,6 +441,17 @@ export function AiSettingsDrawer({
               <span>
                 Chave de acesso ({currentMasked ? `salva: ${currentMasked}` : "opcional"})
               </span>
+              {provider === "groq" && (
+                <a
+                  href="https://console.groq.com/keys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
+                >
+                  <span>Gerar chave gratuita (sem cartão)</span>
+                  <ExternalLink className="w-2.5 h-2.5" />
+                </a>
+              )}
               {provider === "google" && (
                 <a
                   href="https://aistudio.google.com/apikey"
@@ -486,13 +500,15 @@ export function AiSettingsDrawer({
             value={chatModel}
             onChange={(e) => setChatModel(e.target.value)}
             placeholder={
-              provider === "google"
-                ? "gemini-3.5-flash-lite"
-                : provider === "openai"
-                  ? "gpt-4o"
-                  : provider === "anthropic"
-                    ? "claude-3-7-sonnet-latest"
-                    : "llama3.1"
+              provider === "groq"
+                ? "llama-3.3-70b-versatile"
+                : provider === "google"
+                  ? "gemini-3.5-flash-lite"
+                  : provider === "openai"
+                    ? "gpt-4o"
+                    : provider === "anthropic"
+                      ? "claude-3-7-sonnet-latest"
+                      : "llama3.1"
             }
             className="w-full rounded-lg bg-sam-elevated border border-sam-border px-2.5 py-1.5 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-ai"
           />
