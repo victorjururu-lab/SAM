@@ -14,6 +14,7 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -26,6 +27,7 @@ import {
   Hash,
   LayoutGrid,
   Palette,
+  Pencil,
   Plus,
   RotateCcw,
   Star,
@@ -75,6 +77,7 @@ export function WorkspaceSidebar() {
     sec_trash: false,
   });
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const sidebarSide = useAppearanceStore((s) => s.config.layout.sidebarPosition);
 
   // Distância de 6px diferencia clique simples (abrir nota / expandir pasta) de arrastar!
@@ -216,12 +219,22 @@ export function WorkspaceSidebar() {
         isCollection={isCollection}
         isExpanded={isExpanded}
         isActive={isActive}
+        isEditing={editingItemId === item.id}
         isDraggingAny={Boolean(activeDragId)}
         invalidFolderDrop={invalidDrop}
         onToggleExpand={() => toggleExpand(item.id)}
         onAutoExpandFolder={() =>
           setExpandedIds((prev) => ({ ...prev, [item.id]: true }))
         }
+        onStartRename={() => setEditingItemId(item.id)}
+        onCommitRename={(nextTitle) => {
+          const trimmed = nextTitle.trim();
+          if (trimmed && trimmed !== item.title) {
+            updatePage(item.id, { title: trimmed });
+          }
+          setEditingItemId(null);
+        }}
+        onCancelRename={() => setEditingItemId(null)}
         onOpenNote={(inNewTab) => {
           openPageInTab(item.id, { inNewTab });
           if (typeof window !== "undefined" && window.innerWidth < 768) {
@@ -230,7 +243,8 @@ export function WorkspaceSidebar() {
         }}
         onCreateSubfolder={() => {
           setExpandedIds((prev) => ({ ...prev, [item.id]: true }));
-          createFolder("Subpasta", item.id);
+          const created = createFolder("Nova Subpasta", item.id);
+          setEditingItemId(created.id);
         }}
         onCreateChildNote={() => {
           setExpandedIds((prev) => ({ ...prev, [item.id]: true }));
@@ -321,7 +335,10 @@ export function WorkspaceSidebar() {
           </button>
           <button
             type="button"
-            onClick={() => createFolder("Nova Pasta", null)}
+            onClick={() => {
+              const created = createFolder("Nova Pasta", null);
+              setEditingItemId(created.id);
+            }}
             className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
             title="Nova Pasta"
           >
@@ -555,10 +572,14 @@ function DraggableExplorerNode({
   isCollection,
   isExpanded,
   isActive,
+  isEditing,
   isDraggingAny,
   invalidFolderDrop,
   onToggleExpand,
   onAutoExpandFolder,
+  onStartRename,
+  onCommitRename,
+  onCancelRename,
   onOpenNote,
   onCreateSubfolder,
   onCreateChildNote,
@@ -575,10 +596,14 @@ function DraggableExplorerNode({
   isCollection: boolean;
   isExpanded: boolean;
   isActive: boolean;
+  isEditing: boolean;
   isDraggingAny: boolean;
   invalidFolderDrop: boolean;
   onToggleExpand: () => void;
   onAutoExpandFolder: () => void;
+  onStartRename: () => void;
+  onCommitRename: (nextTitle: string) => void;
+  onCancelRename: () => void;
   onOpenNote: (inNewTab: boolean) => void;
   onCreateSubfolder: () => void;
   onCreateChildNote: () => void;
@@ -587,6 +612,12 @@ function DraggableExplorerNode({
   onMoveToTrash: () => void;
   children?: React.ReactNode;
 }) {
+  const [draftTitle, setDraftTitle] = useState(item.title);
+
+  useEffect(() => {
+    if (isEditing) setDraftTitle(item.title);
+  }, [isEditing, item.title]);
+
   const {
     attributes,
     listeners,
@@ -594,6 +625,7 @@ function DraggableExplorerNode({
     isDragging,
   } = useDraggable({
     id: item.id,
+    disabled: isEditing,
   });
 
   // Linha superior fina para reordenar ou mover para o mesmo nível deste item
@@ -650,14 +682,21 @@ function DraggableExplorerNode({
 
       <div
         ref={setCombinedRowRef}
-        {...attributes}
-        {...listeners}
+        {...(isEditing ? {} : attributes)}
+        {...(isEditing ? {} : listeners)}
         style={{ paddingLeft: `${8 + depth * 13}px` }}
         onClick={(e) => {
+          if (isEditing) return;
           if (isFolder) {
             onToggleExpand();
           } else {
             onOpenNote(e.ctrlKey || e.metaKey);
+          }
+        }}
+        onDoubleClick={(e) => {
+          if (isFolder && !isEditing) {
+            e.stopPropagation();
+            onStartRename();
           }
         }}
         className={cn(
@@ -704,14 +743,52 @@ function DraggableExplorerNode({
           )}
         </span>
 
-        <span
-          className={cn(
-            "truncate flex-1",
-            isFolder && "font-medium text-sam-ink-primary"
-          )}
-        >
-          {item.title || "Sem título"}
-        </span>
+        {isEditing ? (
+          <form
+            className="flex-1 min-w-0 flex items-center gap-1"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              onCommitRename(draftTitle);
+            }}
+          >
+            <input
+              type="text"
+              autoFocus
+              value={draftTitle}
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => setDraftTitle(e.target.value)}
+              onBlur={() => onCommitRename(draftTitle)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  onCancelRename();
+                }
+              }}
+              placeholder={isFolder ? "Nome da pasta..." : "Nome da nota..."}
+              className="w-full min-w-0 bg-sam-elevated border border-sam-accent rounded px-1.5 py-0.5 text-[12px] text-sam-ink-primary focus:outline-none"
+            />
+            <button
+              type="submit"
+              onMouseDown={(e) => e.preventDefault()}
+              className="p-0.5 rounded bg-sam-accent text-sam-accent-fg shrink-0"
+              title="Salvar nome"
+            >
+              <Check className="w-3 h-3" />
+            </button>
+          </form>
+        ) : (
+          <span
+            className={cn(
+              "truncate flex-1",
+              isFolder && "font-medium text-sam-ink-primary"
+            )}
+            title={isFolder ? `${item.title} (duplo clique para renomear)` : item.title}
+          >
+            {item.title || "Sem título"}
+          </span>
+        )}
 
         {isHighlightedFolderDrop && (
           <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500 text-white font-semibold shrink-0">
@@ -719,19 +796,33 @@ function DraggableExplorerNode({
           </span>
         )}
 
-        {isCanvas && !isHighlightedFolderDrop && (
+        {isCanvas && !isHighlightedFolderDrop && !isEditing && (
           <span className="text-[9px] px-1 rounded bg-sam-ai-soft text-sam-ai font-medium shrink-0">
             canvas
           </span>
         )}
 
-        {/* Botões rápidos quando não estiver arrastando */}
-        {!isDraggingAny && (
+        {/* Botões rápidos quando não estiver arrastando nem editando */}
+        {!isDraggingAny && !isEditing && (
           <div
-            className="hidden group-hover:flex items-center gap-0.5 shrink-0"
+            className={cn(
+              "items-center gap-0.5 shrink-0",
+              isFolder
+                ? "flex md:hidden md:group-hover:flex"
+                : "hidden group-hover:flex"
+            )}
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
+            <button
+              type="button"
+              onClick={onStartRename}
+              className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-accent"
+              title={isFolder ? "Renomear pasta" : "Renomear"}
+            >
+              <Pencil className="w-3 h-3" />
+            </button>
+
             {isFolder && (
               <button
                 type="button"
