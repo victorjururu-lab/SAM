@@ -402,7 +402,8 @@ export function AiAgentSidePanel({
       };
 
       const useCloudLlm =
-        aiConfig.configured && !browserLlm.prefs.preferLocalEngine;
+        aiConfig.configured &&
+        (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
       const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
       const isExplicitAction =
         (opts?.mode && opts.mode !== "CHAT") ||
@@ -680,7 +681,8 @@ export function AiAgentSidePanel({
   };
 
   const usingCloudEngine =
-    aiConfig.configured && !browserLlm.prefs.preferLocalEngine;
+    aiConfig.configured &&
+    (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
 
   const providerBadgeLabel = usingCloudEngine
     ? aiConfig.provider === "groq"

@@ -4,6 +4,9 @@ import React, { useState } from "react";
 import {
   Brain,
   Check,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
   Cpu,
   Download,
   ExternalLink,
@@ -13,6 +16,7 @@ import {
   Lock,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Volume2,
   X,
@@ -58,16 +62,56 @@ interface AiSettingsDrawerProps {
   onClose: () => void;
 }
 
+type SettingsView = "HOME" | "CLOUD" | "LOCAL" | "BEHAVIOR" | "PRIVACY";
+
 const PROVIDERS: Array<{
   id: ClientAiConfigState["provider"];
   label: string;
+  shortLabel: string;
   hint: string;
+  defaultModel: string;
+  keyUrl?: string;
+  keyLinkLabel?: string;
 }> = [
-  { id: "groq", label: "Groq (Llama 3.3 70B)", hint: "Ultra-rápida e gratuita sem cartão" },
-  { id: "google", label: "Google Gemini", hint: "Rápido e lê fotos/PDFs" },
-  { id: "openai", label: "ChatGPT (OpenAI)", hint: "Ótimo para redação e tarefas" },
-  { id: "anthropic", label: "Claude", hint: "Excelente para textos longos" },
-  { id: "ollama", label: "Local (Ollama)", hint: "100% no seu PC, sem internet" },
+  {
+    id: "groq",
+    label: "Groq (Llama 3.3 70B)",
+    shortLabel: "Groq",
+    hint: "Ultra-rápida · padrão gratuito do SAM",
+    defaultModel: "llama-3.3-70b-versatile",
+    keyUrl: "https://console.groq.com/keys",
+    keyLinkLabel: "Criar chave grátis (sem cartão)",
+  },
+  {
+    id: "google",
+    label: "Google Gemini",
+    shortLabel: "Gemini",
+    hint: "Rápido e lê fotos/PDFs",
+    defaultModel: "gemini-3.5-flash-lite",
+    keyUrl: "https://aistudio.google.com/apikey",
+    keyLinkLabel: "Abrir Google AI Studio",
+  },
+  {
+    id: "openai",
+    label: "ChatGPT (OpenAI)",
+    shortLabel: "ChatGPT",
+    hint: "Ótimo para escrita e tarefas",
+    defaultModel: "gpt-4o",
+  },
+  {
+    id: "anthropic",
+    label: "Claude",
+    shortLabel: "Claude",
+    hint: "Excelente para textos longos",
+    defaultModel: "claude-3-7-sonnet-latest",
+  },
+  {
+    id: "ollama",
+    label: "Ollama (no seu PC)",
+    shortLabel: "Ollama",
+    hint: "100% local via servidor no PC",
+    defaultModel: "llama3.1",
+  },
 ];
 
 export function AiSettingsDrawer({
@@ -77,6 +121,7 @@ export function AiSettingsDrawer({
   onRefresh,
   onClose,
 }: AiSettingsDrawerProps) {
+  const [view, setView] = useState<SettingsView>("HOME");
   const [provider, setProvider] = useState(config.provider);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [chatModel, setChatModel] = useState(config.chatModel);
@@ -88,13 +133,36 @@ export function AiSettingsDrawer({
   const [clearingCache, setClearingCache] = useState(false);
   const browserLlm = useBrowserLlmState();
 
+  const activeProviderMeta =
+    PROVIDERS.find((p) => p.id === config.provider) ?? PROVIDERS[0];
+  const selectedProviderMeta =
+    PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
+
+  const isUsingLocal =
+    browserLlm.prefs.preferLocalEngine || !config.configured;
+
+  const switchToCloudMode = () => {
+    samBrowserLlm.setPrefs({ preferLocalEngine: false });
+    if (!config.configured) {
+      setView("CLOUD");
+    }
+  };
+
+  const switchToLocalMode = () => {
+    samBrowserLlm.setPrefs({ preferLocalEngine: true });
+    if (browserLlm.status !== "ready") {
+      setView("LOCAL");
+    }
+  };
+
   const handleClearLocalCache = async () => {
     setClearingCache(true);
     await samBrowserLlm.clearCachedModels();
     setClearingCache(false);
   };
 
-  const saveProviderSettings = async () => {
+  const saveProviderSettings = async (overrideProvider?: ClientAiConfigState["provider"]) => {
+    const targetProvider = overrideProvider ?? provider;
     setSaving(true);
     setStatusMsg(null);
     try {
@@ -102,7 +170,7 @@ export function AiSettingsDrawer({
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          provider,
+          provider: targetProvider,
           apiKey: apiKeyInput.trim() || undefined,
           chatModel,
           ollamaBaseUrl: ollamaUrl,
@@ -111,13 +179,15 @@ export function AiSettingsDrawer({
       const data = await res.json();
       if (data.ok) {
         setApiKeyInput("");
+        samBrowserLlm.setPrefs({ preferLocalEngine: false });
         onUpdated({
           configured: data.configured,
           provider: data.provider,
           maskedKeys: data.maskedKeys,
+          serverDefaultActive: data.serverDefaultActive,
         });
         await onRefresh();
-        setStatusMsg("Configuração salva no Disco X:!");
+        setStatusMsg("Salvo e ativado!");
       }
     } catch {
       setStatusMsg("Não consegui salvar agora.");
@@ -189,527 +259,688 @@ export function AiSettingsDrawer({
   const currentMasked =
     provider === "ollama" ? null : config.maskedKeys[provider];
 
+  const subTitles: Record<SettingsView, string> = {
+    HOME: "Configurações da IA",
+    CLOUD: "Nuvem e Chave de API",
+    LOCAL: "IA Offline no Aparelho",
+    BEHAVIOR: "Estilo e Voz",
+    PRIVACY: "Privacidade e Memórias",
+  };
+
+  const blockedCount = config.preferences.blockedVaultIds.length;
+  const memCount = config.memories.length;
+
   return (
-    <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-4 bg-sam-surface text-xs">
-      <div className="flex items-center justify-between border-b border-sam-border pb-2">
-        <span className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
-          <KeyRound className="w-3.5 h-3.5 text-sam-ai" />
-          Configurações do Assistente
-        </span>
+    <div className="flex-1 flex flex-col overflow-hidden bg-sam-surface text-xs">
+      {/* Cabeçalho Fixo Limpo com Botão Voltar nos Sub-menus */}
+      <div className="h-11 px-3 border-b border-sam-border flex items-center justify-between bg-sam-canvas/70 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {view !== "HOME" && (
+            <button
+              type="button"
+              onClick={() => {
+                setView("HOME");
+                setStatusMsg(null);
+              }}
+              className="p-1 -ml-1 rounded-lg hover:bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary flex items-center gap-0.5"
+              title="Voltar"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
+          <span className="font-semibold text-sam-ink-primary truncate">
+            {subTitles[view]}
+          </span>
+        </div>
+
         <button
           type="button"
           onClick={onClose}
-          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted"
+          className="p-1.5 rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
           title="Voltar para o chat"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      {/* 0. IA Local no Dispositivo (Padrão Gratuito · 0 custo · PC e Celular) */}
-      <section className="space-y-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-medium text-sam-ink-primary flex items-center gap-1.5">
-            <Cpu className="w-3.5 h-3.5 text-sam-accent" />
-            IA Local no seu aparelho (Gratuita)
-          </span>
-          {browserLlm.status === "ready" && browserLlm.loadedTier && (
-            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sam-accent-soft text-sam-accent font-medium">
-              Ativa ({BROWSER_LLM_TIERS[browserLlm.loadedTier].modelName})
-            </span>
-          )}
-        </div>
+      {/* Corpo com Rolagem Suave */}
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+        {/* ================================================================= */}
+        {/* TELA INICIAL ENXUTA (ESCOLHA EM 1 TOQUE + 4 SUB-MENUS)            */}
+        {/* ================================================================= */}
+        {view === "HOME" && (
+          <>
+            {/* Seletor Principal: Nuvem vs. Offline (sempre visível e em 1 toque!) */}
+            <div className="p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-2">
+              <div className="text-[11px] font-medium text-sam-ink-primary">
+                Onde a IA roda
+              </div>
 
-        <p className="text-[10px] text-sam-ink-muted leading-relaxed">
-          Roda 100% no seu computador ou celular, sem assinatura e sem enviar notas para fora. Baixa uma única vez e fica salva no aparelho.
-        </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={switchToCloudMode}
+                  className={cn(
+                    "p-2.5 rounded-lg border text-left transition-all space-y-1",
+                    !isUsingLocal
+                      ? "border-sam-accent bg-sam-accent-soft/45 text-sam-ink-primary"
+                      : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:border-sam-accent/40"
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <Cloud className="w-4 h-4 text-sam-accent" />
+                    {!isUsingLocal && (
+                      <Check className="w-3.5 h-3.5 text-sam-accent" />
+                    )}
+                  </div>
+                  <div className="font-semibold text-[11px]">
+                    Nuvem ({activeProviderMeta.shortLabel})
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted leading-tight">
+                    Rápida · sem travar · 0 MB
+                  </div>
+                </button>
 
-        {!browserLlm.hasWebGpu ? (
-          <div className="p-2.5 rounded-lg bg-sam-elevated border border-sam-border text-[11px] text-sam-ink-secondary space-y-1">
-            <div className="font-medium text-sam-ink-primary">
-              Navegador sem aceleração WebGPU
+                <button
+                  type="button"
+                  onClick={switchToLocalMode}
+                  className={cn(
+                    "p-2.5 rounded-lg border text-left transition-all space-y-1",
+                    isUsingLocal
+                      ? "border-sam-accent bg-sam-accent-soft/45 text-sam-ink-primary"
+                      : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:border-sam-accent/40"
+                  )}
+                >
+                  <div className="flex items-center justify-between">
+                    <Cpu className="w-4 h-4 text-sam-ink-secondary" />
+                    {isUsingLocal && (
+                      <Check className="w-3.5 h-3.5 text-sam-accent" />
+                    )}
+                  </div>
+                  <div className="font-semibold text-[11px]">
+                    No aparelho
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted leading-tight">
+                    {browserLlm.status === "ready" && browserLlm.loadedTier
+                      ? BROWSER_LLM_TIERS[browserLlm.loadedTier].modelName
+                      : "Offline · baixa 1x"}
+                  </div>
+                </button>
+              </div>
+
+              <div className="text-[10px] text-sam-ink-muted pt-0.5 flex items-center justify-between">
+                <span>
+                  Em uso:{" "}
+                  <strong className="text-sam-ink-primary">
+                    {!isUsingLocal
+                      ? activeProviderMeta.label
+                      : browserLlm.status === "ready" && browserLlm.loadedTier
+                        ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
+                        : "Modo Offline (configure abaixo)"}
+                  </strong>
+                </span>
+              </div>
             </div>
-            <p className="text-[10px] text-sam-ink-muted">
-              Este navegador/aparelho ainda não suporta IA local via GPU. Você pode conectar abaixo uma chave gratuita do Google Gemini (0 MB no aparelho).
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <div className="grid grid-cols-1 gap-1.5">
-              {(["light", "standard", "advanced"] as BrowserLlmTier[]).map((tierId) => {
-                const meta = BROWSER_LLM_TIERS[tierId];
-                const isSelected = browserLlm.prefs.selectedTier === tierId;
-                const isLoaded = browserLlm.loadedTier === tierId && browserLlm.status === "ready";
-                const isCached = browserLlm.cachedTiers[tierId];
-                const recommendedHere =
-                  (browserLlm.isMobile && tierId === "light") ||
-                  (!browserLlm.isMobile && tierId === "standard");
 
+            {/* Sub-menus limpos */}
+            <div className="rounded-xl bg-sam-elevated border border-sam-border divide-y divide-sam-border/70 overflow-hidden">
+              <MenuRow
+                icon={<KeyRound className="w-4 h-4" />}
+                title="Provedor e Chave de API"
+                subtitle={
+                  config.configured
+                    ? `${activeProviderMeta.shortLabel} conectada${config.serverDefaultActive ? " (padrão gratuito)" : ""}`
+                    : "Groq, Gemini, ChatGPT, Claude ou Ollama"
+                }
+                onClick={() => setView("CLOUD")}
+              />
+              <MenuRow
+                icon={<Cpu className="w-4 h-4" />}
+                title="IA Offline no Aparelho"
+                subtitle={
+                  browserLlm.status === "ready" && browserLlm.loadedTier
+                    ? `Ativa: ${BROWSER_LLM_TIERS[browserLlm.loadedTier].modelName}`
+                    : browserLlm.status === "downloading"
+                      ? `Baixando... ${Math.round(browserLlm.progress * 100)}%`
+                      : "Leve (Gemma 3), Padrão ou Avançada"
+                }
+                onClick={() => setView("LOCAL")}
+              />
+              <MenuRow
+                icon={<SlidersHorizontal className="w-4 h-4" />}
+                title="Estilo das Respostas e Voz"
+                subtitle={`${config.preferences.answerLength === "SHORT" ? "Respostas curtas" : "Detalhadas"} · ${config.preferences.readOnly ? "Só ler" : "Pode sugerir ações"}`}
+                onClick={() => setView("BEHAVIOR")}
+              />
+              <MenuRow
+                icon={<Lock className="w-4 h-4" />}
+                title="Privacidade e Memórias"
+                subtitle={`${blockedCount} cofre${blockedCount !== 1 ? "s" : ""} bloqueado${blockedCount !== 1 ? "s" : ""} · ${memCount} memória${memCount !== 1 ? "s" : ""}`}
+                onClick={() => setView("PRIVACY")}
+              />
+            </div>
+          </>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-MENU 1: PROVEDOR NA NUVEM E CHAVE DE API                      */}
+        {/* ================================================================= */}
+        {view === "CLOUD" && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+              Escolha o provedor na nuvem. A <strong>Groq</strong> já funciona gratuitamente pelo servidor do SAM sem precisar colar chave.
+            </p>
+
+            <div className="space-y-1.5">
+              {PROVIDERS.map((p) => {
+                const active = provider === p.id;
+                const hasSaved =
+                  p.id === "ollama" || Boolean(config.maskedKeys[p.id]);
                 return (
                   <button
-                    key={tierId}
+                    key={p.id}
                     type="button"
-                    onClick={() => samBrowserLlm.setPrefs({ selectedTier: tierId })}
+                    onClick={() => {
+                      setProvider(p.id);
+                      setChatModel("");
+                      setStatusMsg(null);
+                    }}
                     className={cn(
-                      "text-left p-2.5 rounded-lg border transition-colors space-y-1",
-                      isSelected
+                      "w-full text-left px-3 py-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2",
+                      active
                         ? "border-sam-accent bg-sam-accent-soft/35 text-sam-ink-primary"
                         : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-accent/40"
                     )}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-[11px] text-sam-ink-primary">
-                        {meta.label}
-                      </span>
-                      <span className="text-[10px] text-sam-ink-muted shrink-0">
-                        {meta.sizeLabel}
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-sam-ink-muted leading-snug">
-                      {meta.description}
-                    </div>
-                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
-                      {recommendedHere && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sam-subtle text-sam-ink-secondary font-medium">
-                          Recomendada para este aparelho
-                        </span>
-                      )}
-                      {isLoaded && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sam-accent text-sam-accent-fg font-medium">
-                          Em uso agora
-                        </span>
-                      )}
-                      {!isLoaded && isCached && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium">
-                          Já baixada no aparelho
-                        </span>
-                      )}
-                    </div>
-                    {browserLlm.isMobile && meta.mobileWarning && isSelected && (
-                      <div className="text-[10px] text-sam-accent pt-0.5">
-                        {meta.mobileWarning}
+                    <div className="min-w-0">
+                      <div className="font-medium text-xs text-sam-ink-primary">
+                        {p.label}
                       </div>
+                      <div className="text-[10px] text-sam-ink-muted mt-0.5">
+                        {p.hint}
+                      </div>
+                    </div>
+                    {hasSaved && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-secondary shrink-0">
+                        Pronta
+                      </span>
                     )}
                   </button>
                 );
               })}
             </div>
 
-            {browserLlm.status === "downloading" && (
-              <div className="p-2.5 rounded-lg bg-sam-elevated border border-sam-border space-y-1.5">
-                <div className="flex items-center justify-between text-[10px] text-sam-ink-secondary">
-                  <span className="truncate">{browserLlm.progressText}</span>
-                  <span className="font-semibold shrink-0 ml-2">
-                    {Math.round(browserLlm.progress * 100)}%
+            {provider !== "ollama" ? (
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-muted">
+                  <span>
+                    Chave própria ({currentMasked ? `ativa: ${currentMasked}` : "opcional"})
                   </span>
-                </div>
-                <div className="w-full h-1.5 rounded-full bg-sam-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-sam-accent transition-all duration-300"
-                    style={{ width: `${Math.max(4, Math.round(browserLlm.progress * 100))}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {browserLlm.status === "error" && browserLlm.errorMessage && (
-              <div className="p-2 rounded-lg bg-sam-elevated border border-sam-accent/40 text-[10px] text-sam-ink-secondary space-y-1.5">
-                <p>{browserLlm.errorMessage}</p>
-                {browserLlm.prefs.selectedTier !== "light" && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {browserLlm.prefs.selectedTier === "advanced" && (
-                      <button
-                        type="button"
-                        onClick={() => samBrowserLlm.loadTier("standard")}
-                        className="px-2 py-1 rounded bg-sam-subtle text-sam-ink-primary text-[10px] font-medium"
-                      >
-                        Usar Padrão (Qwen 2.5 3B)
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => samBrowserLlm.loadTier("light")}
-                      className="px-2 py-1 rounded bg-sam-accent text-sam-accent-fg text-[10px] font-medium"
+                  {selectedProviderMeta.keyUrl && (
+                    <a
+                      href={selectedProviderMeta.keyUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
                     >
-                      Usar Leve (Gemma 3 1B)
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              {browserLlm.status === "downloading" ? (
-                <button
-                  type="button"
-                  onClick={() => samBrowserLlm.cancelOrUnload()}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-sam-subtle text-sam-ink-primary hover:bg-sam-border/70 font-medium text-[11px]"
-                >
-                  Cancelar download
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => samBrowserLlm.loadTier(browserLlm.prefs.selectedTier)}
-                  className="flex-1 py-1.5 px-3 rounded-lg bg-sam-accent text-sam-accent-fg font-medium hover:opacity-90 flex items-center justify-center gap-1.5 text-[11px]"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  {browserLlm.loadedTier === browserLlm.prefs.selectedTier &&
-                  browserLlm.status === "ready"
-                    ? "Recarregar IA Local"
-                    : browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
-                      ? `Carregar ${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].modelName}`
-                      : `Baixar e ativar (${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].sizeLabel})`}
-                </button>
-              )}
-
-              {(browserLlm.cachedTiers.light ||
-                browserLlm.cachedTiers.standard ||
-                browserLlm.cachedTiers.advanced ||
-                browserLlm.status === "ready") && (
-                <button
-                  type="button"
-                  onClick={handleClearLocalCache}
-                  disabled={clearingCache}
-                  title="Apagar modelos baixados do cache para liberar espaço"
-                  className="py-1.5 px-2.5 rounded-lg bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary flex items-center gap-1 text-[11px]"
-                >
-                  {clearingCache ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <HardDrive className="w-3.5 h-3.5" />
+                      <span>{selectedProviderMeta.keyLinkLabel}</span>
+                      <ExternalLink className="w-2.5 h-2.5" />
+                    </a>
                   )}
-                  <span>Limpar</span>
-                </button>
-              )}
-            </div>
-
-            {config.configured && (
-              <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-sam-elevated border border-sam-border cursor-pointer">
-                <div>
-                  <div className="font-medium text-[11px] text-sam-ink-primary">
-                    Preferir IA Local no aparelho
-                  </div>
-                  <div className="text-[10px] text-sam-ink-muted">
-                    Desmarque para usar sua chave da nuvem salva abaixo
-                  </div>
                 </div>
                 <input
-                  type="checkbox"
-                  checked={browserLlm.prefs.preferLocalEngine}
-                  onChange={(e) =>
-                    samBrowserLlm.setPrefs({ preferLocalEngine: e.target.checked })
+                  type="password"
+                  value={apiKeyInput}
+                  onChange={(e) => setApiKeyInput(e.target.value)}
+                  placeholder={
+                    currentMasked
+                      ? "Deixe vazio para manter a chave ativa..."
+                      : "Cole sua chave aqui..."
                   }
-                  className="accent-sam-accent"
+                  className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
                 />
+              </div>
+            ) : (
+              <div className="space-y-1.5 pt-1">
+                <label className="text-[11px] text-sam-ink-muted block">
+                  Endereço do Ollama no PC
+                </label>
+                <input
+                  type="text"
+                  value={ollamaUrl}
+                  onChange={(e) => setOllamaUrl(e.target.value)}
+                  placeholder="http://localhost:11434/v1"
+                  className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="text-[11px] text-sam-ink-muted block">
+                Modelo (deixe vazio para o padrão recomendado)
               </label>
+              <input
+                type="text"
+                value={chatModel}
+                onChange={(e) => setChatModel(e.target.value)}
+                placeholder={selectedProviderMeta.defaultModel}
+                className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => saveProviderSettings()}
+                disabled={saving}
+                className="flex-1 py-2 px-3 rounded-xl bg-sam-accent text-sam-accent-fg font-medium hover:opacity-90 flex items-center justify-center gap-1.5"
+              >
+                {saving ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Check className="w-3.5 h-3.5" />
+                )}
+                Usar {selectedProviderMeta.shortLabel}
+              </button>
+              <button
+                type="button"
+                onClick={testConnection}
+                disabled={testing}
+                className="py-2 px-3 rounded-xl bg-sam-subtle text-sam-ink-primary hover:bg-sam-border/70 flex items-center gap-1"
+              >
+                {testing && <Loader2 className="w-3 h-3 animate-spin" />}
+                Testar
+              </button>
+            </div>
+
+            {statusMsg && (
+              <div className="text-[11px] px-3 py-2 rounded-xl bg-sam-elevated border border-sam-border text-sam-ink-secondary">
+                {statusMsg}
+              </div>
             )}
           </div>
         )}
-      </section>
 
-      {/* 1. Provedor de IA na Nuvem (Chave Própria Opcional) */}
-      <section className="space-y-2 border-t border-sam-border pt-3">
-        <div className="font-medium text-sam-ink-primary flex items-center justify-between gap-2">
-          <span>Chave própria na nuvem (Opcional · Turbinado)</span>
-        </div>
-        <p className="text-[10px] text-sam-ink-muted">
-          0 MB no aparelho, respostas ainda mais avançadas e leitura de fotos/PDFs.
-        </p>
-        <div className="grid grid-cols-2 gap-1.5">
-          {PROVIDERS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setProvider(p.id)}
-              className={cn(
-                "text-left p-2 rounded-lg border transition-colors",
-                provider === p.id
-                  ? "border-sam-ai bg-sam-ai-soft/40 text-sam-ink-primary"
-                  : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-ai/40"
-              )}
-            >
-              <div className="font-medium text-[11px]">{p.label}</div>
-              <div className="text-[10px] text-sam-ink-muted mt-0.5">{p.hint}</div>
-            </button>
-          ))}
-        </div>
+        {/* ================================================================= */}
+        {/* SUB-MENU 2: IA OFFLINE NO APARELHO (LEVE / PADRÃO / AVANÇADA)     */}
+        {/* ================================================================= */}
+        {view === "LOCAL" && (
+          <div className="space-y-3">
+            <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+              Roda 100% no seu aparelho sem internet. Baixa uma única vez e fica salva no cache.
+            </p>
 
-        {provider !== "ollama" ? (
-          <div className="space-y-1.5">
-            <label className="text-[11px] text-sam-ink-muted flex items-center justify-between gap-2">
-              <span>
-                Chave de acesso ({currentMasked ? `salva: ${currentMasked}` : "opcional"})
-              </span>
-              {provider === "groq" && (
-                <a
-                  href="https://console.groq.com/keys"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
-                >
-                  <span>Gerar chave gratuita (sem cartão)</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-              {provider === "google" && (
-                <a
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
-                >
-                  <span>Gerar chave gratuita</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
-                </a>
-              )}
-            </label>
-            <input
-              type="password"
-              value={apiKeyInput}
-              onChange={(e) => setApiKeyInput(e.target.value)}
-              placeholder={
-                currentMasked
-                  ? "Cole aqui apenas se quiser trocar a chave..."
-                  : "Cole sua chave aqui..."
-              }
-              className="w-full rounded-lg bg-sam-elevated border border-sam-border px-2.5 py-1.5 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-ai"
-            />
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            <label className="text-[11px] text-sam-ink-muted block">
-              Endereço do Ollama no seu computador
-            </label>
-            <input
-              type="text"
-              value={ollamaUrl}
-              onChange={(e) => setOllamaUrl(e.target.value)}
-              placeholder="http://localhost:11434/v1"
-              className="w-full rounded-lg bg-sam-elevated border border-sam-border px-2.5 py-1.5 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-ai"
-            />
-          </div>
-        )}
-
-        <div className="space-y-1">
-          <label className="text-[11px] text-sam-ink-muted block">
-            Modelo (deixe vazio para o padrão recomendado)
-          </label>
-          <input
-            type="text"
-            value={chatModel}
-            onChange={(e) => setChatModel(e.target.value)}
-            placeholder={
-              provider === "groq"
-                ? "llama-3.3-70b-versatile"
-                : provider === "google"
-                  ? "gemini-3.5-flash-lite"
-                  : provider === "openai"
-                    ? "gpt-4o"
-                    : provider === "anthropic"
-                      ? "claude-3-7-sonnet-latest"
-                      : "llama3.1"
-            }
-            className="w-full rounded-lg bg-sam-elevated border border-sam-border px-2.5 py-1.5 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-ai"
-          />
-        </div>
-
-        <div className="flex items-center gap-2 pt-1">
-          <button
-            type="button"
-            onClick={saveProviderSettings}
-            disabled={saving}
-            className="flex-1 py-1.5 px-3 rounded-lg bg-sam-ai text-white font-medium hover:opacity-90 flex items-center justify-center gap-1.5"
-          >
-            {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            Salvar
-          </button>
-          <button
-            type="button"
-            onClick={testConnection}
-            disabled={testing}
-            className="py-1.5 px-3 rounded-lg bg-sam-subtle text-sam-ink-primary hover:bg-sam-border/70 flex items-center gap-1"
-          >
-            {testing && <Loader2 className="w-3 h-3 animate-spin" />}
-            Testar
-          </button>
-        </div>
-
-        {statusMsg && (
-          <div className="text-[11px] px-2.5 py-1.5 rounded-lg bg-sam-elevated border border-sam-border text-sam-ink-secondary">
-            {statusMsg}
-          </div>
-        )}
-      </section>
-
-      {/* 2. Comportamento e Segurança */}
-      <section className="space-y-2 border-t border-sam-border pt-3">
-        <div className="font-medium text-sam-ink-primary flex items-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5 text-sam-ai" />
-          Preferências de conversa
-        </div>
-
-        <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-sam-elevated border border-sam-border cursor-pointer">
-          <div>
-            <div className="font-medium text-[11px] text-sam-ink-primary">
-              Modo &ldquo;Só ler&rdquo;
-            </div>
-            <div className="text-[10px] text-sam-ink-muted">
-              Consulta suas notas, mas nunca cria ou altera nada
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={config.preferences.readOnly}
-            onChange={(e) => updatePref({ readOnly: e.target.checked })}
-            className="accent-sam-ai"
-          />
-        </label>
-
-        <div className="flex items-center justify-between gap-2 p-2 rounded-lg bg-sam-elevated border border-sam-border">
-          <div>
-            <div className="font-medium text-[11px] text-sam-ink-primary">
-              Tamanho das respostas
-            </div>
-            <div className="text-[10px] text-sam-ink-muted">
-              Curtas por padrão ou mais detalhadas
-            </div>
-          </div>
-          <div className="flex items-center gap-1 bg-sam-surface p-0.5 rounded-md border border-sam-border">
-            {(["SHORT", "DETAILED"] as const).map((len) => (
-              <button
-                key={len}
-                type="button"
-                onClick={() => updatePref({ answerLength: len })}
-                className={cn(
-                  "px-2 py-0.5 rounded text-[10px] transition-colors",
-                  config.preferences.answerLength === len
-                    ? "bg-sam-ai text-white font-medium"
-                    : "text-sam-ink-muted"
-                )}
-              >
-                {len === "SHORT" ? "Curta" : "Detalhada"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <label className="flex items-center justify-between gap-2 p-2 rounded-lg bg-sam-elevated border border-sam-border cursor-pointer">
-          <div className="flex items-center gap-1.5">
-            <Volume2 className="w-3.5 h-3.5 text-sam-ink-muted" />
-            <div>
-              <div className="font-medium text-[11px] text-sam-ink-primary">
-                Ler respostas em voz alta
-              </div>
-              <div className="text-[10px] text-sam-ink-muted">
-                Ótimo para conversar sem olhar para a tela
-              </div>
-            </div>
-          </div>
-          <input
-            type="checkbox"
-            checked={config.preferences.voiceReply}
-            onChange={(e) => updatePref({ voiceReply: e.target.checked })}
-            className="accent-sam-ai"
-          />
-        </label>
-      </section>
-
-      {/* 3. Privacidade por Cofre */}
-      <section className="space-y-2 border-t border-sam-border pt-3">
-        <div className="font-medium text-sam-ink-primary flex items-center gap-1.5">
-          <Lock className="w-3.5 h-3.5 text-sam-ai" />
-          Privacidade dos Cofres
-        </div>
-        <p className="text-[10px] text-sam-ink-muted">
-          Marque os cofres que você quer manter totalmente fora do alcance da IA:
-        </p>
-        <div className="space-y-1">
-          {vaults.map((v) => {
-            const blocked = config.preferences.blockedVaultIds.includes(v.id);
-            return (
-              <label
-                key={v.id}
-                className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-sam-elevated border border-sam-border cursor-pointer"
-              >
-                <span className="flex items-center gap-1.5 text-[11px] text-sam-ink-primary truncate">
-                  <SamVaultIcon
-                    icon={v.icon}
-                    className="w-3.5 h-3.5 text-sam-ink-muted shrink-0"
-                  />
-                  <span className="truncate">{v.name}</span>
-                </span>
-                <span className="flex items-center gap-1.5 text-[10px]">
-                  <span className={blocked ? "text-amber-600 dark:text-amber-400 font-medium" : "text-sam-ink-muted"}>
-                    {blocked ? "Privado (bloqueado)" : "IA pode ler"}
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={blocked}
-                    onChange={() => toggleVaultPrivacy(v.id)}
-                    className="accent-amber-500"
-                  />
-                </span>
-              </label>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* 4. Memória de Preferências */}
-      <section className="space-y-2 border-t border-sam-border pt-3 pb-4">
-        <div className="font-medium text-sam-ink-primary flex items-center gap-1.5">
-          <Brain className="w-3.5 h-3.5 text-sam-ai" />
-          Memórias do Assistente
-        </div>
-        <p className="text-[10px] text-sam-ink-muted">
-          Coisas que o SAM lembra sobre como você prefere conversar (você pode apagar a qualquer hora):
-        </p>
-
-        <div className="flex items-center gap-1.5">
-          <input
-            type="text"
-            value={newMemory}
-            onChange={(e) => setNewMemory(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && addMemory()}
-            placeholder='Ex: "Me chame de Paulo" ou "Use listas curtas"'
-            className="flex-1 rounded-lg bg-sam-elevated border border-sam-border px-2.5 py-1.5 text-[11px] text-sam-ink-primary focus:outline-none focus:border-sam-ai"
-          />
-          <button
-            type="button"
-            onClick={addMemory}
-            className="p-1.5 rounded-lg bg-sam-ai text-white hover:opacity-90"
-            title="Adicionar memória"
-          >
-            <Plus className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        {config.memories.length === 0 ? (
-          <div className="text-[11px] text-sam-ink-muted italic px-1">
-            Nenhuma memória salva ainda.
-          </div>
-        ) : (
-          <div className="space-y-1">
-            {config.memories.map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-sam-elevated border border-sam-border"
-              >
-                <span className="text-[11px] text-sam-ink-primary">{m.text}</span>
+            {!browserLlm.hasWebGpu ? (
+              <div className="p-3 rounded-xl bg-sam-elevated border border-sam-border space-y-2 text-[11px] text-sam-ink-secondary">
+                <div className="font-medium text-sam-ink-primary">
+                  WebGPU indisponível neste navegador
+                </div>
+                <p className="text-[10px] text-sam-ink-muted">
+                  Este navegador não suporta IA local. Use o modo Nuvem (Groq gratuita) para respostas rápidas sem ocupar espaço.
+                </p>
                 <button
                   type="button"
-                  onClick={() => removeMemory(m.id)}
-                  className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-red-500 shrink-0"
-                  title="Apagar memória"
+                  onClick={() => {
+                    samBrowserLlm.setPrefs({ preferLocalEngine: false });
+                    setView("HOME");
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-sam-accent text-sam-accent-fg font-medium"
                 >
-                  <Trash2 className="w-3 h-3" />
+                  Voltar para Modo Nuvem
                 </button>
               </div>
-            ))}
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  {(["light", "standard", "advanced"] as BrowserLlmTier[]).map(
+                    (tierId) => {
+                      const meta = BROWSER_LLM_TIERS[tierId];
+                      const isSelected = browserLlm.prefs.selectedTier === tierId;
+                      const isLoaded =
+                        browserLlm.loadedTier === tierId &&
+                        browserLlm.status === "ready";
+                      const isCached = browserLlm.cachedTiers[tierId];
+
+                      return (
+                        <button
+                          key={tierId}
+                          type="button"
+                          onClick={() =>
+                            samBrowserLlm.setPrefs({ selectedTier: tierId })
+                          }
+                          className={cn(
+                            "w-full text-left p-2.5 rounded-xl border transition-colors space-y-1",
+                            isSelected
+                              ? "border-sam-accent bg-sam-accent-soft/35 text-sam-ink-primary"
+                              : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-accent/40"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-xs text-sam-ink-primary">
+                              {meta.label}
+                            </span>
+                            <span className="text-[10px] text-sam-ink-muted shrink-0">
+                              {meta.sizeLabel}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-sam-ink-muted leading-snug">
+                            {meta.description}
+                          </div>
+                          <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                            {isLoaded && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-accent text-sam-accent-fg font-medium">
+                                Carregada agora
+                              </span>
+                            )}
+                            {!isLoaded && isCached && (
+                              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-accent-soft text-sam-accent font-medium">
+                                Já baixada
+                              </span>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+
+                {browserLlm.status === "downloading" && (
+                  <div className="p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-sam-ink-secondary">
+                      <span className="truncate">{browserLlm.progressText}</span>
+                      <span className="font-semibold shrink-0 ml-2">
+                        {Math.round(browserLlm.progress * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-sam-subtle overflow-hidden">
+                      <div
+                        className="h-full bg-sam-accent transition-all duration-300"
+                        style={{
+                          width: `${Math.max(4, Math.round(browserLlm.progress * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {browserLlm.status === "error" && browserLlm.errorMessage && (
+                  <div className="p-2.5 rounded-xl bg-sam-elevated border border-sam-accent/40 text-[10px] text-sam-ink-secondary space-y-1.5">
+                    <p>{browserLlm.errorMessage}</p>
+                    {browserLlm.prefs.selectedTier !== "light" && (
+                      <button
+                        type="button"
+                        onClick={() => samBrowserLlm.loadTier("light")}
+                        className="px-2.5 py-1 rounded-lg bg-sam-accent text-sam-accent-fg font-medium"
+                      >
+                        Usar Leve (Gemma 3 1B)
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex items-center gap-2">
+                  {browserLlm.status === "downloading" ? (
+                    <button
+                      type="button"
+                      onClick={() => samBrowserLlm.cancelOrUnload()}
+                      className="flex-1 py-2 px-3 rounded-xl bg-sam-subtle text-sam-ink-primary font-medium"
+                    >
+                      Cancelar download
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        samBrowserLlm.setPrefs({ preferLocalEngine: true });
+                        samBrowserLlm.loadTier(browserLlm.prefs.selectedTier);
+                      }}
+                      className="flex-1 py-2 px-3 rounded-xl bg-sam-accent text-sam-accent-fg font-medium hover:opacity-90 flex items-center justify-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
+                        ? `Ativar ${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].modelName}`
+                        : `Baixar (${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].sizeLabel})`}
+                    </button>
+                  )}
+
+                  {(browserLlm.cachedTiers.light ||
+                    browserLlm.cachedTiers.standard ||
+                    browserLlm.cachedTiers.advanced ||
+                    browserLlm.status === "ready") && (
+                    <button
+                      type="button"
+                      onClick={handleClearLocalCache}
+                      disabled={clearingCache}
+                      title="Apagar modelos do aparelho para liberar espaço"
+                      className="py-2 px-3 rounded-xl bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary flex items-center gap-1"
+                    >
+                      {clearingCache ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <HardDrive className="w-3.5 h-3.5" />
+                      )}
+                      <span>Limpar</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         )}
-      </section>
+
+        {/* ================================================================= */}
+        {/* SUB-MENU 3: ESTILO DAS RESPOSTAS E VOZ                            */}
+        {/* ================================================================= */}
+        {view === "BEHAVIOR" && (
+          <div className="space-y-2.5">
+            <div className="p-3 rounded-xl bg-sam-elevated border border-sam-border flex items-center justify-between gap-2">
+              <div>
+                <div className="font-medium text-xs text-sam-ink-primary">
+                  Tamanho das respostas
+                </div>
+                <div className="text-[10px] text-sam-ink-muted">
+                  Direto ao ponto ou mais detalhado
+                </div>
+              </div>
+              <div className="flex items-center gap-1 bg-sam-surface p-0.5 rounded-lg border border-sam-border">
+                {(["SHORT", "DETAILED"] as const).map((len) => (
+                  <button
+                    key={len}
+                    type="button"
+                    onClick={() => updatePref({ answerLength: len })}
+                    className={cn(
+                      "px-2.5 py-1 rounded-md text-[11px] transition-colors",
+                      config.preferences.answerLength === len
+                        ? "bg-sam-accent text-sam-accent-fg font-medium"
+                        : "text-sam-ink-muted"
+                    )}
+                  >
+                    {len === "SHORT" ? "Curta" : "Detalhada"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <label className="p-3 rounded-xl bg-sam-elevated border border-sam-border flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-start gap-2">
+                <ShieldCheck className="w-4 h-4 text-sam-ink-muted shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-xs text-sam-ink-primary">
+                    Modo &ldquo;Só ler&rdquo;
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted">
+                    A IA apenas responde, sem propor criar ou alterar notas
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={config.preferences.readOnly}
+                onChange={(e) => updatePref({ readOnly: e.target.checked })}
+                className="accent-sam-accent w-4 h-4 shrink-0"
+              />
+            </label>
+
+            <label className="p-3 rounded-xl bg-sam-elevated border border-sam-border flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-start gap-2">
+                <Volume2 className="w-4 h-4 text-sam-ink-muted shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-xs text-sam-ink-primary">
+                    Ler respostas em voz alta
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted">
+                    Fala a resposta automaticamente ao concluir
+                  </div>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={config.preferences.voiceReply}
+                onChange={(e) => updatePref({ voiceReply: e.target.checked })}
+                className="accent-sam-accent w-4 h-4 shrink-0"
+              />
+            </label>
+          </div>
+        )}
+
+        {/* ================================================================= */}
+        {/* SUB-MENU 4: PRIVACIDADE DOS COFRES E MEMÓRIAS                     */}
+        {/* ================================================================= */}
+        {view === "PRIVACY" && (
+          <div className="space-y-4">
+            <section className="space-y-2">
+              <div className="font-medium text-xs text-sam-ink-primary flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 text-sam-accent" />
+                Cofres protegidos
+              </div>
+              <p className="text-[10px] text-sam-ink-muted">
+                Marque os cofres que você quer manter fora do alcance da IA:
+              </p>
+              <div className="space-y-1.5">
+                {vaults.map((v) => {
+                  const blocked = config.preferences.blockedVaultIds.includes(v.id);
+                  return (
+                    <label
+                      key={v.id}
+                      className="flex items-center justify-between px-3 py-2 rounded-xl bg-sam-elevated border border-sam-border cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2 text-xs text-sam-ink-primary truncate">
+                        <SamVaultIcon
+                          icon={v.icon}
+                          className="w-3.5 h-3.5 text-sam-ink-muted shrink-0"
+                        />
+                        <span className="truncate">{v.name}</span>
+                      </span>
+                      <span className="flex items-center gap-2 text-[10px] shrink-0">
+                        <span
+                          className={
+                            blocked
+                              ? "text-sam-accent font-medium"
+                              : "text-sam-ink-muted"
+                          }
+                        >
+                          {blocked ? "Privado" : "Liberado"}
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={blocked}
+                          onChange={() => toggleVaultPrivacy(v.id)}
+                          className="accent-sam-accent w-4 h-4"
+                        />
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="space-y-2 border-t border-sam-border pt-3">
+              <div className="font-medium text-xs text-sam-ink-primary flex items-center gap-1.5">
+                <Brain className="w-3.5 h-3.5 text-sam-accent" />
+                Memórias do Assistente
+              </div>
+              <p className="text-[10px] text-sam-ink-muted">
+                Preferências que o SAM sempre lembra sobre você:
+              </p>
+
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={newMemory}
+                  onChange={(e) => setNewMemory(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && addMemory()}
+                  placeholder='Ex: "Me chame de Victor"'
+                  className="flex-1 rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                />
+                <button
+                  type="button"
+                  onClick={addMemory}
+                  className="p-2 rounded-xl bg-sam-accent text-sam-accent-fg hover:opacity-90"
+                  title="Adicionar memória"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+
+              {config.memories.length === 0 ? (
+                <div className="text-[11px] text-sam-ink-muted italic px-1">
+                  Nenhuma memória salva ainda.
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  {config.memories.map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sam-elevated border border-sam-border"
+                    >
+                      <span className="text-xs text-sam-ink-primary">{m.text}</span>
+                      <button
+                        type="button"
+                        onClick={() => removeMemory(m.id)}
+                        className="p-1 rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent shrink-0"
+                        title="Apagar memória"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </div>
+  );
+}
+
+function MenuRow({
+  icon,
+  title,
+  subtitle,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  subtitle: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="w-full px-3 py-2.5 flex items-center gap-3 hover:bg-sam-subtle/70 active:bg-sam-subtle transition-colors text-left"
+    >
+      <span className="text-sam-ink-secondary shrink-0">{icon}</span>
+      <div className="flex-1 min-w-0">
+        <div className="font-medium text-xs text-sam-ink-primary truncate">
+          {title}
+        </div>
+        <div className="text-[10px] text-sam-ink-muted truncate mt-0.5">
+          {subtitle}
+        </div>
+      </div>
+      <ChevronRight className="w-4 h-4 text-sam-ink-faint shrink-0" />
+    </button>
   );
 }
