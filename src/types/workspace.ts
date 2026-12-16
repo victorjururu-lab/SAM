@@ -355,7 +355,15 @@ export interface SamDatabase {
 // ============================================================================
 // CANVAS (QUADRO BRANCO INFINITO BIDIMENSIONAL)
 // ============================================================================
-export type CanvasNodeType = "TEXT_CARD" | "NOTE_CARD" | "IMAGE_CARD" | "PDF_CARD" | "WEBSITE_CARD";
+export type CanvasNodeType =
+  | "TEXT_CARD"
+  | "NOTE_CARD"
+  | "IMAGE_CARD"
+  | "PDF_CARD"
+  | "WEBSITE_CARD"
+  | "GROUP_CARD";
+
+export type CanvasAnchorSide = "top" | "right" | "bottom" | "left";
 
 export type CanvasColorKey =
   | "default"
@@ -376,6 +384,8 @@ export interface SamCanvasNode {
   height: number;
   color: CanvasColorKey;
   title?: string;
+  /** Em TEXT_CARD: `false` = caixa de texto minimalista sem cabeçalho; `true` = caixa com barra de título */
+  hasHeader?: boolean;
   text?: string;
   linkedPageId?: string | null;
   url?: string;
@@ -386,6 +396,8 @@ export interface SamCanvasEdge {
   canvasPageId: string;
   fromNodeId: string;
   toNodeId: string;
+  fromSide?: CanvasAnchorSide;
+  toSide?: CanvasAnchorSide;
   color: CanvasColorKey;
   label?: string;
 }

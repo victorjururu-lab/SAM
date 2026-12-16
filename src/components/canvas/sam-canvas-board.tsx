@@ -1,76 +1,293 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight,
+  AlignCenterHorizontal,
+  AlignCenterVertical,
+  AlignEndHorizontal,
+  AlignEndVertical,
+  AlignHorizontalSpaceAround,
+  AlignStartHorizontal,
+  AlignStartVertical,
+  AlignVerticalSpaceAround,
+  ChevronUp,
   ExternalLink,
   FileText,
   Globe,
+  Group,
+  Hand,
   Image as ImageIcon,
   LocateFixed,
   Minus,
+  MousePointer2,
+  Palette,
+  Pencil,
   Plus,
+  ScanSearch,
   StickyNote,
   Trash2,
+  Type,
   Upload,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samFetch } from "@/lib/firebase/client";
 import type {
+  CanvasAnchorSide,
   CanvasColorKey,
+  SamCanvasEdge,
   SamCanvasNode,
   SamPage,
 } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
 
-const CARD_COLOR_CLASSES: Record<
+const CARD_COLOR_STYLES: Record<
   CanvasColorKey,
-  { border: string; header: string; stroke: string }
+  {
+    border: string;
+    selectedBorder: string;
+    headerBg: string;
+    groupBg: string;
+    dot: string;
+    stroke: string;
+    label: string;
+  }
 > = {
   default: {
-    border: "border-sam-borderStrong",
-    header: "bg-sam-subtle/80",
-    stroke: "#64748b",
-  },
-  cobalt: {
-    border: "border-indigo-500/50",
-    header: "bg-indigo-500/15",
-    stroke: "#6366f1",
-  },
-  teal: {
-    border: "border-teal-500/50",
-    header: "bg-teal-500/15",
-    stroke: "#14b8a6",
-  },
-  emerald: {
-    border: "border-emerald-500/50",
-    header: "bg-emerald-500/15",
-    stroke: "#10b981",
-  },
-  amber: {
-    border: "border-amber-500/55",
-    header: "bg-amber-500/15",
-    stroke: "#f59e0b",
+    border: "border-sam-borderStrong/80",
+    selectedBorder: "border-sam-accent",
+    headerBg: "bg-sam-subtle/60",
+    groupBg: "bg-sam-subtle/20",
+    dot: "#8b8580",
+    stroke: "#8b8580",
+    label: "Padrão",
   },
   rose: {
-    border: "border-rose-500/55",
-    header: "bg-rose-500/15",
-    stroke: "#f43f5e",
+    border: "border-rose-500/75",
+    selectedBorder: "border-rose-400",
+    headerBg: "bg-rose-500/12",
+    groupBg: "bg-rose-500/8",
+    dot: "#f05a5a",
+    stroke: "#f05a5a",
+    label: "Vermelho",
+  },
+  amber: {
+    border: "border-amber-500/75",
+    selectedBorder: "border-amber-400",
+    headerBg: "bg-amber-500/12",
+    groupBg: "bg-amber-500/8",
+    dot: "#f59e0b",
+    stroke: "#f59e0b",
+    label: "Âmbar",
+  },
+  emerald: {
+    border: "border-emerald-500/75",
+    selectedBorder: "border-emerald-400",
+    headerBg: "bg-emerald-500/12",
+    groupBg: "bg-emerald-500/8",
+    dot: "#10b981",
+    stroke: "#10b981",
+    label: "Verde",
+  },
+  teal: {
+    border: "border-teal-500/75",
+    selectedBorder: "border-teal-400",
+    headerBg: "bg-teal-500/12",
+    groupBg: "bg-teal-500/8",
+    dot: "#14b8a6",
+    stroke: "#14b8a6",
+    label: "Turquesa",
+  },
+  cobalt: {
+    border: "border-indigo-500/75",
+    selectedBorder: "border-indigo-400",
+    headerBg: "bg-indigo-500/12",
+    groupBg: "bg-indigo-500/8",
+    dot: "#6366f1",
+    stroke: "#6366f1",
+    label: "Azul",
   },
   violet: {
-    border: "border-violet-500/55",
-    header: "bg-violet-500/15",
+    border: "border-violet-500/75",
+    selectedBorder: "border-violet-400",
+    headerBg: "bg-violet-500/12",
+    groupBg: "bg-violet-500/8",
+    dot: "#8b5cf6",
     stroke: "#8b5cf6",
+    label: "Roxo",
   },
 };
 
-const COLOR_DOTS: CanvasColorKey[] = [
-  "cobalt",
-  "teal",
-  "emerald",
-  "amber",
+const ALL_COLORS: CanvasColorKey[] = [
+  "default",
   "rose",
+  "amber",
+  "emerald",
+  "teal",
+  "cobalt",
   "violet",
 ];
+
+const ANCHOR_SIDES: CanvasAnchorSide[] = ["top", "right", "bottom", "left"];
+
+function getAnchorPoint(
+  node: SamCanvasNode,
+  side: CanvasAnchorSide
+): { x: number; y: number } {
+  switch (side) {
+    case "top":
+      return { x: node.x + node.width / 2, y: node.y };
+    case "right":
+      return { x: node.x + node.width, y: node.y + node.height / 2 };
+    case "bottom":
+      return { x: node.x + node.width / 2, y: node.y + node.height };
+    case "left":
+      return { x: node.x, y: node.y + node.height / 2 };
+  }
+}
+
+function chooseAutoSides(
+  from: SamCanvasNode,
+  to: SamCanvasNode,
+  preferredFrom?: CanvasAnchorSide,
+  preferredTo?: CanvasAnchorSide
+): { fromSide: CanvasAnchorSide; toSide: CanvasAnchorSide } {
+  const fcx = from.x + from.width / 2;
+  const fcy = from.y + from.height / 2;
+  const tcx = to.x + to.width / 2;
+  const tcy = to.y + to.height / 2;
+  const dx = tcx - fcx;
+  const dy = tcy - fcy;
+
+  let fromSide: CanvasAnchorSide = preferredFrom ?? "right";
+  let toSide: CanvasAnchorSide = preferredTo ?? "left";
+
+  if (!preferredFrom) {
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      fromSide = dx >= 0 ? "right" : "left";
+    } else {
+      fromSide = dy >= 0 ? "bottom" : "top";
+    }
+  }
+
+  if (!preferredTo) {
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      toSide = dx >= 0 ? "left" : "right";
+    } else {
+      toSide = dy >= 0 ? "top" : "bottom";
+    }
+  }
+
+  return { fromSide, toSide };
+}
+
+function buildEdgePath(
+  p1: { x: number; y: number },
+  s1: CanvasAnchorSide,
+  p2: { x: number; y: number },
+  s2: CanvasAnchorSide
+): string {
+  const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+  const offset = Math.max(42, Math.min(180, dist * 0.42));
+
+  const ctrl = (p: { x: number; y: number }, s: CanvasAnchorSide) => {
+    if (s === "right") return { x: p.x + offset, y: p.y };
+    if (s === "left") return { x: p.x - offset, y: p.y };
+    if (s === "bottom") return { x: p.x, y: p.y + offset };
+    return { x: p.x, y: p.y - offset };
+  };
+
+  const c1 = ctrl(p1, s1);
+  const c2 = ctrl(p2, s2);
+  return `M ${p1.x} ${p1.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${p2.x} ${p2.y}`;
+}
+
+function closestSideToPoint(
+  node: SamCanvasNode,
+  pt: { x: number; y: number }
+): CanvasAnchorSide {
+  let best: CanvasAnchorSide = "left";
+  let minDist = Infinity;
+  for (const s of ANCHOR_SIDES) {
+    const a = getAnchorPoint(node, s);
+    const d = Math.hypot(a.x - pt.x, a.y - pt.y);
+    if (d < minDist) {
+      minDist = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+/** Renderiza formatação simples (**negrito**, *itálico*, marcadores) nas caixas de texto fora do modo edição */
+function renderMinimalCardText(text: string): React.ReactNode {
+  if (!text.trim()) {
+    return (
+      <span className="text-sam-ink-faint italic">
+        Duplo clique para escrever...
+      </span>
+    );
+  }
+  const lines = text.split("\n");
+  return (
+    <div className="space-y-1">
+      {lines.map((line, i) => {
+        const isBullet = /^\s*[-•*]\s+/.test(line);
+        const content = isBullet ? line.replace(/^\s*[-•*]\s+/, "") : line;
+        const parts: React.ReactNode[] = [];
+        const regex = /(\*\*[^*]+\*\*|\*[^*]+\*|_[^_]+_)/g;
+        let last = 0;
+        let m: RegExpExecArray | null;
+        let k = 0;
+        while ((m = regex.exec(content))) {
+          if (m.index > last) parts.push(content.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith("**")) {
+            parts.push(
+              <strong key={k++} className="font-semibold text-sam-ink-primary">
+                {tok.slice(2, -2)}
+              </strong>
+            );
+          } else {
+            parts.push(
+              <em key={k++} className="italic">
+                {tok.slice(1, -1)}
+              </em>
+            );
+          }
+          last = m.index + tok.length;
+        }
+        if (last < content.length) parts.push(content.slice(last));
+        return (
+          <div
+            key={i}
+            className={cn(
+              "leading-relaxed break-words",
+              isBullet && "pl-3 relative before:content-['•'] before:absolute before:left-0 before:text-sam-ink-muted"
+            )}
+          >
+            {parts.length ? parts : "\u00A0"}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+interface MarqueeBox {
+  startX: number;
+  startY: number;
+  curX: number;
+  curY: number;
+}
+
+interface DraftConnection {
+  fromNodeId: string;
+  fromSide: CanvasAnchorSide;
+  startPoint: { x: number; y: number };
+  currentPoint: { x: number; y: number };
+  hoverTargetId: string | null;
+  hoverTargetSide: CanvasAnchorSide | null;
+}
 
 export function SamCanvasBoard({ page }: { page: SamPage }) {
   const {
@@ -80,7 +297,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     updatePage,
     addCanvasNode,
     updateCanvasNode,
-    deleteCanvasNode,
+    updateCanvasNodesBatch,
+    deleteCanvasNodes,
     addCanvasEdge,
     updateCanvasEdge,
     deleteCanvasEdge,
@@ -93,63 +311,269 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     viewport: { x: 40, y: 30, zoom: 1 },
   };
 
+  const boardRef = useRef<HTMLDivElement>(null);
   const [pan, setPan] = useState({
     x: board.viewport?.x ?? 40,
     y: board.viewport?.y ?? 30,
   });
   const [zoom, setZoom] = useState(board.viewport?.zoom ?? 1);
-  const [connectingFromId, setConnectingFromId] = useState<string | null>(null);
-  const [activeArrowColor, setActiveArrowColor] =
-    useState<CanvasColorKey>("cobalt");
+  const panRef = useRef(pan);
+  const zoomRef = useRef(zoom);
+  panRef.current = pan;
+  zoomRef.current = zoom;
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingFocusTarget, setEditingFocusTarget] = useState<"title" | "body">("body");
+  const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
+  const [draftConn, setDraftConn] = useState<DraftConnection | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
+
+  // Popovers da barra de seleção e do dock inferior
+  const [colorPickerOpen, setColorPickerOpen] = useState(false);
+  const [alignMenuOpen, setAlignMenuOpen] = useState(false);
+  const [textMenuOpen, setTextMenuOpen] = useState(false);
   const [notePickerOpen, setNotePickerOpen] = useState(false);
+
+  // No celular (sem botão do meio), alterna toque com 1 dedo entre Mover e Selecionar área
+  const [mobileTouchTool, setMobileTouchTool] = useState<"PAN" | "SELECT">("PAN");
 
   const imageUploadRef = useRef<HTMLInputElement>(null);
   const pdfUploadRef = useRef<HTMLInputElement>(null);
+  const pinchStateRef = useRef<{
+    dist: number;
+    midX: number;
+    midY: number;
+    startZoom: number;
+    startPanX: number;
+    startPanY: number;
+  } | null>(null);
+  const lastTapRef = useRef<{ nodeId: string; time: number } | null>(null);
 
-  const availableNotes = pages.filter(
-    (p) =>
-      !p.isInTrash &&
-      p.kind === "NOTE" &&
-      p.id !== page.id &&
-      !p.isTemplate
+  const availableNotes = useMemo(
+    () =>
+      pages.filter(
+        (p) =>
+          !p.isInTrash &&
+          p.kind === "NOTE" &&
+          p.id !== page.id &&
+          !p.isTemplate
+      ),
+    [pages, page.id]
   );
 
-  // Arrastar fundo infinito (Panning)
-  const handleBoardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("[data-canvas-card]")) return;
-    if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
-    setConnectingFromId(null);
-
-    const startX = e.clientX - pan.x;
-    const startY = e.clientY - pan.y;
-
-    const onMove = (ev: MouseEvent) => {
-      setPan({ x: ev.clientX - startX, y: ev.clientY - startY });
+  // Converte coordenadas da tela para coordenadas internas do quadro (mundo)
+  const screenToWorld = useCallback((clientX: number, clientY: number) => {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect) return { x: clientX, y: clientY };
+    return {
+      x: (clientX - rect.left - panRef.current.x) / zoomRef.current,
+      y: (clientY - rect.top - panRef.current.y) / zoomRef.current,
     };
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
-  };
+  }, []);
 
-  const startDragNode = (node: SamCanvasNode, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const startMouseX = e.clientX;
-    const startMouseY = e.clientY;
-    const origX = node.x;
-    const origY = node.y;
+  // Zoom suave ancorado em um ponto da tela (Ctrl+Scroll ou pinça no celular)
+  const applyZoomAtClientPoint = useCallback(
+    (nextZoomRaw: number, clientX: number, clientY: number) => {
+      const rect = boardRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const oldZoom = zoomRef.current;
+      const nextZoom = Number(
+        Math.max(0.25, Math.min(2.5, nextZoomRaw)).toFixed(3)
+      );
+      if (nextZoom === oldZoom) return;
 
-    const onMove = (ev: MouseEvent) => {
-      const dx = (ev.clientX - startMouseX) / zoom;
-      const dy = (ev.clientY - startMouseY) / zoom;
-      updateCanvasNode(page.id, node.id, {
-        x: Math.round(origX + dx),
-        y: Math.round(origY + dy),
+      const cursorX = clientX - rect.left;
+      const cursorY = clientY - rect.top;
+      const worldX = (cursorX - panRef.current.x) / oldZoom;
+      const worldY = (cursorY - panRef.current.y) / oldZoom;
+
+      setZoom(nextZoom);
+      setPan({
+        x: cursorX - worldX * nextZoom,
+        y: cursorY - worldY * nextZoom,
       });
+    },
+    []
+  );
+
+  // Listener nativo não-passivo para Ctrl+Scroll dar zoom no Canvas sem dar zoom na página toda do navegador!
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 0.9 : 1.1;
+        applyZoomAtClientPoint(zoomRef.current * factor, e.clientX, e.clientY);
+      }
     };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [applyZoomAtClientPoint]);
+
+  // Atalhos de teclado (Delete apaga selecionadas, Esc limpa seleção/edição, Ctrl+A seleciona todas)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+
+      if (e.key === "Escape") {
+        setEditingNodeId(null);
+        setColorPickerOpen(false);
+        setAlignMenuOpen(false);
+        setTextMenuOpen(false);
+        setNotePickerOpen(false);
+        if (!inInput) {
+          setSelectedIds([]);
+          setSelectedEdgeId(null);
+        }
+        return;
+      }
+
+      if (inInput) return;
+
+      if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
+        e.preventDefault();
+        deleteCanvasNodes(page.id, selectedIds);
+        setSelectedIds([]);
+      } else if ((e.key === "Delete" || e.key === "Backspace") && selectedEdgeId) {
+        e.preventDefault();
+        deleteCanvasEdge(page.id, selectedEdgeId);
+        setSelectedEdgeId(null);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        setSelectedIds(board.nodes.map((n) => n.id));
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    board.nodes,
+    deleteCanvasEdge,
+    deleteCanvasNodes,
+    page.id,
+    selectedEdgeId,
+    selectedIds,
+  ]);
+
+  // Centraliza e amplia o zoom exatamente sobre um conjunto de notas (função "Ampliar na seleção")
+  const zoomToNodes = useCallback((nodesToFit: SamCanvasNode[]) => {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect || nodesToFit.length === 0) return;
+
+    const minX = Math.min(...nodesToFit.map((n) => n.x));
+    const minY = Math.min(...nodesToFit.map((n) => n.y));
+    const maxX = Math.max(...nodesToFit.map((n) => n.x + n.width));
+    const maxY = Math.max(...nodesToFit.map((n) => n.y + n.height));
+    const boxW = Math.max(120, maxX - minX);
+    const boxH = Math.max(100, maxY - minY);
+
+    const pad = 90;
+    const scaleX = (rect.width - pad * 2) / boxW;
+    const scaleY = (rect.height - pad * 2) / boxH;
+    const nextZoom = Number(
+      Math.max(0.3, Math.min(1.6, Math.min(scaleX, scaleY))).toFixed(2)
+    );
+
+    const centerX = minX + boxW / 2;
+    const centerY = minY + boxH / 2;
+    setZoom(nextZoom);
+    setPan({
+      x: Math.round(rect.width / 2 - centerX * nextZoom),
+      y: Math.round(rect.height / 2 - centerY * nextZoom),
+    });
+  }, []);
+
+  // =========================================================================
+  // INTERAÇÃO NO FUNDO DO QUADRO:
+  // - Botão do meio (scroll click) -> arrastar/mover o quadro (Pan)
+  // - Botão esquerdo + segurar e arrastar -> retângulo de seleção múltipla
+  // =========================================================================
+  const handleBoardMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
+
+    // Botão do meio (scroll do mouse): move o quadro mesmo se clicar sobre um cartão!
+    if (e.button === 1) {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsPanning(true);
+      const startX = e.clientX - panRef.current.x;
+      const startY = e.clientY - panRef.current.y;
+
+      const onMove = (ev: MouseEvent) => {
+        setPan({ x: ev.clientX - startX, y: ev.clientY - startY });
+      };
+      const onUp = () => {
+        setIsPanning(false);
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+      return;
+    }
+
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-card]")) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-edge]")) return;
+
+    // Clique esquerdo no fundo vazio: fecha menus/edição e inicia área de seleção
+    setEditingNodeId(null);
+    setColorPickerOpen(false);
+    setAlignMenuOpen(false);
+    setTextMenuOpen(false);
+    setNotePickerOpen(false);
+    setSelectedEdgeId(null);
+
+    const startWorld = screenToWorld(e.clientX, e.clientY);
+    const keepPrevious = e.shiftKey ? [...selectedIds] : [];
+    if (!e.shiftKey) setSelectedIds([]);
+
+    let movedEnough = false;
+    const onMove = (ev: MouseEvent) => {
+      const curWorld = screenToWorld(ev.clientX, ev.clientY);
+      if (
+        !movedEnough &&
+        Math.hypot(curWorld.x - startWorld.x, curWorld.y - startWorld.y) > 4
+      ) {
+        movedEnough = true;
+      }
+      if (!movedEnough) return;
+
+      const box: MarqueeBox = {
+        startX: startWorld.x,
+        startY: startWorld.y,
+        curX: curWorld.x,
+        curY: curWorld.y,
+      };
+      setMarquee(box);
+
+      const x1 = Math.min(box.startX, box.curX);
+      const y1 = Math.min(box.startY, box.curY);
+      const x2 = Math.max(box.startX, box.curX);
+      const y2 = Math.max(box.startY, box.curY);
+
+      const hits = board.nodes
+        .filter(
+          (n) =>
+            n.x < x2 &&
+            n.x + n.width > x1 &&
+            n.y < y2 &&
+            n.y + n.height > y1
+        )
+        .map((n) => n.id);
+
+      setSelectedIds([...new Set([...keepPrevious, ...hits])]);
+    };
+
     const onUp = () => {
+      setMarquee(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
     };
@@ -157,28 +581,478 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     window.addEventListener("mouseup", onUp);
   };
 
-  const startResizeNode = (node: SamCanvasNode, e: React.MouseEvent) => {
+  // =========================================================================
+  // INTERAÇÃO TOUCH NO CELULAR (Pinça para Zoom + 2 dedos para mover + 1 dedo Mover/Selecionar)
+  // =========================================================================
+  const singleTouchActionRef = useRef<{
+    mode: "PAN" | "SELECT";
+    startClientX: number;
+    startClientY: number;
+    startPanX: number;
+    startPanY: number;
+    startWorld: { x: number; y: number };
+  } | null>(null);
+
+  const handleBoardTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
+
+    if (e.touches.length === 2) {
+      singleTouchActionRef.current = null;
+      setMarquee(null);
+      const [t1, t2] = [e.touches[0], e.touches[1]];
+      pinchStateRef.current = {
+        dist: Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1,
+        midX: (t1.clientX + t2.clientX) / 2,
+        midY: (t1.clientY + t2.clientY) / 2,
+        startZoom: zoomRef.current,
+        startPanX: panRef.current.x,
+        startPanY: panRef.current.y,
+      };
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      if ((e.target as HTMLElement).closest("[data-canvas-card]")) return;
+      if ((e.target as HTMLElement).closest("[data-canvas-edge]")) return;
+
+      const t = e.touches[0];
+      setEditingNodeId(null);
+      setColorPickerOpen(false);
+      setAlignMenuOpen(false);
+      setTextMenuOpen(false);
+      setNotePickerOpen(false);
+      setSelectedEdgeId(null);
+      if (mobileTouchTool === "SELECT") {
+        setSelectedIds([]);
+      }
+
+      singleTouchActionRef.current = {
+        mode: mobileTouchTool,
+        startClientX: t.clientX,
+        startClientY: t.clientY,
+        startPanX: panRef.current.x,
+        startPanY: panRef.current.y,
+        startWorld: screenToWorld(t.clientX, t.clientY),
+      };
+    }
+  };
+
+  const handleBoardTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+    // Pinça com 2 dedos (zoom + pan simultâneos)
+    if (e.touches.length === 2 && pinchStateRef.current) {
+      const [t1, t2] = [e.touches[0], e.touches[1]];
+      const rect = boardRef.current?.getBoundingClientRect();
+      if (!rect) return;
+
+      const curDist =
+        Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
+      const curMidX = (t1.clientX + t2.clientX) / 2;
+      const curMidY = (t1.clientY + t2.clientY) / 2;
+      const ps = pinchStateRef.current;
+
+      const nextZoom = Number(
+        Math.max(0.25, Math.min(2.5, ps.startZoom * (curDist / ps.dist))).toFixed(3)
+      );
+      const worldMidX = (ps.midX - rect.left - ps.startPanX) / ps.startZoom;
+      const worldMidY = (ps.midY - rect.top - ps.startPanY) / ps.startZoom;
+
+      setZoom(nextZoom);
+      setPan({
+        x: curMidX - rect.left - worldMidX * nextZoom,
+        y: curMidY - rect.top - worldMidY * nextZoom,
+      });
+      return;
+    }
+
+    if (e.touches.length === 1 && singleTouchActionRef.current) {
+      const t = e.touches[0];
+      const act = singleTouchActionRef.current;
+      if (act.mode === "PAN") {
+        setPan({
+          x: act.startPanX + (t.clientX - act.startClientX),
+          y: act.startPanY + (t.clientY - act.startClientY),
+        });
+      } else {
+        const curWorld = screenToWorld(t.clientX, t.clientY);
+        const box: MarqueeBox = {
+          startX: act.startWorld.x,
+          startY: act.startWorld.y,
+          curX: curWorld.x,
+          curY: curWorld.y,
+        };
+        setMarquee(box);
+        const x1 = Math.min(box.startX, box.curX);
+        const y1 = Math.min(box.startY, box.curY);
+        const x2 = Math.max(box.startX, box.curX);
+        const y2 = Math.max(box.startY, box.curY);
+        const hits = board.nodes
+          .filter(
+            (n) =>
+              n.x < x2 &&
+              n.x + n.width > x1 &&
+              n.y < y2 &&
+              n.y + n.height > y1
+          )
+          .map((n) => n.id);
+        setSelectedIds(hits);
+      }
+    }
+  };
+
+  const handleBoardTouchEnd = () => {
+    if (pinchStateRef.current) {
+      pinchStateRef.current = null;
+    }
+    if (singleTouchActionRef.current) {
+      const act = singleTouchActionRef.current;
+      if (act.mode === "PAN" && !marquee) {
+        // Toque simples no fundo sem arrastar limpa seleção
+        setSelectedIds((prev) => (prev.length > 0 ? [] : prev));
+      }
+      singleTouchActionRef.current = null;
+      setMarquee(null);
+    }
+  };
+
+  // =========================================================================
+  // MOVER CARTÃO (OU MÚLTIPLOS CARTÕES SELECIONADOS / CONTEÚDO DE UM GRUPO)
+  // =========================================================================
+  const startDragNodes = (
+    clickedNode: SamCanvasNode,
+    e: React.PointerEvent<HTMLElement>
+  ) => {
+    // Botão do meio sempre move o quadro inteiro (sobe para handleBoardMouseDown)
+    if (e.button === 1) return;
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    if (editingNodeId === clickedNode.id) return;
+
+    e.stopPropagation();
+
+    // Duplo toque rápido no celular entra em edição do cartão de texto
+    if (e.pointerType === "touch") {
+      const now = Date.now();
+      if (
+        lastTapRef.current &&
+        lastTapRef.current.nodeId === clickedNode.id &&
+        now - lastTapRef.current.time < 340
+      ) {
+        lastTapRef.current = null;
+        if (clickedNode.type === "TEXT_CARD" || clickedNode.type === "GROUP_CARD") {
+          setEditingNodeId(clickedNode.id);
+          setEditingFocusTarget(clickedNode.type === "GROUP_CARD" ? "title" : "body");
+          return;
+        }
+      } else {
+        lastTapRef.current = { nodeId: clickedNode.id, time: now };
+      }
+    }
+
+    setColorPickerOpen(false);
+    setAlignMenuOpen(false);
+    setSelectedEdgeId(null);
+
+    // Atualiza seleção (Shift/Ctrl alterna; clicar em um já selecionado mantém o grupo selecionado)
+    let activeSelection = selectedIds;
+    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+      activeSelection = selectedIds.includes(clickedNode.id)
+        ? selectedIds.filter((id) => id !== clickedNode.id)
+        : [...selectedIds, clickedNode.id];
+      setSelectedIds(activeSelection);
+    } else if (!selectedIds.includes(clickedNode.id)) {
+      activeSelection = [clickedNode.id];
+      setSelectedIds(activeSelection);
+    }
+
+    // Se o usuário clicou em um Grupo, move também todos os cartões que estão dentro dele!
+    const idsToMove = new Set<string>(activeSelection);
+    for (const id of activeSelection) {
+      const n = board.nodes.find((x) => x.id === id);
+      if (n && n.type === "GROUP_CARD") {
+        board.nodes.forEach((other) => {
+          if (
+            other.id !== n.id &&
+            other.x >= n.x - 10 &&
+            other.y >= n.y - 10 &&
+            other.x + other.width <= n.x + n.width + 10 &&
+            other.y + other.height <= n.y + n.height + 10
+          ) {
+            idsToMove.add(other.id);
+          }
+        });
+      }
+    }
+
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const initialPositions = board.nodes
+      .filter((n) => idsToMove.has(n.id))
+      .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+
+    let hasMoved = false;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startClientX) / zoomRef.current;
+      const dy = (ev.clientY - startClientY) / zoomRef.current;
+      if (!hasMoved && Math.hypot(dx, dy) > 2.5) {
+        hasMoved = true;
+      }
+      if (!hasMoved) return;
+
+      updateCanvasNodesBatch(
+        page.id,
+        initialPositions.map((p) => ({
+          id: p.id,
+          patch: { x: Math.round(p.x + dx), y: Math.round(p.y + dy) },
+        }))
+      );
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  // =========================================================================
+  // ARRASTAR PONTO DA EXTREMIDADE PARA CONECTAR COM SETA A OUTRA NOTA
+  // =========================================================================
+  const startDragConnection = (
+    fromNode: SamCanvasNode,
+    fromSide: CanvasAnchorSide,
+    e: React.PointerEvent<HTMLButtonElement>
+  ) => {
     e.stopPropagation();
     e.preventDefault();
-    const startMouseX = e.clientX;
-    const startMouseY = e.clientY;
+    const startPoint = getAnchorPoint(fromNode, fromSide);
+
+    let latest: DraftConnection = {
+      fromNodeId: fromNode.id,
+      fromSide,
+      startPoint,
+      currentPoint: startPoint,
+      hoverTargetId: null,
+      hoverTargetSide: null,
+    };
+    setDraftConn(latest);
+
+    const onMove = (ev: PointerEvent) => {
+      const pt = screenToWorld(ev.clientX, ev.clientY);
+      // Detecta se o cursor/dedo está sobre outra nota (com tolerância de 16px na borda)
+      const hitNode = [...board.nodes]
+        .reverse()
+        .find(
+          (n) =>
+            n.id !== fromNode.id &&
+            n.type !== "GROUP_CARD" &&
+            pt.x >= n.x - 16 &&
+            pt.x <= n.x + n.width + 16 &&
+            pt.y >= n.y - 16 &&
+            pt.y <= n.y + n.height + 16
+        );
+
+      latest = {
+        ...latest,
+        currentPoint: pt,
+        hoverTargetId: hitNode?.id ?? null,
+        hoverTargetSide: hitNode ? closestSideToPoint(hitNode, pt) : null,
+      };
+      setDraftConn(latest);
+    };
+
+    const onUp = () => {
+      if (latest.hoverTargetId) {
+        addCanvasEdge(
+          page.id,
+          latest.fromNodeId,
+          latest.hoverTargetId,
+          fromNode.color === "default" ? "default" : fromNode.color,
+          "",
+          latest.fromSide,
+          latest.hoverTargetSide ?? undefined
+        );
+      }
+      setDraftConn(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const startResizeNode = (
+    node: SamCanvasNode,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
     const origW = node.width;
     const origH = node.height;
 
-    const onMove = (ev: MouseEvent) => {
-      const dw = (ev.clientX - startMouseX) / zoom;
-      const dh = (ev.clientY - startMouseY) / zoom;
+    const onMove = (ev: PointerEvent) => {
+      const dw = (ev.clientX - startX) / zoomRef.current;
+      const dh = (ev.clientY - startY) / zoomRef.current;
       updateCanvasNode(page.id, node.id, {
-        width: Math.max(190, Math.round(origW + dw)),
-        height: Math.max(110, Math.round(origH + dh)),
+        width: Math.max(170, Math.round(origW + dw)),
+        height: Math.max(90, Math.round(origH + dh)),
       });
     };
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
     };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  // =========================================================================
+  // AÇÕES DA BARRA DE SELEÇÃO (Apagar, Cor, Ampliar, Grupo, Alinhar)
+  // =========================================================================
+  const selectedNodes = useMemo(
+    () => board.nodes.filter((n) => selectedIds.includes(n.id)),
+    [board.nodes, selectedIds]
+  );
+
+  const selectionBounds = useMemo(() => {
+    if (selectedNodes.length === 0) return null;
+    const minX = Math.min(...selectedNodes.map((n) => n.x));
+    const minY = Math.min(...selectedNodes.map((n) => n.y));
+    const maxX = Math.max(...selectedNodes.map((n) => n.x + n.width));
+    const maxY = Math.max(...selectedNodes.map((n) => n.y + n.height));
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }, [selectedNodes]);
+
+  const handleCreateGroupFromSelection = () => {
+    if (!selectionBounds || selectedNodes.length === 0) return;
+    const padX = 28;
+    const padTop = 44;
+    const padBottom = 28;
+    const groupNode = addCanvasNode(page.id, {
+      type: "GROUP_CARD",
+      x: Math.round(selectionBounds.x - padX),
+      y: Math.round(selectionBounds.y - padTop),
+      width: Math.round(selectionBounds.width + padX * 2),
+      height: Math.round(selectionBounds.height + padTop + padBottom),
+      title: "Grupo",
+      color: selectedNodes[0]?.color ?? "default",
+    });
+    setSelectedIds([groupNode.id]);
+    setEditingNodeId(groupNode.id);
+    setEditingFocusTarget("title");
+  };
+
+  const handleAlignSelected = (
+    mode:
+      | "LEFT"
+      | "CENTER_X"
+      | "RIGHT"
+      | "TOP"
+      | "CENTER_Y"
+      | "BOTTOM"
+      | "DIST_X"
+      | "DIST_Y"
+  ) => {
+    if (selectedNodes.length < 2 || !selectionBounds) return;
+    let updates: Array<{ id: string; patch: Partial<SamCanvasNode> }> = [];
+
+    if (mode === "LEFT") {
+      updates = selectedNodes.map((n) => ({ id: n.id, patch: { x: selectionBounds.x } }));
+    } else if (mode === "RIGHT") {
+      const right = selectionBounds.x + selectionBounds.width;
+      updates = selectedNodes.map((n) => ({
+        id: n.id,
+        patch: { x: Math.round(right - n.width) },
+      }));
+    } else if (mode === "CENTER_X") {
+      const mid = selectionBounds.x + selectionBounds.width / 2;
+      updates = selectedNodes.map((n) => ({
+        id: n.id,
+        patch: { x: Math.round(mid - n.width / 2) },
+      }));
+    } else if (mode === "TOP") {
+      updates = selectedNodes.map((n) => ({ id: n.id, patch: { y: selectionBounds.y } }));
+    } else if (mode === "BOTTOM") {
+      const bottom = selectionBounds.y + selectionBounds.height;
+      updates = selectedNodes.map((n) => ({
+        id: n.id,
+        patch: { y: Math.round(bottom - n.height) },
+      }));
+    } else if (mode === "CENTER_Y") {
+      const mid = selectionBounds.y + selectionBounds.height / 2;
+      updates = selectedNodes.map((n) => ({
+        id: n.id,
+        patch: { y: Math.round(mid - n.height / 2) },
+      }));
+    } else if (mode === "DIST_X" && selectedNodes.length >= 3) {
+      const sorted = [...selectedNodes].sort((a, b) => a.x - b.x);
+      const totalW = sorted.reduce((acc, n) => acc + n.width, 0);
+      const firstX = sorted[0].x;
+      const lastRight = sorted[sorted.length - 1].x + sorted[sorted.length - 1].width;
+      const gap = Math.max(16, (lastRight - firstX - totalW) / (sorted.length - 1));
+      let cursor = firstX;
+      updates = sorted.map((n) => {
+        const u = { id: n.id, patch: { x: Math.round(cursor) } };
+        cursor += n.width + gap;
+        return u;
+      });
+    } else if (mode === "DIST_Y" && selectedNodes.length >= 3) {
+      const sorted = [...selectedNodes].sort((a, b) => a.y - b.y);
+      const totalH = sorted.reduce((acc, n) => acc + n.height, 0);
+      const firstY = sorted[0].y;
+      const lastBottom = sorted[sorted.length - 1].y + sorted[sorted.length - 1].height;
+      const gap = Math.max(16, (lastBottom - firstY - totalH) / (sorted.length - 1));
+      let cursor = firstY;
+      updates = sorted.map((n) => {
+        const u = { id: n.id, patch: { y: Math.round(cursor) } };
+        cursor += n.height + gap;
+        return u;
+      });
+    }
+
+    if (updates.length > 0) {
+      updateCanvasNodesBatch(page.id, updates);
+    }
+    setAlignMenuOpen(false);
+  };
+
+  // Posição central visível do viewport para criar novos cartões bem na frente do usuário
+  const getViewportCenterWorld = () => {
+    const rect = boardRef.current?.getBoundingClientRect();
+    if (!rect) return { x: 140, y: 120 };
+    return {
+      x: Math.round((rect.width / 2 - panRef.current.x) / zoomRef.current - 125),
+      y: Math.round((rect.height / 2 - panRef.current.y) / zoomRef.current - 75),
+    };
+  };
+
+  const createTextCard = (withTitle: boolean) => {
+    const center = getViewportCenterWorld();
+    const jitter = (board.nodes.length % 5) * 18;
+    const created = addCanvasNode(page.id, {
+      type: "TEXT_CARD",
+      x: center.x + jitter,
+      y: center.y + jitter,
+      width: 260,
+      height: withTitle ? 170 : 155,
+      color: "default",
+      hasHeader: withTitle,
+      title: "",
+      text: "",
+    });
+    setTextMenuOpen(false);
+    setSelectedIds([created.id]);
+    setEditingNodeId(created.id);
+    setEditingFocusTarget(withTitle ? "title" : "body");
   };
 
   const handleFileUploadCard = async (
@@ -189,119 +1063,152 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     if (!file) return;
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch("/api/import-export", {
+    const res = await samFetch("/api/import-export", {
       method: "POST",
       body: form,
     });
     if (res.ok) {
       const data = (await res.json()) as { url: string; fileName: string };
+      const center = getViewportCenterWorld();
       addCanvasNode(page.id, {
         type: cardType,
+        x: center.x,
+        y: center.y,
         title: data.fileName,
         url: data.url,
         color: cardType === "PDF_CARD" ? "rose" : "emerald",
       });
     }
+    e.target.value = "";
   };
+
+  // Grupos sempre renderizam atrás das notas
+  const orderedNodes = useMemo(() => {
+    const groups = board.nodes.filter((n) => n.type === "GROUP_CARD");
+    const regular = board.nodes.filter((n) => n.type !== "GROUP_CARD");
+    return [...groups, ...regular];
+  }, [board.nodes]);
+
+  const marqueeRect = marquee
+    ? {
+        left: Math.min(marquee.startX, marquee.curX),
+        top: Math.min(marquee.startY, marquee.curY),
+        width: Math.abs(marquee.curX - marquee.startX),
+        height: Math.abs(marquee.curY - marquee.startY),
+      }
+    : null;
 
   return (
     <div
+      ref={boardRef}
       onMouseDown={handleBoardMouseDown}
-      onWheel={(e) => {
-        if (e.ctrlKey || e.metaKey) {
-          e.preventDefault();
-          const delta = e.deltaY > 0 ? -0.08 : 0.08;
-          setZoom((z) => Number(Math.max(0.45, Math.min(1.8, z + delta)).toFixed(2)));
-        }
+      onAuxClick={(e) => {
+        if (e.button === 1) e.preventDefault();
       }}
+      onTouchStart={handleBoardTouchStart}
+      onTouchMove={handleBoardTouchMove}
+      onTouchEnd={handleBoardTouchEnd}
       style={{
         backgroundImage:
-          "radial-gradient(hsl(var(--sam-border-strong)) 1px, transparent 1px)",
+          "radial-gradient(hsl(var(--sam-border-strong) / 0.55) 1px, transparent 1px)",
         backgroundSize: `${22 * zoom}px ${22 * zoom}px`,
         backgroundPosition: `${pan.x}px ${pan.y}px`,
       }}
-      className="relative w-full h-full min-h-[calc(100vh-5.5rem)] overflow-hidden bg-sam-canvas select-none cursor-grab active:cursor-grabbing"
+      className={cn(
+        "relative w-full h-full min-h-[calc(100dvh-6rem)] overflow-hidden bg-sam-canvas select-none touch-none",
+        isPanning ? "cursor-grabbing" : "cursor-default"
+      )}
     >
-      {/* Cabeçalho Flutuante do Quadro Branco */}
+      {/* Cabeçalho Flutuante Minimalista */}
       <div
         data-canvas-ui
-        className="absolute top-3 left-4 z-20 flex items-center gap-2 px-3 py-1.5 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs"
+        className="absolute top-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs max-w-[52vw] sm:max-w-xs"
       >
-        <span className="text-lg">{page.iconValue || "🎨"}</span>
         <input
           type="text"
           value={page.title}
           onChange={(e) => updatePage(page.id, { title: e.target.value })}
-          className="bg-transparent font-semibold text-sm text-sam-ink-primary focus:outline-none w-56"
-          placeholder="Nome do Quadro Branco..."
+          className="bg-transparent font-serif font-semibold text-sm text-sam-ink-primary focus:outline-none w-full min-w-0"
+          placeholder="Nome do Quadro..."
         />
       </div>
 
-      {/* Controles de Zoom & Cor das Setas (Canto Superior Direito) */}
+      {/* Controles de Zoom + Alternador Mobile (Mover vs Selecionar Área) */}
       <div
         data-canvas-ui
-        className="absolute top-3 right-4 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs text-xs"
+        className="absolute top-3 right-3 z-20 flex items-center gap-1 px-2 py-1 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs text-xs"
       >
-        <span className="text-[11px] text-sam-ink-muted">Cor da seta:</span>
-        <div className="flex items-center gap-1 pr-2 border-r border-sam-border">
-          {COLOR_DOTS.map((ck) => (
-            <button
-              key={ck}
-              type="button"
-              onClick={() => setActiveArrowColor(ck)}
-              style={{ backgroundColor: CARD_COLOR_CLASSES[ck].stroke }}
-              className={cn(
-                "w-4 h-4 rounded-full transition-transform",
-                activeArrowColor === ck && "scale-125 ring-2 ring-sam-ink-primary"
-              )}
-              title={`Cor ${ck}`}
-            />
-          ))}
+        {/* Alternador de toque com 1 dedo para celular/tablet */}
+        <div className="flex md:hidden items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5 mr-1">
+          <button
+            type="button"
+            onClick={() => setMobileTouchTool("PAN")}
+            className={cn(
+              "p-1 rounded-xs transition-colors",
+              mobileTouchTool === "PAN"
+                ? "bg-sam-accent text-sam-accent-fg"
+                : "text-sam-ink-muted"
+            )}
+            title="Arrastar quadro com 1 dedo"
+          >
+            <Hand className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileTouchTool("SELECT")}
+            className={cn(
+              "p-1 rounded-xs transition-colors",
+              mobileTouchTool === "SELECT"
+                ? "bg-sam-accent text-sam-accent-fg"
+                : "text-sam-ink-muted"
+            )}
+            title="Selecionar área com 1 dedo"
+          >
+            <MousePointer2 className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.1).toFixed(2))))}
-          className="p-1 rounded hover:bg-sam-subtle"
-          title="Diminuir zoom"
+          onClick={() =>
+            setZoom((z) => Math.max(0.25, Number((z - 0.1).toFixed(2))))
+          }
+          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-secondary"
+          title="Diminuir zoom (Ctrl + Scroll)"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
-        <span className="font-mono text-[11px] w-11 text-center">
+        <span className="font-mono text-[11px] w-10 text-center text-sam-ink-primary">
           {Math.round(zoom * 100)}%
         </span>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(1.75, Number((z + 0.1).toFixed(2))))}
-          className="p-1 rounded hover:bg-sam-subtle"
-          title="Aumentar zoom"
+          onClick={() =>
+            setZoom((z) => Math.min(2.5, Number((z + 0.1).toFixed(2))))
+          }
+          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-secondary"
+          title="Aumentar zoom (Ctrl + Scroll)"
         >
           <Plus className="w-3.5 h-3.5" />
         </button>
         <button
           type="button"
           onClick={() => {
-            setPan({ x: 40, y: 30 });
-            setZoom(1);
+            if (board.nodes.length > 0) {
+              zoomToNodes(board.nodes);
+            } else {
+              setPan({ x: 40, y: 30 });
+              setZoom(1);
+            }
           }}
           className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
-          title="Centralizar quadro"
+          title="Enquadrar tudo"
         >
           <LocateFixed className="w-3.5 h-3.5" />
         </button>
       </div>
 
-      {/* Aviso amigável quando estiver no modo de conectar dois cartões */}
-      {connectingFromId && (
-        <div
-          data-canvas-ui
-          className="absolute top-14 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-sam-accent text-white text-xs font-medium shadow-sam-float animate-sam-spring-in"
-        >
-          Clique em outro cartão para criar a seta colorida (ou clique no fundo para cancelar)
-        </div>
-      )}
-
-      {/* Camada Transformada (Pan + Zoom) contendo Setas SVG + Cartões */}
+      {/* Camada Transformada (Pan + Zoom) */}
       <div
         style={{
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
@@ -309,90 +1216,349 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         }}
         className="absolute inset-0 pointer-events-none"
       >
-        {/* Camada de Setas Coloridas Curvas (Bezier SVG) */}
-        <svg className="overflow-visible w-[4000px] h-[4000px] pointer-events-auto">
+        {/* ================================================================
+            SETAS CURVAS (BEZIER) ENTRE EXTREMIDADES DOS CARTÕES
+           ================================================================ */}
+        <svg className="overflow-visible w-[6000px] h-[6000px] pointer-events-none">
           <defs>
-            {Object.entries(CARD_COLOR_CLASSES).map(([ck, cfg]) => (
+            {Object.entries(CARD_COLOR_STYLES).map(([ck, cfg]) => (
               <marker
                 key={ck}
-                id={`arrow-${ck}`}
+                id={`sam-arrow-${ck}`}
                 viewBox="0 0 10 10"
-                refX="8"
+                refX="8.5"
                 refY="5"
-                markerWidth="6"
-                markerHeight="6"
+                markerWidth="6.5"
+                markerHeight="6.5"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill={cfg.stroke} />
+                <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill={cfg.stroke} />
               </marker>
             ))}
+            <marker
+              id="sam-arrow-draft"
+              viewBox="0 0 10 10"
+              refX="8.5"
+              refY="5"
+              markerWidth="6.5"
+              markerHeight="6.5"
+              orient="auto-start-reverse"
+            >
+              <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="hsl(var(--sam-accent))" />
+            </marker>
           </defs>
 
-          {board.edges.map((edge) => {
+          {board.edges.map((edge: SamCanvasEdge) => {
             const from = board.nodes.find((n) => n.id === edge.fromNodeId);
             const to = board.nodes.find((n) => n.id === edge.toNodeId);
             if (!from || !to) return null;
 
-            const x1 = from.x + from.width / 2;
-            const y1 = from.y + from.height / 2;
-            const x2 = to.x + to.width / 2;
-            const y2 = to.y + to.height / 2;
-            const dx = Math.abs(x2 - x1) * 0.45;
-            const d = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-            const midX = (x1 + x2) / 2;
-            const midY = (y1 + y2) / 2;
+            const { fromSide, toSide } = chooseAutoSides(
+              from,
+              to,
+              edge.fromSide,
+              edge.toSide
+            );
+            const p1 = getAnchorPoint(from, fromSide);
+            const p2 = getAnchorPoint(to, toSide);
+            const d = buildEdgePath(p1, fromSide, p2, toSide);
+            const midX = (p1.x + p2.x) / 2;
+            const midY = (p1.y + p2.y) / 2;
+            const colorKey = edge.color || "default";
             const stroke =
-              CARD_COLOR_CLASSES[edge.color]?.stroke ??
-              CARD_COLOR_CLASSES.cobalt.stroke;
+              CARD_COLOR_STYLES[colorKey]?.stroke ??
+              CARD_COLOR_STYLES.default.stroke;
+            const isEdgeSelected = selectedEdgeId === edge.id;
 
             return (
-              <g key={edge.id}>
+              <g key={edge.id} data-canvas-edge className="pointer-events-auto">
+                {/* Área clicável invisível mais larga para facilitar clique/toque na seta */}
                 <path
                   d={d}
                   fill="none"
-                  stroke={stroke}
-                  strokeWidth={2.5}
-                  markerEnd={`url(#arrow-${edge.color || "cobalt"})`}
+                  stroke="transparent"
+                  strokeWidth={16}
+                  className="cursor-pointer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedIds([]);
+                    setSelectedEdgeId(isEdgeSelected ? null : edge.id);
+                  }}
                 />
-                <foreignObject
-                  x={midX - 70}
-                  y={midY - 14}
-                  width={140}
-                  height={28}
-                >
-                  <div className="flex items-center justify-center">
-                    <div className="group/edge inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-elevated border border-sam-border shadow-2xs text-[10px]">
-                      <input
-                        type="text"
-                        value={edge.label ?? ""}
-                        onChange={(e) =>
-                          updateCanvasEdge(page.id, edge.id, {
-                            label: e.target.value,
-                          })
-                        }
-                        placeholder="rótulo..."
-                        className="w-16 bg-transparent text-center text-sam-ink-secondary focus:outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => deleteCanvasEdge(page.id, edge.id)}
-                        className="opacity-0 group-hover/edge:opacity-100 text-sam-danger font-bold"
-                        title="Remover seta"
+                <path
+                  d={d}
+                  fill="none"
+                  stroke={isEdgeSelected ? "hsl(var(--sam-accent))" : stroke}
+                  strokeWidth={isEdgeSelected ? 2.8 : 2}
+                  markerEnd={`url(#sam-arrow-${colorKey})`}
+                  className="pointer-events-none transition-colors"
+                />
+
+                {(edge.label || isEdgeSelected) && (
+                  <foreignObject
+                    x={midX - 85}
+                    y={midY - 15}
+                    width={170}
+                    height={30}
+                  >
+                    <div className="flex items-center justify-center">
+                      <div
+                        data-canvas-ui
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-elevated border border-sam-border shadow-2xs text-[10px]"
                       >
-                        ×
-                      </button>
+                        <input
+                          type="text"
+                          value={edge.label ?? ""}
+                          onChange={(e) =>
+                            updateCanvasEdge(page.id, edge.id, {
+                              label: e.target.value,
+                            })
+                          }
+                          placeholder="rótulo..."
+                          className="w-20 bg-transparent text-center text-sam-ink-secondary focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteCanvasEdge(page.id, edge.id);
+                            setSelectedEdgeId(null);
+                          }}
+                          className="text-sam-danger font-bold px-0.5 hover:scale-110"
+                          title="Remover seta"
+                        >
+                          ×
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                </foreignObject>
+                  </foreignObject>
+                )}
               </g>
             );
           })}
+
+          {/* Seta temporária ao arrastar de um ponto de extremidade para outro cartão */}
+          {draftConn && (
+            <path
+              d={buildEdgePath(
+                draftConn.startPoint,
+                draftConn.fromSide,
+                draftConn.currentPoint,
+                draftConn.hoverTargetSide ??
+                  (draftConn.fromSide === "right"
+                    ? "left"
+                    : draftConn.fromSide === "left"
+                      ? "right"
+                      : draftConn.fromSide === "bottom"
+                        ? "top"
+                        : "bottom")
+              )}
+              fill="none"
+              stroke="hsl(var(--sam-accent))"
+              strokeWidth={2.2}
+              strokeDasharray="6 4"
+              markerEnd="url(#sam-arrow-draft)"
+            />
+          )}
         </svg>
 
-        {/* Cartões do Quadro Branco */}
-        {board.nodes.map((node) => {
+        {/* ================================================================
+            QUADRO DE SELEÇÃO MÚLTIPLA + BARRA FLUTUANTE ACIMA DAS NOTAS
+           ================================================================ */}
+        {selectionBounds && selectedNodes.length >= 2 && (
+          <div
+            style={{
+              left: `${selectionBounds.x - 10}px`,
+              top: `${selectionBounds.y - 10}px`,
+              width: `${selectionBounds.width + 20}px`,
+              height: `${selectionBounds.height + 20}px`,
+            }}
+            className="pointer-events-none absolute rounded-sam-md border border-sam-accent/55 bg-sam-accent/5 z-10"
+          />
+        )}
+
+        {/* Barra Flutuante de Ações sobre 1 ou mais notas selecionadas (na ordem exata do print!) */}
+        {selectionBounds && !editingNodeId && !marquee && !draftConn && (
+          <div
+            data-canvas-ui
+            style={{
+              left: `${selectionBounds.x + selectionBounds.width / 2}px`,
+              top: `${selectionBounds.y - 52}px`,
+              transform: `translateX(-50%) scale(${1 / zoom})`,
+              transformOrigin: "bottom center",
+            }}
+            onPointerDown={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto absolute z-40 flex flex-col items-center gap-1.5"
+          >
+            {/* Submenu de cores (quando clicar no pincel/paleta) */}
+            {colorPickerOpen && (
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float">
+                {ALL_COLORS.map((ck) => (
+                  <button
+                    key={ck}
+                    type="button"
+                    onClick={() => {
+                      updateCanvasNodesBatch(
+                        page.id,
+                        selectedNodes.map((n) => ({
+                          id: n.id,
+                          patch: { color: ck },
+                        }))
+                      );
+                      setColorPickerOpen(false);
+                    }}
+                    style={{ backgroundColor: CARD_COLOR_STYLES[ck].dot }}
+                    className="w-5 h-5 rounded-full border border-white/20 hover:scale-115 transition-transform"
+                    title={CARD_COLOR_STYLES[ck].label}
+                  />
+                ))}
+              </div>
+            )}
+
+            {/* Submenu de alinhamento (quando clicar no ícone de alinhar) */}
+            {alignMenuOpen && selectedNodes.length >= 2 && (
+              <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float text-sam-ink-secondary">
+                <ToolbarIconBtn
+                  icon={<AlignStartVertical className="w-3.5 h-3.5" />}
+                  title="Alinhar à esquerda"
+                  onClick={() => handleAlignSelected("LEFT")}
+                />
+                <ToolbarIconBtn
+                  icon={<AlignCenterVertical className="w-3.5 h-3.5" />}
+                  title="Centralizar horizontalmente"
+                  onClick={() => handleAlignSelected("CENTER_X")}
+                />
+                <ToolbarIconBtn
+                  icon={<AlignEndVertical className="w-3.5 h-3.5" />}
+                  title="Alinhar à direita"
+                  onClick={() => handleAlignSelected("RIGHT")}
+                />
+                <span className="w-px h-4 bg-sam-border mx-0.5" />
+                <ToolbarIconBtn
+                  icon={<AlignStartHorizontal className="w-3.5 h-3.5" />}
+                  title="Alinhar no topo"
+                  onClick={() => handleAlignSelected("TOP")}
+                />
+                <ToolbarIconBtn
+                  icon={<AlignCenterHorizontal className="w-3.5 h-3.5" />}
+                  title="Centralizar verticalmente"
+                  onClick={() => handleAlignSelected("CENTER_Y")}
+                />
+                <ToolbarIconBtn
+                  icon={<AlignEndHorizontal className="w-3.5 h-3.5" />}
+                  title="Alinhar embaixo"
+                  onClick={() => handleAlignSelected("BOTTOM")}
+                />
+                {selectedNodes.length >= 3 && (
+                  <>
+                    <span className="w-px h-4 bg-sam-border mx-0.5" />
+                    <ToolbarIconBtn
+                      icon={<AlignHorizontalSpaceAround className="w-3.5 h-3.5" />}
+                      title="Distribuir horizontalmente"
+                      onClick={() => handleAlignSelected("DIST_X")}
+                    />
+                    <ToolbarIconBtn
+                      icon={<AlignVerticalSpaceAround className="w-3.5 h-3.5" />}
+                      title="Distribuir verticalmente"
+                      onClick={() => handleAlignSelected("DIST_Y")}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Barra principal: 1) Apagar  2) Cor  3) Ampliar seleção  4) Criar grupo  5) Alinhar */}
+            <div className="flex items-center gap-0.5 px-1.5 py-1 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float text-sam-ink-secondary">
+              <ToolbarIconBtn
+                icon={<Trash2 className="w-4 h-4" />}
+                title={
+                  selectedNodes.length > 1
+                    ? `Apagar ${selectedNodes.length} selecionadas`
+                    : "Apagar"
+                }
+                danger
+                onClick={() => {
+                  deleteCanvasNodes(page.id, selectedIds);
+                  setSelectedIds([]);
+                }}
+              />
+
+              <ToolbarIconBtn
+                icon={<Palette className="w-4 h-4" />}
+                title="Definir cor"
+                active={colorPickerOpen}
+                onClick={() => {
+                  setAlignMenuOpen(false);
+                  setColorPickerOpen((v) => !v);
+                }}
+              />
+
+              <ToolbarIconBtn
+                icon={<ScanSearch className="w-4 h-4" />}
+                title="Ampliar na seleção"
+                onClick={() => zoomToNodes(selectedNodes)}
+              />
+
+              <ToolbarIconBtn
+                icon={<Group className="w-4 h-4" />}
+                title="Criar grupo"
+                onClick={handleCreateGroupFromSelection}
+              />
+
+              {selectedNodes.length >= 2 && (
+                <ToolbarIconBtn
+                  icon={<AlignStartVertical className="w-4 h-4" />}
+                  title="Alinhar notas selecionadas"
+                  active={alignMenuOpen}
+                  onClick={() => {
+                    setColorPickerOpen(false);
+                    setAlignMenuOpen((v) => !v);
+                  }}
+                />
+              )}
+
+              {/* Atalho rápido de Editar para 1 caixa de texto (muito útil no celular!) */}
+              {selectedNodes.length === 1 &&
+                (selectedNodes[0].type === "TEXT_CARD" ||
+                  selectedNodes[0].type === "GROUP_CARD") && (
+                  <>
+                    <span className="w-px h-4 bg-sam-border mx-0.5" />
+                    <ToolbarIconBtn
+                      icon={<Pencil className="w-3.5 h-3.5" />}
+                      title="Editar texto (ou duplo clique)"
+                      onClick={() => {
+                        setEditingNodeId(selectedNodes[0].id);
+                        setEditingFocusTarget(
+                          selectedNodes[0].type === "GROUP_CARD" ? "title" : "body"
+                        );
+                      }}
+                    />
+                  </>
+                )}
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            CARTÕES E GRUPOS DO QUADRO BRANCO
+           ================================================================ */}
+        {orderedNodes.map((node) => {
           const palette =
-            CARD_COLOR_CLASSES[node.color] ?? CARD_COLOR_CLASSES.default;
+            CARD_COLOR_STYLES[node.color] ?? CARD_COLOR_STYLES.default;
+          const isSelected = selectedIds.includes(node.id);
+          const isEditing = editingNodeId === node.id;
+          const isDropTarget = draftConn?.hoverTargetId === node.id;
+          const isGroup = node.type === "GROUP_CARD";
+
+          // TEXT_CARD: decide se mostra a barra de título (hasHeader === true, ou cartões antigos que já tinham título preenchido)
+          const showTextHeader =
+            node.type === "TEXT_CARD"
+              ? node.hasHeader !== undefined
+                ? node.hasHeader
+                : Boolean(node.title && node.title.trim())
+              : node.type !== "GROUP_CARD";
+
           const linkedNote = node.linkedPageId
             ? pages.find((p) => p.id === node.linkedPageId)
             : null;
@@ -401,24 +1567,83 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 .filter((b) => b.pageId === linkedNote.id && b.plainText.trim())
                 .map((b) => b.plainText)
                 .join(" ")
-                .slice(0, 180)
+                .slice(0, 220)
             : "";
 
+          // --- Renderização de Grupo ---
+          if (isGroup) {
+            return (
+              <div
+                key={node.id}
+                data-canvas-card
+                onPointerDown={(e) => startDragNodes(node, e)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  setEditingNodeId(node.id);
+                  setEditingFocusTarget("title");
+                }}
+                style={{
+                  left: `${node.x}px`,
+                  top: `${node.y}px`,
+                  width: `${node.width}px`,
+                  height: `${node.height}px`,
+                }}
+                className={cn(
+                  "pointer-events-auto absolute rounded-sam-lg border-[1.5px] transition-colors cursor-move",
+                  palette.groupBg,
+                  isSelected ? palette.selectedBorder : palette.border
+                )}
+              >
+                <div className="absolute -top-7 left-1 flex items-center gap-1">
+                  {isEditing ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={node.title ?? ""}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        updateCanvasNode(page.id, node.id, {
+                          title: e.target.value,
+                        })
+                      }
+                      onBlur={() => setEditingNodeId(null)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === "Escape") {
+                          setEditingNodeId(null);
+                        }
+                      }}
+                      placeholder="Nome do grupo..."
+                      className="px-2 py-0.5 rounded bg-sam-elevated border border-sam-accent text-xs font-semibold text-sam-ink-primary focus:outline-none"
+                    />
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-xs font-semibold text-sam-ink-secondary">
+                      {node.title || "Grupo"}
+                    </span>
+                  )}
+                </div>
+
+                {/* Alça de redimensionamento do grupo */}
+                <div
+                  onPointerDown={(e) => startResizeNode(node, e)}
+                  className="absolute right-0 bottom-0 w-4 h-4 cursor-nwse-resize opacity-40 hover:opacity-100"
+                />
+              </div>
+            );
+          }
+
+          // --- Renderização Minimalista dos Cartões ---
           return (
             <div
               key={node.id}
               data-canvas-card
-              onClick={(e) => {
+              onPointerDown={(e) => startDragNodes(node, e)}
+              onDoubleClick={(e) => {
                 e.stopPropagation();
-                if (connectingFromId && connectingFromId !== node.id) {
-                  addCanvasEdge(
-                    page.id,
-                    connectingFromId,
-                    node.id,
-                    activeArrowColor,
-                    ""
-                  );
-                  setConnectingFromId(null);
+                if (node.type === "TEXT_CARD") {
+                  setEditingNodeId(node.id);
+                  setEditingFocusTarget("body");
+                } else if (linkedNote) {
+                  openPageInTab(linkedNote.id, { inNewTab: true });
                 }
               }}
               style={{
@@ -428,92 +1653,150 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 height: `${node.height}px`,
               }}
               className={cn(
-                "pointer-events-auto absolute rounded-sam-lg bg-sam-elevated border-2 shadow-sam-float flex flex-col overflow-hidden transition-shadow",
-                palette.border,
-                connectingFromId === node.id && "ring-2 ring-sam-accent"
+                "group/card pointer-events-auto absolute rounded-sam-md bg-sam-elevated border-[1.5px] flex flex-col transition-shadow z-10",
+                isDropTarget
+                  ? "border-sam-accent ring-2 ring-sam-accent/40 shadow-sam-float"
+                  : isSelected
+                    ? cn(palette.selectedBorder, "ring-1 ring-sam-accent/35 shadow-sam-float")
+                    : cn(palette.border, "hover:shadow-sm"),
+                isEditing ? "cursor-text" : "cursor-grab active:cursor-grabbing"
               )}
             >
-              {/* Barra de Arraste do Cartão */}
-              <div
-                onMouseDown={(e) => startDragNode(node, e)}
-                className={cn(
-                  "px-2.5 py-1.5 border-b border-sam-border/60 flex items-center justify-between gap-1 cursor-move",
-                  palette.header
-                )}
-              >
-                <input
-                  type="text"
-                  value={linkedNote ? `${linkedNote.iconValue || "📝"} ${linkedNote.title}` : (node.title ?? "")}
-                  readOnly={Boolean(linkedNote)}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onChange={(e) =>
-                    updateCanvasNode(page.id, node.id, {
-                      title: e.target.value,
-                    })
-                  }
-                  className="bg-transparent text-xs font-semibold text-sam-ink-primary focus:outline-none truncate flex-1"
-                />
+              {/* 4 Pontos de Conexão nas Extremidades (aparecem no hover ou ao selecionar!) */}
+              {!isEditing &&
+                ANCHOR_SIDES.map((side) => {
+                  const posClass =
+                    side === "top"
+                      ? "-top-2 left-1/2 -translate-x-1/2"
+                      : side === "right"
+                        ? "-right-2 top-1/2 -translate-y-1/2"
+                        : side === "bottom"
+                          ? "-bottom-2 left-1/2 -translate-x-1/2"
+                          : "-left-2 top-1/2 -translate-y-1/2";
+                  const isHoveredTargetDot =
+                    draftConn?.hoverTargetId === node.id &&
+                    draftConn?.hoverTargetSide === side;
 
+                  return (
+                    <button
+                      key={side}
+                      type="button"
+                      onPointerDown={(e) => startDragConnection(node, side, e)}
+                      title="Arraste até outra nota para conectar com seta"
+                      style={{
+                        backgroundColor:
+                          isHoveredTargetDot || node.color === "default"
+                            ? "hsl(var(--sam-accent))"
+                            : palette.dot,
+                      }}
+                      className={cn(
+                        "absolute z-30 w-3.5 h-3.5 rounded-full border-2 border-sam-elevated shadow-xs transition-all cursor-crosshair",
+                        posClass,
+                        isSelected || isHoveredTargetDot || isDropTarget
+                          ? "opacity-100 scale-105"
+                          : "opacity-0 group-hover/card:opacity-100 hover:scale-125"
+                      )}
+                    />
+                  );
+                })}
+
+              {/* Barra de Título Minimalista (somente em Texto com Título, Nota, Imagem, PDF, Site — SEM a antiga seta!) */}
+              {showTextHeader && (
                 <div
-                  className="flex items-center gap-1 shrink-0"
-                  onMouseDown={(e) => e.stopPropagation()}
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setConnectingFromId(
-                        connectingFromId === node.id ? null : node.id
-                      )
+                  onDoubleClick={(e) => {
+                    if (node.type === "TEXT_CARD") {
+                      e.stopPropagation();
+                      setEditingNodeId(node.id);
+                      setEditingFocusTarget("title");
                     }
-                    className="px-1.5 py-0.5 rounded bg-sam-canvas/80 hover:bg-sam-accent hover:text-white text-[10px] font-medium text-sam-ink-secondary flex items-center gap-0.5"
-                    title="Ligar com seta colorida para outro cartão"
-                  >
-                    <ArrowRight className="w-2.5 h-2.5" />
-                  </button>
+                  }}
+                  className={cn(
+                    "px-3 py-1.5 border-b border-sam-border/60 flex items-center justify-between gap-1.5 rounded-t-[calc(var(--sam-radius-md,10px)-1px)] min-h-[30px]",
+                    palette.headerBg
+                  )}
+                >
+                  {node.type === "TEXT_CARD" ? (
+                    isEditing ? (
+                      <input
+                        type="text"
+                        autoFocus={editingFocusTarget === "title"}
+                        value={node.title ?? ""}
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onChange={(e) =>
+                          updateCanvasNode(page.id, node.id, {
+                            title: e.target.value,
+                          })
+                        }
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            setEditingFocusTarget("body");
+                          }
+                        }}
+                        placeholder="Título..."
+                        className="bg-transparent text-xs font-semibold text-sam-ink-primary placeholder:text-sam-ink-faint focus:outline-none truncate flex-1"
+                      />
+                    ) : (
+                      <span className="text-xs font-semibold text-sam-ink-primary truncate flex-1 min-h-[16px]">
+                        {node.title || ""}
+                      </span>
+                    )
+                  ) : (
+                    <span className="text-xs font-semibold text-sam-ink-primary truncate flex-1">
+                      {linkedNote
+                        ? `${linkedNote.iconValue || "📝"} ${linkedNote.title}`
+                        : node.title || ""}
+                    </span>
+                  )}
 
                   {linkedNote && (
                     <button
                       type="button"
-                      onClick={() =>
-                        openPageInTab(linkedNote.id, { inNewTab: true })
-                      }
-                      className="p-0.5 rounded bg-sam-canvas/80 hover:text-sam-accent text-sam-ink-secondary"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openPageInTab(linkedNote.id, { inNewTab: true });
+                      }}
+                      className="p-0.5 rounded hover:bg-sam-canvas/80 text-sam-ink-muted hover:text-sam-accent shrink-0"
                       title="Abrir nota completa em aba"
                     >
                       <ExternalLink className="w-3 h-3" />
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    onClick={() => deleteCanvasNode(page.id, node.id)}
-                    className="p-0.5 rounded hover:bg-sam-danger/20 text-sam-ink-muted hover:text-sam-danger"
-                    title="Remover do quadro"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
                 </div>
-              </div>
+              )}
 
               {/* Corpo do Cartão */}
-              <div className="flex-1 p-2.5 overflow-hidden flex flex-col text-xs select-text cursor-default">
-                {node.type === "NOTE_CARD" && (
-                  <p className="text-[11px] text-sam-ink-secondary leading-relaxed line-clamp-5">
-                    {linkedPreview || "Nota vazia — clique na seta acima para abrir e escrever."}
-                  </p>
+              <div
+                className={cn(
+                  "flex-1 p-3 overflow-y-auto flex flex-col text-[12.5px] leading-relaxed",
+                  isEditing ? "select-text cursor-text" : "select-none"
                 )}
+              >
+                {node.type === "TEXT_CARD" &&
+                  (isEditing ? (
+                    <textarea
+                      autoFocus={editingFocusTarget === "body"}
+                      value={node.text ?? ""}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onChange={(e) =>
+                        updateCanvasNode(page.id, node.id, {
+                          text: e.target.value,
+                        })
+                      }
+                      placeholder="Escreva aqui..."
+                      className="w-full h-full bg-transparent text-[12.5px] text-sam-ink-primary placeholder:text-sam-ink-faint resize-none focus:outline-none leading-relaxed"
+                    />
+                  ) : (
+                    <div className="w-full h-full text-sam-ink-primary">
+                      {renderMinimalCardText(node.text ?? "")}
+                    </div>
+                  ))}
 
-                {node.type === "TEXT_CARD" && (
-                  <textarea
-                    value={node.text ?? ""}
-                    onChange={(e) =>
-                      updateCanvasNode(page.id, node.id, {
-                        text: e.target.value,
-                      })
-                    }
-                    placeholder="Escreva sua ideia aqui..."
-                    className="w-full h-full bg-transparent text-xs text-sam-ink-primary resize-none focus:outline-none leading-relaxed"
-                  />
+                {node.type === "NOTE_CARD" && (
+                  <p className="text-[12px] text-sam-ink-secondary leading-relaxed line-clamp-6">
+                    {linkedPreview || "Nota vazia — dê duplo clique para abrir e escrever."}
+                  </p>
                 )}
 
                 {node.type === "IMAGE_CARD" &&
@@ -522,12 +1805,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     <img
                       src={node.url}
                       alt={node.title || "Imagem"}
+                      draggable={false}
                       className="w-full h-full object-cover rounded"
                     />
                   ) : (
                     <input
                       type="url"
                       placeholder="Cole link da imagem..."
+                      onPointerDown={(e) => e.stopPropagation()}
                       onBlur={(e) =>
                         updateCanvasNode(page.id, node.id, {
                           url: e.target.value,
@@ -553,6 +1838,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     <input
                       type="url"
                       value={node.url ?? ""}
+                      onPointerDown={(e) => e.stopPropagation()}
                       onChange={(e) =>
                         updateCanvasNode(page.id, node.id, {
                           url: e.target.value,
@@ -566,6 +1852,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                         href={node.url}
                         target="_blank"
                         rel="noreferrer"
+                        onPointerDown={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 text-[11px] text-sam-accent hover:underline"
                       >
                         <Globe className="w-3 h-3" />
@@ -576,44 +1863,99 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 )}
               </div>
 
-              {/* Alça de Redimensionamento do Cartão */}
+              {/* Alça discreta de redimensionamento no canto inferior direito */}
               <div
-                onMouseDown={(e) => startResizeNode(node, e)}
-                className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize bg-sam-border/50 hover:bg-sam-accent rounded-tl"
+                onPointerDown={(e) => startResizeNode(node, e)}
+                className="absolute right-0 bottom-0 w-3.5 h-3.5 cursor-nwse-resize rounded-tl opacity-0 group-hover/card:opacity-70 hover:!opacity-100 bg-sam-borderStrong/60 hover:bg-sam-accent transition-opacity"
               />
             </div>
           );
         })}
+
+        {/* Retângulo visual de seleção por arraste (Marquee) */}
+        {marqueeRect && (
+          <div
+            style={{
+              left: `${marqueeRect.left}px`,
+              top: `${marqueeRect.top}px`,
+              width: `${marqueeRect.width}px`,
+              height: `${marqueeRect.height}px`,
+            }}
+            className="pointer-events-none absolute border border-sam-accent bg-sam-accent/12 rounded-[3px] z-30"
+          />
+        )}
       </div>
 
-      {/* Dock Inferior Simples de Adição ao Quadro Branco */}
+      {/* ================================================================
+          DOCK INFERIOR DE CRIAÇÃO (Caixa de Texto Padrão vs Com Título, Nota, Imagem, PDF, Site)
+         ================================================================ */}
       <div
         data-canvas-ui
-        className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 px-3 py-2 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-xs"
+        className="absolute bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-xs max-w-[95vw]"
       >
-        <button
-          type="button"
-          onClick={() =>
-            addCanvasNode(page.id, {
-              type: "TEXT_CARD",
-              color: activeArrowColor,
-              title: "💡 Ideia",
-            })
-          }
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-accent text-white font-medium hover:bg-sam-accent-hover"
-        >
-          <StickyNote className="w-3.5 h-3.5" />
-          Cartão de Texto
-        </button>
+        {/* Botão Caixa de Texto com escolha: Padrão (sem título) ou Com Título (vazio) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setNotePickerOpen(false);
+              setTextMenuOpen((v) => !v);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-accent text-sam-accent-fg font-medium hover:bg-sam-accent-hover whitespace-nowrap"
+          >
+            <StickyNote className="w-3.5 h-3.5" />
+            <span>Texto</span>
+            <ChevronUp className="w-3 h-3 opacity-80" />
+          </button>
+
+          {textMenuOpen && (
+            <div className="absolute bottom-11 left-0 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1">
+              <button
+                type="button"
+                onClick={() => createTextCard(false)}
+                className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-start gap-2 transition-colors"
+              >
+                <StickyNote className="w-4 h-4 text-sam-accent shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-sam-ink-primary">
+                    Caixa de texto padrão
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted">
+                    Minimalista, sem barra de título
+                  </div>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => createTextCard(true)}
+                className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-start gap-2 transition-colors"
+              >
+                <Type className="w-4 h-4 text-sam-accent shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-medium text-sam-ink-primary">
+                    Caixa de texto com título
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted">
+                    Com barra superior (título vazio)
+                  </div>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
 
         <div className="relative">
           <button
             type="button"
-            onClick={() => setNotePickerOpen((v) => !v)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border font-medium text-sam-ink-primary"
+            onClick={() => {
+              setTextMenuOpen(false);
+              setNotePickerOpen((v) => !v);
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border font-medium text-sam-ink-primary whitespace-nowrap"
           >
             <FileText className="w-3.5 h-3.5 text-sam-accent" />
-            Trazer Nota
+            <span className="hidden sm:inline">Trazer Nota</span>
+            <span className="sm:hidden">Nota</span>
           </button>
 
           {notePickerOpen && (
@@ -626,11 +1968,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                   key={nt.id}
                   type="button"
                   onClick={() => {
+                    const center = getViewportCenterWorld();
                     addCanvasNode(page.id, {
                       type: "NOTE_CARD",
+                      x: center.x,
+                      y: center.y,
                       linkedPageId: nt.id,
                       title: nt.title,
-                      color: activeArrowColor,
+                      color: "default",
                     });
                     setNotePickerOpen(false);
                   }}
@@ -646,10 +1991,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         <button
           type="button"
           onClick={() => imageUploadRef.current?.click()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          title="Adicionar Imagem"
         >
           <ImageIcon className="w-3.5 h-3.5 text-emerald-500" />
-          Imagem
+          <span className="hidden sm:inline">Imagem</span>
         </button>
         <input
           ref={imageUploadRef}
@@ -662,10 +2008,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         <button
           type="button"
           onClick={() => pdfUploadRef.current?.click()}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          title="Adicionar PDF"
         >
           <Upload className="w-3.5 h-3.5 text-rose-500" />
-          PDF
+          <span className="hidden sm:inline">PDF</span>
         </button>
         <input
           ref={pdfUploadRef}
@@ -680,19 +2027,55 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           onClick={() => {
             const url = window.prompt("Endereço do site (https://...):", "https://");
             if (!url) return;
+            const center = getViewportCenterWorld();
             addCanvasNode(page.id, {
               type: "WEBSITE_CARD",
+              x: center.x,
+              y: center.y,
               title: url.replace(/^https?:\/\//, "").split("/")[0],
               url,
-              color: "teal",
+              color: "default",
             });
           }}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
+          title="Adicionar Site"
         >
           <Globe className="w-3.5 h-3.5 text-sam-ai" />
-          Site
+          <span className="hidden sm:inline">Site</span>
         </button>
       </div>
     </div>
+  );
+}
+
+function ToolbarIconBtn({
+  icon,
+  title,
+  active,
+  danger,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  active?: boolean;
+  danger?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className={cn(
+        "p-1.5 rounded-sam-sm transition-colors",
+        danger
+          ? "hover:bg-sam-danger/15 hover:text-sam-danger"
+          : active
+            ? "bg-sam-accent-soft text-sam-accent"
+            : "hover:bg-sam-subtle hover:text-sam-ink-primary"
+      )}
+    >
+      {icon}
+    </button>
   );
 }

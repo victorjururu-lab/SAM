@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import type {
   BlockType,
+  CanvasAnchorSide,
   CanvasColorKey,
   CanvasNodeType,
   DatabaseViewType,
@@ -195,7 +196,10 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
       type: CanvasNodeType;
       x?: number;
       y?: number;
+      width?: number;
+      height?: number;
       title?: string;
+      hasHeader?: boolean;
       text?: string;
       linkedPageId?: string | null;
       url?: string;
@@ -207,13 +211,20 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     nodeId: string,
     patch: Partial<SamCanvasNode>
   ) => void;
+  updateCanvasNodesBatch: (
+    canvasPageId: string,
+    updates: Array<{ id: string; patch: Partial<SamCanvasNode> }>
+  ) => void;
   deleteCanvasNode: (canvasPageId: string, nodeId: string) => void;
+  deleteCanvasNodes: (canvasPageId: string, nodeIds: string[]) => void;
   addCanvasEdge: (
     canvasPageId: string,
     fromNodeId: string,
     toNodeId: string,
     color?: CanvasColorKey,
-    label?: string
+    label?: string,
+    fromSide?: CanvasAnchorSide,
+    toSide?: CanvasAnchorSide
   ) => void;
   updateCanvasEdge: (
     canvasPageId: string,
@@ -1856,29 +1867,50 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
       type: partial.type,
       x: partial.x ?? 120 + (board.nodes.length % 4) * 55,
       y: partial.y ?? 100 + (board.nodes.length % 4) * 45,
-      width: partial.type === "PDF_CARD" ? 300 : 255,
-      height: partial.type === "PDF_CARD" ? 230 : 150,
-      color: partial.color ?? "cobalt",
+      width:
+        partial.width ??
+        (partial.type === "PDF_CARD"
+          ? 300
+          : partial.type === "GROUP_CARD"
+            ? 420
+            : 255),
+      height:
+        partial.height ??
+        (partial.type === "PDF_CARD"
+          ? 230
+          : partial.type === "GROUP_CARD"
+            ? 280
+            : 150),
+      color: partial.color ?? "default",
+      hasHeader: partial.hasHeader,
       title:
-        partial.title ??
-        (partial.type === "TEXT_CARD"
-          ? "Novo Cartão"
-          : partial.type === "WEBSITE_CARD"
-            ? "Link Externo"
-            : partial.type === "PDF_CARD"
-              ? "Documento PDF"
-              : "Imagem"),
+        partial.title !== undefined
+          ? partial.title
+          : partial.type === "TEXT_CARD"
+            ? ""
+            : partial.type === "GROUP_CARD"
+              ? "Grupo"
+              : partial.type === "WEBSITE_CARD"
+                ? "Link Externo"
+                : partial.type === "PDF_CARD"
+                  ? "Documento PDF"
+                  : "Imagem",
       text: partial.text ?? "",
       linkedPageId: partial.linkedPageId ?? null,
       url: partial.url ?? "",
     };
+
+    const nextNodes =
+      partial.type === "GROUP_CARD"
+        ? [newNode, ...board.nodes]
+        : [...board.nodes, newNode];
 
     set({
       canvases: {
         ...(state.canvases ?? {}),
         [canvasPageId]: {
           ...board,
-          nodes: [...board.nodes, newNode],
+          nodes: nextNodes,
         },
       },
     });
@@ -1907,19 +1939,47 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
     get().persistToServer();
   },
 
-  deleteCanvasNode: (canvasPageId, nodeId) => {
+  updateCanvasNodesBatch: (canvasPageId, updates) => {
+    if (updates.length === 0) return;
     const state = get();
     const board = state.canvases?.[canvasPageId];
     if (!board) return;
+    const map = new Map(updates.map((u) => [u.id, u.patch]));
 
     set({
       canvases: {
         ...(state.canvases ?? {}),
         [canvasPageId]: {
           ...board,
-          nodes: board.nodes.filter((n) => n.id !== nodeId),
+          nodes: board.nodes.map((n) => {
+            const patch = map.get(n.id);
+            return patch ? { ...n, ...patch } : n;
+          }),
+        },
+      },
+    });
+    get().persistToServer();
+  },
+
+  deleteCanvasNode: (canvasPageId, nodeId) => {
+    get().deleteCanvasNodes(canvasPageId, [nodeId]);
+  },
+
+  deleteCanvasNodes: (canvasPageId, nodeIds) => {
+    if (nodeIds.length === 0) return;
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+    const idSet = new Set(nodeIds);
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          nodes: board.nodes.filter((n) => !idSet.has(n.id)),
           edges: board.edges.filter(
-            (e) => e.fromNodeId !== nodeId && e.toNodeId !== nodeId
+            (e) => !idSet.has(e.fromNodeId) && !idSet.has(e.toNodeId)
           ),
         },
       },
@@ -1932,8 +1992,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
     canvasPageId,
     fromNodeId,
     toNodeId,
-    color = "cobalt",
-    label = ""
+    color = "default",
+    label = "",
+    fromSide,
+    toSide
   ) => {
     if (fromNodeId === toNodeId) return;
     const state = get();
@@ -1952,6 +2014,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
       canvasPageId,
       fromNodeId,
       toNodeId,
+      fromSide,
+      toSide,
       color,
       label,
     };
