@@ -416,6 +416,7 @@ export function AiAgentSidePanel({
         !hasVisualAttachments &&
         !isExplicitAction &&
         browserLlm.hasWebGpu &&
+        browserLlm.status !== "downloading" &&
         (browserLlm.status === "ready" ||
           (browserLlm.prefs.hasActivatedBefore &&
             browserLlm.cachedTiers[localTier]));
@@ -435,7 +436,7 @@ export function AiAgentSidePanel({
         appendAiChatMessage(activeConv.id, {
           id: replyMsgId,
           role: "assistant",
-          content: "",
+          content: "Pensando...",
           citations: retrieval.citations,
           toolProposals: [],
           groundedFound: retrieval.hits.length > 0,
@@ -446,54 +447,122 @@ export function AiAgentSidePanel({
           createdAt: new Date().toISOString(),
         });
 
-        const generated = await samBrowserLlm.generateGroundedReply({
-          question:
-            allAttachments.length > 0
-              ? `${effectiveQ}\n\n${allAttachments
-                  .filter((a) => a.text)
-                  .map((a) => `[${a.name}]: ${a.text?.slice(0, 3000)}`)
-                  .join("\n")}`
-              : effectiveQ,
-          payload: fullPayload,
-          retrieval,
-          answerLength: aiConfig.preferences.answerLength,
-          memories: aiConfig.memories,
-          onToken: (partial) => {
-            updateAiChatMessage(
-              activeConv.id,
-              replyMsgId,
-              { content: partial, pending: true },
-              false
-            );
-          },
-        });
+        try {
+          const generated = await samBrowserLlm.generateGroundedReply({
+            question:
+              allAttachments.length > 0
+                ? `${effectiveQ}\n\n${allAttachments
+                    .filter((a) => a.text)
+                    .map((a) => `[${a.name}]: ${a.text?.slice(0, 2000)}`)
+                    .join("\n")}`
+                : effectiveQ,
+            payload: fullPayload,
+            retrieval,
+            answerLength: aiConfig.preferences.answerLength,
+            memories: aiConfig.memories,
+            onToken: (partial) => {
+              updateAiChatMessage(
+                activeConv.id,
+                replyMsgId,
+                { content: partial, pending: true },
+                false
+              );
+            },
+          });
 
-        const admitsNotFound =
-          /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
-            generated.text
-              .toLowerCase()
-              .normalize("NFD")
-              .replace(/[\u0300-\u036f]/g, "")
+          const admitsNotFound =
+            /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
+              generated.text
+                .toLowerCase()
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+            );
+
+          updateAiChatMessage(
+            activeConv.id,
+            replyMsgId,
+            {
+              content: generated.text,
+              citations: admitsNotFound ? [] : retrieval.citations,
+              groundedFound: !admitsNotFound && retrieval.hits.length > 0,
+              confidence: admitsNotFound ? "NONE" : retrieval.confidence,
+              engineLabel: generated.engineLabel,
+              pending: false,
+            },
+            true
           );
 
-        updateAiChatMessage(
-          activeConv.id,
-          replyMsgId,
-          {
-            content: generated.text,
-            citations: admitsNotFound ? [] : retrieval.citations,
-            groundedFound: !admitsNotFound && retrieval.hits.length > 0,
-            confidence: admitsNotFound ? "NONE" : retrieval.confidence,
-            engineLabel: generated.engineLabel,
-            pending: false,
-          },
-          true
-        );
+          if (aiConfig.preferences.voiceReply) {
+            speakTextPt(generated.text);
+          }
+          return;
+        } catch (localErr) {
+          const reason =
+            localErr instanceof Error ? localErr.message : String(localErr);
+          console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
 
-        if (aiConfig.preferences.voiceReply) {
-          speakTextPt(generated.text);
+          // Se a IA local falhar por memória/GPU, faz fallback automático para o servidor
+          // atualizando o mesmo balão (sem deixar balão vazio nem erro genérico de conexão!)
+          try {
+            const fallbackRes = await samFetch("/api/ai/chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                question: trimmed,
+                ...fullPayload,
+              }),
+            });
+            if (fallbackRes.ok) {
+              const fb = (await fallbackRes.json()) as {
+                answer?: string;
+                citations?: SamAiCitationItem[];
+                toolProposals?: SamAiToolProposal[];
+                groundedFound?: boolean;
+                confidence?: SamAiConfidence;
+                reasoningSteps?: string[];
+              };
+              const noteHint =
+                localTier === "standard"
+                  ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
+                  : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
+              updateAiChatMessage(
+                activeConv.id,
+                replyMsgId,
+                {
+                  content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
+                  citations: fb.citations ?? retrieval.citations,
+                  toolProposals: fb.toolProposals ?? [],
+                  groundedFound: fb.groundedFound ?? false,
+                  confidence: fb.confidence ?? retrieval.confidence,
+                  reasoningSteps: [
+                    ...(fb.reasoningSteps ?? []),
+                    `IA Local indisponível (${reason.slice(0, 120)})`,
+                  ],
+                  engineLabel: "Busca Rápida",
+                  pending: false,
+                },
+                true
+              );
+              return;
+            }
+          } catch {
+            // Cai na mensagem de erro real abaixo
+          }
+
+          updateAiChatMessage(
+            activeConv.id,
+            replyMsgId,
+            {
+              content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Recarregar IA Local** nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
+              groundedFound: false,
+              confidence: "NONE",
+              engineLabel: "Erro IA Local",
+              pending: false,
+            },
+            true
+          );
+          return;
         }
-        return;
       }
 
       const res = await samFetch("/api/ai/chat", {
@@ -507,6 +576,7 @@ export function AiAgentSidePanel({
 
       const data = (await res.json()) as {
         answer?: string;
+        error?: string;
         citations?: SamAiCitationItem[];
         toolProposals?: SamAiToolProposal[];
         groundedFound?: boolean;
@@ -516,6 +586,10 @@ export function AiAgentSidePanel({
         usedProvider?: string;
         modelId?: string;
       };
+
+      if (!res.ok) {
+        throw new Error(data.error || `Erro do servidor (${res.status})`);
+      }
 
       const answerText =
         data.answer || "Desculpe, não consegui processar sua pergunta agora.";
@@ -552,11 +626,14 @@ export function AiAgentSidePanel({
       if (aiConfig.preferences.voiceReply) {
         speakTextPt(answerText);
       }
-    } catch {
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "";
       appendAiChatMessage(activeConv.id, {
         id: generateId("msg"),
         role: "assistant",
-        content: "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
+        content: detail
+          ? `Não consegui concluir a resposta agora (${detail.slice(0, 140)}). Pode tentar novamente?`
+          : "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
         groundedFound: false,
         confidence: "NONE",
         createdAt: new Date().toISOString(),

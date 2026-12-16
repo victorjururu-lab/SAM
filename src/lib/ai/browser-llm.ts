@@ -36,8 +36,8 @@ export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
       "Ideal para celulares e aparelhos com menos memória. Rápida e econômica, roda 100% no dispositivo.",
     modelIdF16: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
     modelIdF32: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
-    maxContextChars: 3800,
-    maxPerPageChars: 1600,
+    maxContextChars: 2200,
+    maxPerPageChars: 1000,
   },
   standard: {
     id: "standard",
@@ -48,8 +48,8 @@ export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
       "Mesmo motor completo do computador: português mais natural, respostas mais ricas e precisas.",
     modelIdF16: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
     modelIdF32: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
-    maxContextChars: 7600,
-    maxPerPageChars: 2800,
+    maxContextChars: 3800,
+    maxPerPageChars: 1600,
     mobileWarning:
       "No celular, recomendamos usar no Wi-Fi e em aparelhos com 6–8 GB+ de RAM.",
   },
@@ -387,6 +387,48 @@ class SamBrowserLlmManager {
   }
 
   /**
+   * Constrói pares estritamente alternados [user, assistant] sem mensagens vazias,
+   * erros antigos ou boas-vindas soltas (evita MessageOrderError no WebLLM).
+   */
+  private buildSafeAlternatingHistory(
+    rawHistory: SamAiHistoryTurn[],
+    maxPairs = 2
+  ): Array<{ role: "user" | "assistant"; content: string }> {
+    const cleaned = rawHistory
+      .map((h) => ({
+        role: h.role,
+        content: (h.content ?? "").trim(),
+      }))
+      .filter(
+        (h) =>
+          h.content.length > 0 &&
+          !h.content.startsWith("Tive um probleminha de conexão") &&
+          !h.content.startsWith("Olá! Sou o **SAM**") &&
+          !h.content.startsWith("Olá! Sou o SAM")
+      );
+
+    // Monta pares válidos user -> assistant
+    const pairs: Array<{ role: "user" | "assistant"; content: string }> = [];
+    let expecting: "user" | "assistant" = "user";
+    for (const item of cleaned) {
+      if (item.role === expecting) {
+        pairs.push({
+          role: item.role,
+          content: item.content.slice(0, 280),
+        });
+        expecting = expecting === "user" ? "assistant" : "user";
+      }
+    }
+
+    // Garante que o histórico termine em `assistant` (pois logo depois vem a pergunta `user` atual)
+    if (pairs.length > 0 && pairs[pairs.length - 1].role === "user") {
+      pairs.pop();
+    }
+
+    return pairs.slice(-(maxPairs * 2));
+  }
+
+  /**
    * Gera resposta em streaming no navegador usando o Cérebro do SAM (notas + Canvas + histórico).
    */
   async generateGroundedReply(params: {
@@ -405,75 +447,109 @@ class SamBrowserLlmManager {
       }
     }
 
-    const meta = BROWSER_LLM_TIERS[this.state.loadedTier ?? tier];
+    const activeTier = this.state.loadedTier ?? tier;
+    const meta = BROWSER_LLM_TIERS[activeTier];
     const hitPageIds = [...new Set(params.retrieval.hits.map((h) => h.page.id))];
 
-    const notesContext = buildSmartContextForLlm({
-      payload: params.payload,
-      hitPageIds,
-      maxTotalChars: meta.maxContextChars,
-      maxPerPageChars: meta.maxPerPageChars,
-    });
+    const buildMessages = (compact: boolean) => {
+      const maxChars = compact ? 1200 : meta.maxContextChars;
+      const maxPerPage = compact ? 700 : meta.maxPerPageChars;
 
-    const vaultNotesList = activeNotes(params.payload)
-      .slice(0, 25)
-      .map((p) => p.title)
-      .join(", ");
-    const foldersList = activeFolders(params.payload)
-      .map((f) => f.title)
-      .join(", ");
+      const notesContext = buildSmartContextForLlm({
+        payload: params.payload,
+        hitPageIds,
+        maxTotalChars: maxChars,
+        maxPerPageChars: maxPerPage,
+      });
 
-    const memoryLine =
-      params.memories.length > 0
-        ? `\nPreferências do usuário: ${params.memories.map((m) => m.text).join("; ")}.`
-        : "";
+      const vaultNotesList = activeNotes(params.payload)
+        .slice(0, 18)
+        .map((p) => p.title)
+        .join(", ");
+      const foldersList = activeFolders(params.payload)
+        .slice(0, 12)
+        .map((f) => f.title)
+        .join(", ");
 
-    const styleRule =
-      params.answerLength === "SHORT"
-        ? "Responda de forma curta, direta e natural em português do Brasil."
-        : "Responda de forma bem explicada e organizada em tópicos, em português do Brasil.";
+      const memoryLine =
+        !compact && params.memories.length > 0
+          ? `\nPreferências: ${params.memories
+              .slice(0, 5)
+              .map((m) => m.text)
+              .join("; ")}.`
+          : "";
 
-    const systemPrompt = `Você é o SAM, assistente pessoal do caderno de anotações do usuário.
+      const styleRule =
+        params.answerLength === "SHORT"
+          ? "Responda de forma curta, direta e natural em português do Brasil."
+          : "Responda de forma clara e organizada em tópicos, em português do Brasil.";
+
+      const systemPrompt = `Você é o SAM, assistente pessoal do caderno de anotações do usuário.
 ${styleRule}
-Regras obrigatórias:
-1. Baseie suas respostas EXCLUSIVAMENTE nas anotações e quadros abaixo quando o usuário perguntar sobre as notas dele.
-2. NUNCA invente datas, nomes, preços ou fatos que não estejam escritos abaixo. Se não encontrar nas anotações, diga com simpatia: "Não encontrei isso nas suas anotações."
-3. Cite o nome da nota em negrito quando responder (ex: **Viagem para Lisboa**).
-4. Nunca use jargões técnicos como RAG, embeddings ou JSON.${memoryLine}
+Regras:
+1. Use EXCLUSIVAMENTE as anotações e quadros abaixo ao responder sobre o conteúdo do usuário.
+2. Nunca invente fatos, datas ou nomes. Se não estiver escrito abaixo, diga: "Não encontrei isso nas suas anotações."
+3. Cite o nome da nota em negrito (ex: **Viagem para Lisboa**).${memoryLine}
 
-Cofre ativo: "${params.payload.vaultName}"
+Cofre: "${params.payload.vaultName}"
 Pastas: ${foldersList || "nenhuma"}
-Notas/Quadros no cofre: ${vaultNotesList || "nenhuma"}
+Notas/Quadros: ${vaultNotesList || "nenhuma"}
 
-CONTEÚDO DAS ANOTAÇÕES E QUADROS BRANCOS:
+ANOTAÇÕES E QUADROS:
 ${notesContext}`;
 
-    const recentHistory: Array<{ role: "user" | "assistant"; content: string }> =
-      (params.payload.history ?? []).slice(-4).map((h: SamAiHistoryTurn) => ({
-        role: h.role,
-        content: h.content.slice(0, 500),
-      }));
+      const safeHistory = compact
+        ? []
+        : this.buildSafeAlternatingHistory(params.payload.history ?? [], 2);
 
-    const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
-      { role: "system", content: systemPrompt },
-      ...recentHistory,
-      { role: "user", content: params.question },
-    ];
+      const safeQuestion =
+        params.question.trim().slice(0, compact ? 500 : 1200) ||
+        "Resuma minhas anotações principais.";
 
-    const stream = await this.engine.chat.completions.create({
-      messages,
-      temperature: 0.25,
-      max_tokens: params.answerLength === "SHORT" ? 420 : 820,
-      stream: true,
-    });
+      return [
+        { role: "system" as const, content: systemPrompt },
+        ...safeHistory,
+        { role: "user" as const, content: safeQuestion },
+      ];
+    };
+
+    const runCompletion = async (compact: boolean): Promise<string> => {
+      if (!this.engine) throw new Error("Motor local não inicializado.");
+      // Limpa o KV-cache da conversa anterior para evitar conflito quando o contexto muda
+      await this.engine.resetChat(false).catch(() => {});
+
+      const messages = buildMessages(compact);
+      const maxTokens = compact
+        ? 300
+        : params.answerLength === "SHORT"
+          ? 360
+          : 560;
+
+      const stream = await this.engine.chat.completions.create({
+        messages,
+        temperature: 0.25,
+        max_tokens: maxTokens,
+        stream: true,
+      });
+
+      let fullText = "";
+      for await (const chunk of stream) {
+        const delta = chunk.choices?.[0]?.delta?.content ?? "";
+        if (delta) {
+          fullText += delta;
+          params.onToken(fullText);
+        }
+      }
+      return fullText;
+    };
 
     let fullText = "";
-    for await (const chunk of stream) {
-      const delta = chunk.choices?.[0]?.delta?.content ?? "";
-      if (delta) {
-        fullText += delta;
-        params.onToken(fullText);
-      }
+    try {
+      fullText = await runCompletion(false);
+    } catch (firstErr) {
+      // Se estourar janela de contexto (4096 tokens) ou falhar o 1º turno, tenta novamente em modo compacto!
+      console.warn("[SAM BrowserLLM] 1ª tentativa falhou, tentando modo compacto:", firstErr);
+      fullText = await runCompletion(true);
     }
 
     return {
