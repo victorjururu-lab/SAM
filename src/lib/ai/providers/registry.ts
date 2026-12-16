@@ -397,9 +397,9 @@ function defaultModelsForCloudProvider(
 }
 
 /**
- * Monta a fila ordenada de provedores em cascata (failover automático).
- * - Em modo "auto": percorre todos os provedores com chave disponível (Groq -> Cerebras -> Gemini -> Mistral -> OpenRouter...).
- * - Em modo específico: tenta primeiro o provedor escolhido pelo usuário e usa os demais como reserva caso dê 429/cota!
+ * Monta a fila de provedores candidatos:
+ * - Em modo "auto": ativa a cascata automática multi-provedor (Groq -> NVIDIA -> Gemini -> Mistral -> OpenRouter -> Cloudflare -> Cohere...).
+ * - Em modo específico (provedor escolhido manualmente): usa EXCLUSIVAMENTE o provedor selecionado pelo usuário, sem cair silenciosamente em outro.
  */
 export function buildCascadeCandidates(
   cfg: EffectiveAiConfig,
@@ -428,21 +428,21 @@ export function buildCascadeCandidates(
     }
   };
 
-  // Se há fotos/PDFs anexos e Gemini/OpenAI/Anthropic está disponível, prioriza provedor multimodal!
-  if (opts?.hasVisualAttachments) {
-    pushUnique("google");
-    pushUnique("openai");
-    pushUnique("anthropic");
-  }
+  if (cfg.provider === "auto") {
+    // Se há fotos/PDFs anexos e Gemini/OpenAI/Anthropic está disponível, prioriza provedor multimodal!
+    if (opts?.hasVisualAttachments) {
+      pushUnique("google");
+      pushUnique("openai");
+      pushUnique("anthropic");
+    }
 
-  // Se o usuário escolheu um provedor específico (ex: Google ou Groq), ele vem em 1º lugar
-  if (cfg.provider !== "auto") {
+    // Todos os provedores configurados entram na cascata automática de reserva
+    for (const p of CASCADE_PROVIDER_ORDER) {
+      pushUnique(p);
+    }
+  } else {
+    // Modo manual: respeita estritamente o provedor escolhido pelo usuário (sem cascata para outros provedores)
     pushUnique(cfg.provider);
-  }
-
-  // Todos os demais provedores configurados entram em cascata automática de reserva!
-  for (const p of CASCADE_PROVIDER_ORDER) {
-    pushUnique(p);
   }
 
   const candidates: CascadeCandidate[] = [];
@@ -465,7 +465,12 @@ export function buildCascadeCandidates(
     }
   }
 
-  // Coloca os provedores que NÃO estão em cooldown na frente; os em cooldown ficam no fim como último recurso
+  // No modo manual, retorna diretamente sem reordenar por cooldown
+  if (cfg.provider !== "auto") {
+    return candidates;
+  }
+
+  // No modo automático, coloca os provedores que NÃO estão em cooldown na frente; os em cooldown ficam no fim como último recurso
   const fresh = candidates.filter(
     (c) => !isCandidateInCooldown(c.provider, c.modelId)
   );

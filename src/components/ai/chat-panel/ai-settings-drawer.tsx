@@ -594,6 +594,9 @@ export function AiSettingsDrawer({
               </div>
             ) : provider !== "ollama" ? (
               <div className="space-y-1.5 pt-1">
+                <p className="text-[10px] text-sam-ink-muted leading-relaxed">
+                  Modo manual: o chat usará <strong className="text-sam-ink-primary">somente {selectedProviderMeta.shortLabel}</strong> (sem trocar automaticamente para outro provedor em caso de erro).
+                </p>
                 <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-muted">
                   <span>
                     Chave própria ({currentMasked ? `ativa: ${currentMasked}` : "opcional"})

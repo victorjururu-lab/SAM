@@ -140,7 +140,7 @@ export async function POST(request: Request) {
       ? buildCacheKey(
           effectiveQuestion,
           payload,
-          `${user.uid}:${hasConfiguredLlm(config) ? config.provider : "local"}`,
+          `${user.uid}:${hasConfiguredLlm(config) ? `${config.provider}:${config.chatModel ?? ""}` : "local"}`,
           config.preferences.answerLength
         )
       : null;
@@ -289,6 +289,8 @@ ${notesContext}`;
           );
 
         const failedNotes: string[] = [];
+        let lastErrorDetail = "";
+        const isAutoCascade = config.provider === "auto";
 
         for (const cand of candidates) {
           let activeModel = cand.model;
@@ -407,6 +409,7 @@ ${notesContext}`;
           } catch (candErr) {
             const msg =
               candErr instanceof Error ? candErr.message : String(candErr);
+            lastErrorDetail = msg.slice(0, 180);
             const isDailyOrDepleted =
               /requests per day|tokens per day|depleted|billing|insufficient|credit|daily/i.test(
                 msg
@@ -416,24 +419,28 @@ ${notesContext}`;
                 msg
               );
 
-            // Coloca este provedor/modelo em cooldown para a próxima pergunta já pular direto pro próximo!
-            if (isDailyOrDepleted) {
-              markCandidateCooldown(cand.provider, activeModelId, 15 * 60 * 1000);
-            } else if (isRateLimit) {
-              markCandidateCooldown(cand.provider, activeModelId, 90 * 1000);
-            } else {
-              markCandidateCooldown(cand.provider, activeModelId, 60 * 1000);
+            // Coloca em cooldown apenas no modo cascata automática (no modo manual, sempre tenta o escolhido)
+            if (isAutoCascade) {
+              if (isDailyOrDepleted) {
+                markCandidateCooldown(cand.provider, activeModelId, 15 * 60 * 1000);
+              } else if (isRateLimit) {
+                markCandidateCooldown(cand.provider, activeModelId, 90 * 1000);
+              } else {
+                markCandidateCooldown(cand.provider, activeModelId, 60 * 1000);
+              }
             }
 
-            failedNotes.push(`${cand.provider}/${activeModelId} indisponível`);
+            failedNotes.push(`${cand.provider}/${activeModelId}: ${msg.slice(0, 100)}`);
             console.warn(
-              `[SAM Cascade] Falha em ${cand.provider}/${activeModelId}, tentando próximo da fila:`,
-              msg.slice(0, 140)
+              isAutoCascade
+                ? `[SAM Cascade] Falha em ${cand.provider}/${activeModelId}, tentando próximo da fila:`
+                : `[SAM Manual] Falha no provedor escolhido (${cand.provider}/${activeModelId}):`,
+              msg.slice(0, 160)
             );
           }
         }
 
-        // Se TODOS os provedores configurados na cascata falharam/atingiram limite, cai no motor local com aviso claro
+        // Se o provedor escolhido (ou todos na cascata automática) falharam, cai no motor local com aviso claro
         const local = runLocalAssistantEngine({
           question: effectiveQuestion,
           payload,
@@ -443,17 +450,42 @@ ${notesContext}`;
           uid: user.uid,
         });
         const summaryErr = failedNotes.join(" · ");
+        const errorBanner = isAutoCascade
+          ? `⚠️ **Os provedores de IA na nuvem atingiram o limite momentâneo** (${summaryErr}).`
+          : `⚠️ **Não consegui conectar ao provedor selecionado (${config.provider})**: ${lastErrorDetail || summaryErr}\n\nComo você selecionou este provedor manualmente, não troquei automaticamente para outra IA. Você pode voltar para **Automático** nas configurações (⚙️) para usar a cascata.`;
         return NextResponse.json({
           ...local,
-          answer: `⚠️ **Os provedores de IA na nuvem atingiram o limite momentâneo** (${summaryErr}).\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
+          answer: `${errorBanner}\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
           reasoningSteps: [
             ...local.reasoningSteps,
-            `Todos os provedores na cascata falharam (${summaryErr}) — respondi com a busca local.`,
+            isAutoCascade
+              ? `Todos os provedores na cascata falharam (${summaryErr}) — respondi com a busca local.`
+              : `Provedor manual (${config.provider}) falhou (${lastErrorDetail || summaryErr}) — respondi com a busca local.`,
           ],
           usedProvider: "local-fallback",
-          providerError: summaryErr,
+          providerError: lastErrorDetail || summaryErr,
         });
       }
+    } else if (config.provider !== "auto") {
+      // Usuário escolheu um provedor específico manualmente, mas não há chave configurada para ele
+      const local = runLocalAssistantEngine({
+        question: effectiveQuestion,
+        payload,
+        retrieval,
+        preferences: config.preferences,
+        memories: config.memories,
+        uid: user.uid,
+      });
+      return NextResponse.json({
+        ...local,
+        answer: `⚠️ **O provedor selecionado (${config.provider}) não tem chave de API ativa.**\n\nAdicione uma chave nas configurações (⚙️) ou volte para o modo **Automático** para usar os provedores gratuitos do servidor.\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
+        reasoningSteps: [
+          ...local.reasoningSteps,
+          `Provedor manual (${config.provider}) sem chave configurada — respondi com a busca local.`,
+        ],
+        usedProvider: "local-fallback",
+        providerError: `Chave ausente para ${config.provider}`,
+      });
     }
 
     // 3. Modo Local Inteligente (funciona imediatamente sem chave externa!)

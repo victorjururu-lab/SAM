@@ -200,7 +200,7 @@ export function resolveEffectiveAiConfig(file: SamAiConfigFile): EffectiveAiConf
     ? "auto"
     : ((process.env.AI_PROVIDER as SamAiProvider | undefined) ?? "auto");
 
-  let provider = (file.provider ?? defaultServerProvider) as SamAiProvider;
+  const provider = (file.provider ?? defaultServerProvider) as SamAiProvider;
   let apiKey: string | null = null;
 
   if (provider === "ollama") {
@@ -208,12 +208,9 @@ export function resolveEffectiveAiConfig(file: SamAiConfigFile): EffectiveAiConf
   } else if (provider === "auto") {
     apiKey = firstAvailable ? (availableKeys[firstAvailable] ?? null) : null;
   } else {
+    // Quando o usuário escolhe um provedor específico manualmente, respeita exatamente a escolha
+    // (não converte silenciosamente para "auto").
     apiKey = availableKeys[provider] ?? null;
-    // Se o provedor escolhido não tem chave mas há provedores gratuitos ativos no servidor, ativa cascata automática!
-    if (!apiKey && firstAvailable) {
-      provider = "auto";
-      apiKey = availableKeys[firstAvailable] ?? null;
-    }
   }
 
   return {
