@@ -153,15 +153,123 @@ export async function discoverBestNvidiaModel(
     apiKey,
     excludeIds,
     preferredPatterns: [
-      /^meta\/llama-3\.3-70b-instruct$/i,
-      /^meta\/llama-3\.1-70b-instruct$/i,
-      /^qwen\/qwen3/i,
-      /^qwen\/qwen2\.5-72b/i,
-      /llama-3\.3/i,
-      /llama-3\.1/i,
-      /mistral/i,
+      /^nvidia\/nemotron-3\.5-super-vl-120b/i,
+      /^nvidia\/nemotron-3\.5-bolt/i,
+      /^meta\/llama-3\.3-70b/i,
+      /^meta\/llama-4/i,
+      /^nvidia\/nemotron-3-ultra/i,
+      /^z-ai\/glm/i,
     ],
   });
+}
+
+export async function discoverBestMistralModel(
+  apiKey: string,
+  excludeIds: string[] = []
+): Promise<string | null> {
+  return discoverOpenAiCompatibleModel({
+    cacheKey: "mistral:reasoning",
+    modelsUrl: "https://api.mistral.ai/v1/models",
+    apiKey,
+    excludeIds,
+    preferredPatterns: [
+      /^mistral-small-latest$/i,
+      /^mistral-small-/i,
+      /^ministral-8b-latest$/i,
+      /^ministral-8b-/i,
+      /^ministral-14b/i,
+      /^mistral-medium-latest$/i,
+      /^open-mistral-nemo/i,
+      /^mistral-large/i,
+    ],
+  });
+}
+
+export async function discoverBestCloudflareModel(
+  apiKey: string,
+  excludeIds: string[] = []
+): Promise<string | null> {
+  const sep = apiKey.indexOf(":");
+  if (sep <= 0) return null;
+  const accountId = apiKey.slice(0, sep).trim();
+  const token = apiKey.slice(sep + 1).trim();
+  if (!accountId || !token) return null;
+
+  const excluded = new Set(excludeIds.map((x) => x.toLowerCase()));
+  if (excluded.size === 0) {
+    const cached = discoveredModelCache.get("cloudflare:reasoning");
+    if (cached && Date.now() - cached.ts < DISCOVERY_TTL_MS) {
+      return cached.id;
+    }
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/models/search?task=Text%20Generation&per_page=50`,
+      {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      }
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      result?: Array<{ name?: string }>;
+    };
+    const allIds = (data.result ?? [])
+      .map((m) => m.name ?? "")
+      .filter(
+        (id) =>
+          Boolean(id) &&
+          !excluded.has(id.toLowerCase()) &&
+          !/guard|embed|lora|audio|whisper/i.test(id)
+      );
+    if (allIds.length === 0) return null;
+
+    const preferredPatterns = [
+      /llama-3\.3-70b-instruct-fp8-fast/i,
+      /mistral-small-3\.1-24b-instruct/i,
+      /llama-4-scout/i,
+      /gemma-4/i,
+      /gpt-oss-20b/i,
+      /gpt-oss-120b/i,
+      /llama-3/i,
+    ];
+    for (const pattern of preferredPatterns) {
+      const hit = allIds.find((id) => pattern.test(id));
+      if (hit) {
+        if (excluded.size === 0) {
+          discoveredModelCache.set("cloudflare:reasoning", { id: hit, ts: Date.now() });
+        }
+        return hit;
+      }
+    }
+    return allIds[0];
+  } catch {
+    return null;
+  }
+}
+
+export const MODEL_RETIRED_ERROR_RE =
+  /410|gone|end of life|deprecated|no longer available|does not exist|not found|decommissioned|do not have access|invalid model|unknown model/i;
+
+export async function discoverFallbackModelForProvider(
+  provider: Exclude<SamAiProvider, "auto">,
+  apiKey: string,
+  excludeIds: string[] = []
+): Promise<string | null> {
+  if (provider === "groq") {
+    return discoverBestGroqChatModel(apiKey, false, excludeIds);
+  }
+  if (provider === "nvidia") {
+    return discoverBestNvidiaModel(apiKey, excludeIds);
+  }
+  if (provider === "mistral") {
+    return discoverBestMistralModel(apiKey, excludeIds);
+  }
+  if (provider === "cloudflare") {
+    return discoverBestCloudflareModel(apiKey, excludeIds);
+  }
+  return null;
 }
 
 export function createModelForProvider(
@@ -176,7 +284,7 @@ export function createModelForProvider(
       apiKey,
       compatibility: "compatible",
     });
-    return groq(modelId);
+    return groq.chat(modelId);
   }
 
   if (provider === "nvidia") {
@@ -185,7 +293,7 @@ export function createModelForProvider(
       apiKey,
       compatibility: "compatible",
     });
-    return nvidia(modelId);
+    return nvidia.chat(modelId);
   }
 
   if (provider === "mistral") {
@@ -194,7 +302,7 @@ export function createModelForProvider(
       apiKey,
       compatibility: "compatible",
     });
-    return mistral(modelId);
+    return mistral.chat(modelId);
   }
 
   if (provider === "openrouter") {
@@ -207,7 +315,7 @@ export function createModelForProvider(
         "X-Title": "SAM Workspace",
       },
     });
-    return openrouter(modelId);
+    return openrouter.chat(modelId);
   }
 
   if (provider === "cloudflare") {
@@ -220,7 +328,7 @@ export function createModelForProvider(
       apiKey: token,
       compatibility: "compatible",
     });
-    return cf(modelId);
+    return cf.chat(modelId);
   }
 
   if (provider === "cohere") {
@@ -229,7 +337,7 @@ export function createModelForProvider(
       apiKey,
       compatibility: "compatible",
     });
-    return cohere(modelId);
+    return cohere.chat(modelId);
   }
 
   if (provider === "openai") {
@@ -248,7 +356,7 @@ export function createModelForProvider(
       apiKey: "ollama",
       compatibility: "compatible",
     });
-    return ollama(modelId);
+    return ollama.chat(modelId);
   }
 
   const google = createGoogleGenerativeAI({ apiKey });
@@ -293,29 +401,49 @@ function defaultModelsForCloudProvider(
   }
 
   if (provider === "nvidia") {
-    const id = customModel || "meta/llama-3.3-70b-instruct";
-    return [
+    const primary = customModel || "nvidia/nemotron-3.5-super-vl-120b-a12b";
+    const list = [
       {
-        modelId: id,
+        modelId: primary,
         maxContextChars: 18000,
         maxPerPageChars: 3800,
         allowMultiStepTools: false,
-        label: `NVIDIA · ${id.replace(/^meta\//i, "")}`,
+        label: `NVIDIA · ${primary.replace(/^[^/]+\//i, "")}`,
       },
     ];
+    if (!customModel) {
+      list.push({
+        modelId: "nvidia/nemotron-3.5-bolt-e4b",
+        maxContextChars: 14000,
+        maxPerPageChars: 3200,
+        allowMultiStepTools: false,
+        label: "NVIDIA · nemotron-3.5-bolt",
+      });
+    }
+    return list;
   }
 
   if (provider === "cloudflare") {
-    const id = customModel || "@cf/meta/llama-3.1-8b-instruct";
-    return [
+    const primary = customModel || "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+    const list = [
       {
-        modelId: id,
-        maxContextChars: 10000,
-        maxPerPageChars: 2400,
+        modelId: primary,
+        maxContextChars: 14000,
+        maxPerPageChars: 3200,
         allowMultiStepTools: false,
-        label: "Cloudflare · Llama 3.1",
+        label: "Cloudflare · Llama 3.3 70B",
       },
     ];
+    if (!customModel) {
+      list.push({
+        modelId: "@cf/mistralai/mistral-small-3.1-24b-instruct",
+        maxContextChars: 12000,
+        maxPerPageChars: 2800,
+        allowMultiStepTools: false,
+        label: "Cloudflare · Mistral Small 24B",
+      });
+    }
+    return list;
   }
 
   if (provider === "cohere") {
@@ -345,16 +473,26 @@ function defaultModelsForCloudProvider(
   }
 
   if (provider === "mistral") {
-    const id = customModel || "mistral-small-latest";
-    return [
+    const primary = customModel || "mistral-small-latest";
+    const list = [
       {
-        modelId: id,
+        modelId: primary,
         maxContextChars: 18000,
         maxPerPageChars: 3800,
         allowMultiStepTools: false,
-        label: `Mistral · ${id}`,
+        label: `Mistral · ${primary}`,
       },
     ];
+    if (!customModel) {
+      list.push({
+        modelId: "ministral-8b-latest",
+        maxContextChars: 14000,
+        maxPerPageChars: 3200,
+        allowMultiStepTools: false,
+        label: "Mistral · ministral-8b",
+      });
+    }
+    return list;
   }
 
   if (provider === "openrouter") {

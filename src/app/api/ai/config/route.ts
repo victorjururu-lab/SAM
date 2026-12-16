@@ -13,8 +13,8 @@ import {
 import {
   buildCascadeCandidates,
   createModelForProvider,
-  discoverBestGroqChatModel,
-  discoverBestNvidiaModel,
+  discoverFallbackModelForProvider,
+  MODEL_RETIRED_ERROR_RE,
 } from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
@@ -235,14 +235,12 @@ async function testSingleCandidate(
     };
   } catch (testErr) {
     const msg = testErr instanceof Error ? testErr.message : String(testErr);
-    if (
-      (cand.provider === "groq" || cand.provider === "nvidia") &&
-      /does not exist|not found|decommissioned|do not have access/i.test(msg)
-    ) {
-      const discovered =
-        cand.provider === "groq"
-          ? await discoverBestGroqChatModel(cand.apiKey, true, [modelId])
-          : await discoverBestNvidiaModel(cand.apiKey, [modelId]);
+    if (MODEL_RETIRED_ERROR_RE.test(msg)) {
+      const discovered = await discoverFallbackModelForProvider(
+        cand.provider,
+        cand.apiKey,
+        [modelId]
+      );
       if (discovered) {
         try {
           modelId = discovered;

@@ -7,9 +7,9 @@ import {
 import {
   buildCascadeCandidates,
   createModelForProvider,
-  discoverBestGroqChatModel,
-  discoverBestNvidiaModel,
+  discoverFallbackModelForProvider,
   markCandidateCooldown,
+  MODEL_RETIRED_ERROR_RE,
 } from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
@@ -274,11 +274,16 @@ ${notesContext}`;
               extraAttachmentText += `\n\n[Conteúdo de "${att.name}"]:\n${att.text.slice(0, 12000)}`;
             }
           }
-          userParts.push({
-            type: "text",
-            text: `${effectiveQuestion}${extraAttachmentText}`,
-          });
-          msgs.push({ role: "user", content: userParts });
+          const textBody = `${effectiveQuestion}${extraAttachmentText}`;
+          if (userParts.length === 0) {
+            msgs.push({ role: "user", content: textBody });
+          } else {
+            userParts.push({
+              type: "text",
+              text: textBody,
+            });
+            msgs.push({ role: "user", content: userParts });
+          }
           return msgs;
         };
 
@@ -322,15 +327,13 @@ ${notesContext}`;
               const firstMsg =
                 firstErr instanceof Error ? firstErr.message : String(firstErr);
 
-              // 1) Se modelo foi renomeado/aposentado na Groq ou NVIDIA, auto-descobre o ativo na conta
-              if (
-                (cand.provider === "groq" || cand.provider === "nvidia") &&
-                /does not exist|not found|decommissioned|do not have access/i.test(firstMsg)
-              ) {
-                const discovered =
-                  cand.provider === "groq"
-                    ? await discoverBestGroqChatModel(cand.apiKey, false, [activeModelId])
-                    : await discoverBestNvidiaModel(cand.apiKey, [activeModelId]);
+              // 1) Se modelo foi renomeado/aposentado (410 Gone, deprecated, not found), auto-descobre o ativo na conta
+              if (MODEL_RETIRED_ERROR_RE.test(firstMsg)) {
+                const discovered = await discoverFallbackModelForProvider(
+                  cand.provider,
+                  cand.apiKey,
+                  [activeModelId]
+                );
                 if (discovered && discovered !== activeModelId) {
                   activeModelId = discovered;
                   activeModel = createModelForProvider(
