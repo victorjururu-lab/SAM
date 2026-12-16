@@ -14,12 +14,14 @@ import {
   PanelLeftOpen,
   Pin,
   Plus,
+  Redo2,
   Rows2,
   Sparkles,
   Square,
   Star,
   Sun,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -166,6 +168,10 @@ export function WorkspaceTopbar() {
     setVersionHistoryOpen,
     isAiPanelOpen,
     setAiPanelOpen,
+    canUndo,
+    canRedo,
+    undo,
+    redo,
   } = useWorkspaceStore();
 
   const {
@@ -221,8 +227,42 @@ export function WorkspaceTopbar() {
         )}
       </div>
 
-      {/* Direita: Controles limpos (ações avançadas só em telas maiores) */}
-      <div className="flex items-center gap-1 shrink-0 relative">
+      {/* Direita: Controles limpos (Desfazer/Refazer acessíveis no PC e no celular) */}
+      <div className="flex items-center gap-0.5 md:gap-1 shrink-0 relative">
+        {/* Desfazer / Refazer Global (Ctrl+Z / Ctrl+Y no PC, 1 toque no celular) */}
+        <div className="flex items-center gap-0.5 mr-0.5">
+          <button
+            type="button"
+            disabled={!canUndo}
+            onClick={() => undo()}
+            title="Desfazer última alteração (Ctrl+Z)"
+            aria-label="Desfazer"
+            className={cn(
+              "p-1.5 rounded-sam-sm transition-colors",
+              canUndo
+                ? "text-sam-ink-secondary hover:bg-sam-subtle hover:text-sam-accent active:scale-95"
+                : "text-sam-ink-faint/40 cursor-not-allowed"
+            )}
+          >
+            <Undo2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            disabled={!canRedo}
+            onClick={() => redo()}
+            title="Refazer alteração (Ctrl+Y)"
+            aria-label="Refazer"
+            className={cn(
+              "p-1.5 rounded-sam-sm transition-colors",
+              canRedo
+                ? "text-sam-ink-secondary hover:bg-sam-subtle hover:text-sam-accent active:scale-95"
+                : "text-sam-ink-faint/40 cursor-not-allowed"
+            )}
+          >
+            <Redo2 className="w-4 h-4" />
+          </button>
+        </div>
+
         {/* Botões de Divisão de Tela (somente desktop) */}
         <div className="hidden lg:flex items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5 mr-1">
           <button

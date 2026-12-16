@@ -1062,11 +1062,12 @@ function SingleBlockRow({
   inlineAiPopup,
   children,
 }: SingleBlockRowProps) {
-  const { addBlock, updateBlock, deleteBlocks, duplicateBlock } =
+  const { addBlock, updateBlock, deleteBlocks, duplicateBlock, undoRevision } =
     useWorkspaceStore();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
+  const lastUndoRevRef = useRef(undoRevision);
 
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } =
     useDraggable({
@@ -1082,19 +1083,20 @@ function SingleBlockRow({
   useEffect(() => {
     const el = editableRef.current;
     if (!el) return;
+    const isUndoRedoSync = lastUndoRevRef.current !== undoRevision;
+    lastUndoRevRef.current = undoRevision;
     if (el.innerHTML === block.html) return;
     const isFocused = document.activeElement === el;
-    // Mesmo com o foco no bloco, sincroniza quando um link de nota foi inserido
-    // externamente (popup [[ / @ ou "Transformar em Hyperlink").
+    // Mesmo com o foco no bloco, sincroniza quando houve Ctrl+Z / Ctrl+Y ou inserção externa de link.
     const externalLinkInsert =
       block.html.includes("sam-wiki-link") &&
       (el.innerHTML.match(/sam-wiki-link/g)?.length ?? 0) !==
         (block.html.match(/sam-wiki-link/g)?.length ?? 0);
-    if (!isFocused || externalLinkInsert) {
+    if (!isFocused || externalLinkInsert || isUndoRedoSync) {
       el.innerHTML = block.html;
       if (isFocused) placeCaretAtEnd(el);
     }
-  }, [block.html, block.type]);
+  }, [block.html, block.type, undoRevision]);
 
   const isToggleType =
     block.type === "TOGGLE" || block.type.startsWith("TOGGLE_HEADING_");

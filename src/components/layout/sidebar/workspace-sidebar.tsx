@@ -32,6 +32,7 @@ import {
   RotateCcw,
   Star,
   Trash2,
+  Undo2,
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -65,6 +66,8 @@ export function WorkspaceSidebar() {
     restorePageFromTrash,
     permanentlyDeletePage,
     emptyTrash,
+    canUndo,
+    undo,
   } = useWorkspaceStore();
 
   const [explorerTab, setExplorerTab] = useState<"FILES" | "FAVORITES" | "TAGS">(
@@ -326,6 +329,17 @@ export function WorkspaceSidebar() {
         </div>
 
         <div className="flex items-center gap-0.5">
+          {canUndo && (
+            <button
+              type="button"
+              onClick={() => undo()}
+              className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-accent transition-colors"
+              title="Desfazer última alteração (Ctrl+Z)"
+              aria-label="Desfazer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => createPage({ navigate: true })}

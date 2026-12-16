@@ -55,18 +55,32 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     createCanvasPage,
     isSearchOpen,
     setSearchOpen,
+    isSidebarOpen,
     setSidebarOpen,
     isAiPanelOpen,
     setAiPanelOpen,
+    activePageId,
+    isVaultSwitcherOpen,
+    isVersionHistoryOpen,
+    isCommentsOpen,
+    sidePeekPageId,
+    toastMessage,
   } = useWorkspaceStore();
 
   const {
     config: appearance,
+    isCustomizerOpen,
     hydrateAppearance,
     toggleZenMode,
   } = useAppearanceStore();
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const backGuardSeqRef = useRef(0);
+  const suppressHistoryPushRef = useRef(false);
+  const prevOverlaySnapRef = useRef<{
+    activePageId: string;
+    overlayOpen: boolean;
+  }>({ activePageId: "", overlayOpen: false });
 
   useEffect(() => {
     hydrateAppearance();
@@ -91,17 +105,186 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.key.toLowerCase() === "k") {
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+
+      if (key === "k") {
         e.preventDefault();
         setSearchOpen(!isSearchOpen);
-      } else if (mod && e.key.toLowerCase() === "j") {
+        return;
+      }
+      if (key === "j") {
         e.preventDefault();
         setAiPanelOpen(!isAiPanelOpen);
+        return;
+      }
+
+      // Ctrl+Z (Desfazer) e Ctrl+Y / Ctrl+Shift+Z (Refazer) globais em TODO o SAM
+      const isUndo = key === "z" && !e.shiftKey && !e.altKey;
+      const isRedo =
+        (key === "y" && !e.shiftKey && !e.altKey) ||
+        (key === "z" && e.shiftKey && !e.altKey);
+
+      if (isUndo || isRedo) {
+        const target = e.target as HTMLElement | null;
+        const isNativeLocalInput = Boolean(
+          target?.closest('[data-sam-native-undo="true"]') ||
+            useWorkspaceStore.getState().isSearchOpen
+        );
+        if (isNativeLocalInput) return;
+
+        const store = useWorkspaceStore.getState();
+        if (isUndo && store.canUndo) {
+          e.preventDefault();
+          e.stopPropagation();
+          store.undo();
+        } else if (isRedo && store.canRedo) {
+          e.preventDefault();
+          e.stopPropagation();
+          store.redo();
+        }
       }
     };
-    window.addEventListener("keydown", onGlobalKey);
-    return () => window.removeEventListener("keydown", onGlobalKey);
+    window.addEventListener("keydown", onGlobalKey, true);
+    return () => window.removeEventListener("keydown", onGlobalKey, true);
   }, [isAiPanelOpen, isSearchOpen, setAiPanelOpen, setSearchOpen]);
+
+  // =========================================================================
+  // BOTÃO VOLTAR DO CELULAR (ANDROID / PWA / NAVEGADOR MOBILE)
+  // Garante que tocar em "Voltar" sempre retorne à tela/nota anterior em vez
+  // de fechar o aplicativo abruptamente.
+  // =========================================================================
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    const armGuard = () => {
+      backGuardSeqRef.current += 1;
+      try {
+        window.history.pushState(
+          { samGuard: "active", seq: backGuardSeqRef.current },
+          ""
+        );
+      } catch {
+        // Ignora ambientes restritos
+      }
+    };
+
+    // Inicializa estado sentinela na entrada do aplicativo
+    if (!window.history.state || !window.history.state.samGuard) {
+      try {
+        window.history.replaceState({ samGuard: "base", seq: 0 }, "");
+        armGuard();
+      } catch {
+        // Ignora
+      }
+    }
+
+    const onPopState = (ev: PopStateEvent) => {
+      const ws = useWorkspaceStore.getState();
+      const app = useAppearanceStore.getState();
+      const isMobile = window.innerWidth < 768;
+
+      suppressHistoryPushRef.current = true;
+
+      let handled = false;
+
+      // 1. Fecha primeiro qualquer modal, gaveta ou painel sobreposto aberto
+      if (app.isCustomizerOpen) {
+        app.setCustomizerOpen(false);
+        handled = true;
+      } else if (ws.isSearchOpen) {
+        ws.setSearchOpen(false);
+        handled = true;
+      } else if (ws.isVaultSwitcherOpen) {
+        ws.setVaultSwitcherOpen(false);
+        handled = true;
+      } else if (ws.isVersionHistoryOpen) {
+        ws.setVersionHistoryOpen(false);
+        handled = true;
+      } else if (ws.sidePeekPageId) {
+        ws.setSidePeekPageId(null);
+        handled = true;
+      } else if (ws.isCommentsOpen) {
+        ws.setCommentsOpen(false);
+        handled = true;
+      } else if (isMobile && ws.isAiPanelOpen) {
+        ws.setAiPanelOpen(false);
+        handled = true;
+      } else if (isMobile && ws.isSidebarOpen) {
+        ws.setSidebarOpen(false);
+        handled = true;
+      } else if (ws.goBackInHistory()) {
+        // 2. Volta para a nota, quadro Canvas ou grafo anterior visitado
+        handled = true;
+      } else if (isMobile && !ws.isSidebarOpen) {
+        // 3. Na nota inicial sem histórico anterior, voltar abre a lista de notas
+        ws.setSidebarOpen(true);
+        handled = true;
+      } else {
+        ws.showToast("Você já está na tela inicial do SAM");
+      }
+
+      // Sempre mantém o estado sentinela armado para o app não fechar no botão Voltar
+      if (!ev.state || ev.state.samGuard === "base" || handled) {
+        armGuard();
+      }
+
+      window.setTimeout(() => {
+        suppressHistoryPushRef.current = false;
+      }, 60);
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  // Registra uma entrada real de histórico a cada mudança de tela/modal feita pelo usuário
+  useEffect(() => {
+    if (typeof window === "undefined" || !hydrated) return;
+    const isMobile = window.innerWidth < 768;
+    const overlayOpen = Boolean(
+      isCustomizerOpen ||
+        isSearchOpen ||
+        isVaultSwitcherOpen ||
+        isVersionHistoryOpen ||
+        isCommentsOpen ||
+        sidePeekPageId ||
+        (isMobile && (isAiPanelOpen || isSidebarOpen))
+    );
+
+    const prev = prevOverlaySnapRef.current;
+    const pageChanged =
+      Boolean(prev.activePageId) &&
+      Boolean(activePageId) &&
+      prev.activePageId !== activePageId;
+    const overlayJustOpened = overlayOpen && !prev.overlayOpen;
+
+    prevOverlaySnapRef.current = { activePageId, overlayOpen };
+
+    if (suppressHistoryPushRef.current) return;
+    if (pageChanged || overlayJustOpened) {
+      backGuardSeqRef.current += 1;
+      try {
+        window.history.pushState(
+          { samGuard: "step", seq: backGuardSeqRef.current },
+          ""
+        );
+      } catch {
+        // Ignora
+      }
+    }
+  }, [
+    hydrated,
+    activePageId,
+    isCustomizerOpen,
+    isSearchOpen,
+    isVaultSwitcherOpen,
+    isVersionHistoryOpen,
+    isCommentsOpen,
+    sidePeekPageId,
+    isAiPanelOpen,
+    isSidebarOpen,
+  ]);
 
   const startSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -443,6 +626,18 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       <VersionHistoryModal />
       <DatabaseItemSidePeekDrawer />
       <SamCustomizerDrawer />
+
+      {/* Aviso discreto flutuante para Desfazer / Refazer / Navegação */}
+      {toastMessage && (
+        <div
+          key={toastMessage.id}
+          role="status"
+          aria-live="polite"
+          className="fixed left-1/2 -translate-x-1/2 bottom-16 md:bottom-5 z-50 px-3.5 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-xs font-medium text-sam-ink-primary pointer-events-none animate-sam-spring-in"
+        >
+          {toastMessage.text}
+        </div>
+      )}
     </div>
   );
 }

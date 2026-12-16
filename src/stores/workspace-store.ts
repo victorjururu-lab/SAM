@@ -77,6 +77,13 @@ export interface WorkspaceUiState {
   activeAiConversationId: string;
   isCommentsOpen: boolean;
   isVersionHistoryOpen: boolean;
+
+  // Desfazer / Refazer Global (Ctrl+Z / Ctrl+Y) + Histórico de Navegação + Toast
+  canUndo: boolean;
+  canRedo: boolean;
+  undoRevision: number;
+  navigationHistory: Array<{ kind: "PAGE" | "GRAPH_GLOBAL"; pageId?: string }>;
+  toastMessage: { id: number; text: string } | null;
 }
 
 export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiState {
@@ -139,6 +146,12 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   setActiveAiConversationId: (id: string) => void;
   setCommentsOpen: (open: boolean) => void;
   setVersionHistoryOpen: (open: boolean) => void;
+
+  // Desfazer / Refazer Global e Navegação Voltar (Mobile & Desktop)
+  undo: () => boolean;
+  redo: () => boolean;
+  goBackInHistory: () => boolean;
+  showToast: (text: string) => void;
 
   // Pastas, Notas, Apelidos (Aliases), Tags (#tag) e Menções Não Vinculadas
   createFolder: (title?: string, parentFolderId?: string | null) => SamPage;
@@ -389,10 +402,200 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const initialMulti = createInitialMultiVaultStorage();
 const initialSnap =
   initialMulti.vaultSnapshots[initialMulti.activeVaultId] ??
   Object.values(initialMulti.vaultSnapshots)[0];
+
+interface UndoSnapshot {
+  pages: SamPage[];
+  blocks: SamBlock[];
+  syncedContainers: SamWorkspaceSnapshot["syncedContainers"];
+  canvases: Record<string, SamCanvasBoardData>;
+  databases: SamDatabase[];
+  properties: SamDatabaseProperty[];
+  views: SamDatabaseView[];
+  cellValues: Record<string, Record<string, SamCellValue>>;
+  comments: SamCommentThread[];
+  reminders: SamWorkspaceSnapshot["reminders"];
+  panes: SamWorkspacePane[];
+  focusedPaneId: string;
+  activePageId: string;
+}
+
+interface VaultUndoHistory {
+  past: UndoSnapshot[];
+  future: UndoSnapshot[];
+  lastCoalesceKey: string | null;
+  lastCoalesceAt: number;
+}
+
+const MAX_UNDO_STEPS = 60;
+const COALESCE_WINDOW_MS = 700;
+const vaultUndoHistories: Record<string, VaultUndoHistory> = {};
+let historyPauseDepth = 0;
+
+function getVaultHistory(vaultId: string): VaultUndoHistory {
+  if (!vaultUndoHistories[vaultId]) {
+    vaultUndoHistories[vaultId] = {
+      past: [],
+      future: [],
+      lastCoalesceKey: null,
+      lastCoalesceAt: 0,
+    };
+  }
+  return vaultUndoHistories[vaultId];
+}
+
+function captureUndoSnapshot(state: SamWorkspaceStore): UndoSnapshot {
+  return structuredClone({
+    pages: state.pages,
+    blocks: state.blocks,
+    syncedContainers: state.syncedContainers,
+    canvases: state.canvases ?? {},
+    databases: state.databases,
+    properties: state.properties,
+    views: state.views,
+    cellValues: state.cellValues,
+    comments: state.comments,
+    reminders: state.reminders,
+    panes: state.panes,
+    focusedPaneId: state.focusedPaneId,
+    activePageId: state.activePageId,
+  });
+}
+
+function countCanvasItems(canvases: Record<string, SamCanvasBoardData>): {
+  nodes: number;
+  edges: number;
+} {
+  let nodes = 0;
+  let edges = 0;
+  for (const board of Object.values(canvases ?? {})) {
+    nodes += board?.nodes?.length ?? 0;
+    edges += board?.edges?.length ?? 0;
+  }
+  return { nodes, edges };
+}
+
+/**
+ * Determina se uma edição contínua (como digitar texto ou arrastar um card no Canvas)
+ * deve ser agrupada no mesmo passo de Ctrl+Z. Alterações estruturais (criar, apagar,
+ * mover pastas, enviar para lixeira, criar/apagar cards ou setas) NUNCA são agrupadas.
+ */
+function getEditCoalesceKey(
+  prev: SamWorkspaceStore,
+  patch: Partial<SamWorkspaceStore>
+): string | null {
+  const changedContentKeys: string[] = [];
+  if (patch.pages !== undefined && patch.pages !== prev.pages) changedContentKeys.push("pages");
+  if (patch.blocks !== undefined && patch.blocks !== prev.blocks) changedContentKeys.push("blocks");
+  if (patch.syncedContainers !== undefined && patch.syncedContainers !== prev.syncedContainers)
+    changedContentKeys.push("syncedContainers");
+  if (patch.canvases !== undefined && patch.canvases !== prev.canvases)
+    changedContentKeys.push("canvases");
+  if (patch.databases !== undefined && patch.databases !== prev.databases)
+    changedContentKeys.push("databases");
+  if (patch.properties !== undefined && patch.properties !== prev.properties)
+    changedContentKeys.push("properties");
+  if (patch.views !== undefined && patch.views !== prev.views) changedContentKeys.push("views");
+  if (patch.cellValues !== undefined && patch.cellValues !== prev.cellValues)
+    changedContentKeys.push("cellValues");
+  if (patch.comments !== undefined && patch.comments !== prev.comments)
+    changedContentKeys.push("comments");
+  if (patch.reminders !== undefined && patch.reminders !== prev.reminders)
+    changedContentKeys.push("reminders");
+
+  if (changedContentKeys.length === 0) return "__NO_CONTENT_CHANGE__";
+
+  // Edição de texto dentro de um mesmo bloco (sem criar/apagar blocos)
+  if (changedContentKeys.length === 1 && changedContentKeys[0] === "blocks" && patch.blocks) {
+    if (patch.blocks.length === prev.blocks.length) {
+      let diffBlockId: string | null = null;
+      let diffCount = 0;
+      for (let i = 0; i < patch.blocks.length; i++) {
+        if (patch.blocks[i] !== prev.blocks[i]) {
+          diffCount++;
+          diffBlockId = patch.blocks[i].id;
+          if (
+            patch.blocks[i].type !== prev.blocks[i].type ||
+            patch.blocks[i].parentBlockId !== prev.blocks[i].parentBlockId ||
+            patch.blocks[i].sortOrder !== prev.blocks[i].sortOrder
+          ) {
+            return null;
+          }
+        }
+      }
+      if (diffCount === 1 && diffBlockId) return `block-text:${diffBlockId}`;
+    }
+    return null;
+  }
+
+  // Arraste/redimensionamento/digitação contínua no Canvas (sem criar/apagar nós ou setas)
+  if (changedContentKeys.length === 1 && changedContentKeys[0] === "canvases" && patch.canvases) {
+    const prevCounts = countCanvasItems(prev.canvases ?? {});
+    const nextCounts = countCanvasItems(patch.canvases);
+    if (prevCounts.nodes === nextCounts.nodes && prevCounts.edges === nextCounts.edges) {
+      // Mudanças discretas de cor ou tamanho de fonte ganham passo próprio de Ctrl+Z
+      for (const [bid, nextBoard] of Object.entries(patch.canvases)) {
+        const prevBoard = prev.canvases?.[bid];
+        if (!prevBoard || prevBoard === nextBoard) continue;
+        for (let i = 0; i < nextBoard.nodes.length; i++) {
+          const a = prevBoard.nodes[i];
+          const b = nextBoard.nodes[i];
+          if (a && b && a !== b && (a.color !== b.color || a.fontSize !== b.fontSize)) {
+            return null;
+          }
+        }
+      }
+      return "canvas-continuous";
+    }
+    return null;
+  }
+
+  // Digitação contínua no título da mesma nota (sem criar/apagar/mover/lixeira/favoritar)
+  if (changedContentKeys.length === 1 && changedContentKeys[0] === "pages" && patch.pages) {
+    if (patch.pages.length === prev.pages.length) {
+      let diffPageId: string | null = null;
+      let diffCount = 0;
+      for (let i = 0; i < patch.pages.length; i++) {
+        const a = prev.pages[i];
+        const b = patch.pages[i];
+        if (a !== b) {
+          diffCount++;
+          diffPageId = b.id;
+          if (
+            a.isInTrash !== b.isInTrash ||
+            a.parentPageId !== b.parentPageId ||
+            a.isFavorite !== b.isFavorite ||
+            a.sortOrder !== b.sortOrder
+          ) {
+            return null;
+          }
+        }
+      }
+      if (diffCount === 1 && diffPageId) return `page-edit:${diffPageId}`;
+    }
+    return null;
+  }
+
+  // Edição contínua em célula de banco de dados
+  if (changedContentKeys.length === 1 && changedContentKeys[0] === "cellValues") {
+    return "cell-edit";
+  }
+
+  return null;
+}
+
+function withHistoryPaused<T>(fn: () => T): T {
+  historyPauseDepth++;
+  try {
+    return fn();
+  } finally {
+    historyPauseDepth--;
+  }
+}
 
 function extractSnapshotFromStore(state: SamWorkspaceStore): SamWorkspaceSnapshot {
   return {
@@ -496,7 +699,58 @@ function hydrateVaultFields(snap: SamWorkspaceSnapshot) {
   };
 }
 
-export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
+export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
+  // Interceptador universal de estado: registra automaticamente qualquer edição,
+  // exclusão, movimentação ou alteração de Canvas na pilha de Desfazer (Ctrl+Z).
+  const set: typeof rawSet = (partial, replace) => {
+    if (historyPauseDepth > 0 || replace) {
+      return rawSet(partial as never, replace as never);
+    }
+
+    const prev = get();
+    const resolvedPatch =
+      typeof partial === "function" ? partial(prev) : partial;
+
+    if (!resolvedPatch || typeof resolvedPatch !== "object") {
+      return rawSet(partial as never, replace as never);
+    }
+
+    // Não grava no histórico mudanças em lote de troca de cofre/hidratação
+    if ("vaultSnapshots" in resolvedPatch || "hydrated" in resolvedPatch) {
+      return rawSet(resolvedPatch);
+    }
+
+    const coalesceKey = getEditCoalesceKey(prev, resolvedPatch);
+    if (coalesceKey === "__NO_CONTENT_CHANGE__") {
+      return rawSet(resolvedPatch);
+    }
+
+    const hist = getVaultHistory(prev.activeVaultId);
+    const now = Date.now();
+    const shouldCoalesce =
+      coalesceKey !== null &&
+      coalesceKey === hist.lastCoalesceKey &&
+      now - hist.lastCoalesceAt < COALESCE_WINDOW_MS &&
+      hist.past.length > 0;
+
+    if (!shouldCoalesce) {
+      hist.past.push(captureUndoSnapshot(prev));
+      if (hist.past.length > MAX_UNDO_STEPS) {
+        hist.past.shift();
+      }
+    }
+    hist.future = [];
+    hist.lastCoalesceKey = coalesceKey;
+    hist.lastCoalesceAt = now;
+
+    return rawSet({
+      ...resolvedPatch,
+      canUndo: hist.past.length > 0,
+      canRedo: false,
+    });
+  };
+
+  return {
   ...hydrateVaultFields(initialSnap),
   hydrated: false,
   savingState: "idle",
@@ -513,6 +767,189 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
   isVaultSwitcherOpen: false,
   isCommentsOpen: false,
   isVersionHistoryOpen: false,
+  canUndo: false,
+  canRedo: false,
+  undoRevision: 0,
+  navigationHistory: [],
+  toastMessage: null,
+
+  showToast: (text) => {
+    const id = Date.now();
+    rawSet({ toastMessage: { id, text } });
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (get().toastMessage?.id === id) {
+        rawSet({ toastMessage: null });
+      }
+    }, 2200);
+  },
+
+  undo: () => {
+    const state = get();
+    const hist = getVaultHistory(state.activeVaultId);
+    if (hist.past.length === 0) return false;
+
+    const previous = hist.past.pop()!;
+    hist.future.push(captureUndoSnapshot(state));
+    if (hist.future.length > MAX_UNDO_STEPS) {
+      hist.future.shift();
+    }
+    hist.lastCoalesceKey = null;
+    hist.lastCoalesceAt = 0;
+
+    withHistoryPaused(() => {
+      rawSet({
+        pages: previous.pages,
+        blocks: previous.blocks,
+        syncedContainers: previous.syncedContainers,
+        canvases: previous.canvases,
+        databases: previous.databases,
+        properties: previous.properties,
+        views: previous.views,
+        cellValues: previous.cellValues,
+        comments: previous.comments,
+        reminders: previous.reminders,
+        panes: previous.panes,
+        focusedPaneId: previous.focusedPaneId,
+        activePageId: previous.activePageId,
+        selectedBlockIds: [],
+        canUndo: hist.past.length > 0,
+        canRedo: hist.future.length > 0,
+        undoRevision: state.undoRevision + 1,
+      });
+    });
+
+    get().showToast("Alteração desfeita");
+    get().persistToServer();
+    return true;
+  },
+
+  redo: () => {
+    const state = get();
+    const hist = getVaultHistory(state.activeVaultId);
+    if (hist.future.length === 0) return false;
+
+    const next = hist.future.pop()!;
+    hist.past.push(captureUndoSnapshot(state));
+    if (hist.past.length > MAX_UNDO_STEPS) {
+      hist.past.shift();
+    }
+    hist.lastCoalesceKey = null;
+    hist.lastCoalesceAt = 0;
+
+    withHistoryPaused(() => {
+      rawSet({
+        pages: next.pages,
+        blocks: next.blocks,
+        syncedContainers: next.syncedContainers,
+        canvases: next.canvases,
+        databases: next.databases,
+        properties: next.properties,
+        views: next.views,
+        cellValues: next.cellValues,
+        comments: next.comments,
+        reminders: next.reminders,
+        panes: next.panes,
+        focusedPaneId: next.focusedPaneId,
+        activePageId: next.activePageId,
+        selectedBlockIds: [],
+        canUndo: hist.past.length > 0,
+        canRedo: hist.future.length > 0,
+        undoRevision: state.undoRevision + 1,
+      });
+    });
+
+    get().showToast("Alteração refeita");
+    get().persistToServer();
+    return true;
+  },
+
+  goBackInHistory: () => {
+    const state = get();
+    const stack = [...state.navigationHistory];
+
+    while (stack.length > 0) {
+      const entry = stack.pop()!;
+      if (entry.kind === "GRAPH_GLOBAL") {
+        rawSet({ navigationHistory: stack });
+        const pane =
+          state.panes.find((p) => p.id === state.focusedPaneId) ??
+          state.panes[0];
+        if (!pane) return false;
+        const existing = pane.tabs.find((t) => t.kind === "GRAPH_GLOBAL");
+        if (existing) {
+          rawSet({
+            panes: state.panes.map((p) =>
+              p.id === pane.id ? { ...p, activeTabId: existing.id } : p
+            ),
+          });
+          return true;
+        }
+        const newTab: SamOpenTab = {
+          id: generateId("tab"),
+          kind: "GRAPH_GLOBAL",
+          title: "Mapa de Conexões (Grafo)",
+          icon: "network",
+          pinned: false,
+        };
+        rawSet({
+          panes: state.panes.map((p) =>
+            p.id === pane.id
+              ? { ...p, tabs: [...p.tabs, newTab], activeTabId: newTab.id }
+              : p
+          ),
+        });
+        return true;
+      }
+
+      if (entry.pageId) {
+        const targetPage = state.pages.find(
+          (p) => p.id === entry.pageId && !p.isInTrash && p.kind !== "FOLDER"
+        );
+        if (targetPage && targetPage.id !== state.activePageId) {
+          rawSet({ navigationHistory: stack });
+          const pane =
+            state.panes.find((p) => p.id === state.focusedPaneId) ??
+            state.panes[0];
+          if (!pane) return false;
+          const existingTab = pane.tabs.find(
+            (t) => t.kind === "PAGE" && t.pageId === targetPage.id
+          );
+          let nextTabs = [...pane.tabs];
+          let nextActiveTabId = pane.activeTabId;
+          if (existingTab) {
+            nextActiveTabId = existingTab.id;
+          } else {
+            const newTab: SamOpenTab = {
+              id: generateId("tab"),
+              kind: "PAGE",
+              pageId: targetPage.id,
+              title: targetPage.title || "Sem título",
+              icon: targetPage.iconValue ?? "file",
+              pinned: false,
+            };
+            nextTabs = [...nextTabs, newTab];
+            nextActiveTabId = newTab.id;
+          }
+          rawSet({
+            panes: state.panes.map((p) =>
+              p.id === pane.id
+                ? { ...p, tabs: nextTabs, activeTabId: nextActiveTabId }
+                : p
+            ),
+            activePageId: targetPage.id,
+            highlightedBlockId: null,
+            selectedBlockIds: [],
+            sidePeekPageId: null,
+          });
+          return true;
+        }
+      }
+    }
+
+    rawSet({ navigationHistory: [] });
+    return false;
+  },
 
   hydrateFromServer: async () => {
     try {
@@ -597,10 +1034,14 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
     const targetSnap = updatedMap[vaultId];
     if (!targetSnap) return;
 
+    const nextHist = getVaultHistory(vaultId);
     set({
       ...hydrateVaultFields(targetSnap),
       activeVaultId: vaultId,
       vaultSnapshots: updatedMap,
+      canUndo: nextHist.past.length > 0,
+      canRedo: nextHist.future.length > 0,
+      navigationHistory: [],
     });
     get().persistToServer();
   },
@@ -807,6 +1248,15 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
         : p
     );
 
+    const prevActiveTab = pane.tabs.find((t) => t.id === pane.activeTabId);
+    const nextNavHistory = [...state.navigationHistory];
+    if (prevActiveTab?.kind === "GRAPH_GLOBAL") {
+      nextNavHistory.push({ kind: "GRAPH_GLOBAL" });
+    } else if (state.activePageId && state.activePageId !== page.id) {
+      nextNavHistory.push({ kind: "PAGE", pageId: state.activePageId });
+    }
+    if (nextNavHistory.length > 50) nextNavHistory.shift();
+
     set({
       panes: nextPanes,
       focusedPaneId: pane.id,
@@ -814,6 +1264,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
       highlightedBlockId: opts.highlightBlockId ?? null,
       selectedBlockIds: [],
       sidePeekPageId: null,
+      navigationHistory: nextNavHistory,
     });
 
     if (opts.highlightBlockId && typeof window !== "undefined") {
@@ -838,12 +1289,19 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
       state.panes.find((p) => p.id === state.focusedPaneId) ?? state.panes[0];
     if (!pane) return;
 
+    const nextNavHistory = [...state.navigationHistory];
+    if (state.activePageId) {
+      nextNavHistory.push({ kind: "PAGE", pageId: state.activePageId });
+      if (nextNavHistory.length > 50) nextNavHistory.shift();
+    }
+
     const existing = pane.tabs.find((t) => t.kind === "GRAPH_GLOBAL");
     if (existing) {
       set({
         panes: state.panes.map((p) =>
           p.id === pane.id ? { ...p, activeTabId: existing.id } : p
         ),
+        navigationHistory: nextNavHistory,
       });
       get().persistToServer();
       return;
@@ -853,7 +1311,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
       id: generateId("tab"),
       kind: "GRAPH_GLOBAL",
       title: "Mapa de Conexões (Grafo)",
-      icon: "🕸️",
+      icon: "network",
       pinned: false,
     };
 
@@ -864,6 +1322,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
           ? { ...p, tabs: nextTabs, activeTabId: newTab.id }
           : p
       ),
+      navigationHistory: nextNavHistory,
     });
     get().persistToServer();
   },
@@ -874,11 +1333,23 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
     const tab = pane?.tabs.find((t) => t.id === tabId);
     if (!pane || !tab) return;
 
+    const prevTab = pane.tabs.find((t) => t.id === pane.activeTabId);
+    const nextNavHistory = [...state.navigationHistory];
+    if (prevTab && prevTab.id !== tab.id) {
+      if (prevTab.kind === "GRAPH_GLOBAL") {
+        nextNavHistory.push({ kind: "GRAPH_GLOBAL" });
+      } else if (prevTab.pageId) {
+        nextNavHistory.push({ kind: "PAGE", pageId: prevTab.pageId });
+      }
+      if (nextNavHistory.length > 50) nextNavHistory.shift();
+    }
+
     set({
       panes: state.panes.map((p) =>
         p.id === paneId ? { ...p, activeTabId: tabId } : p
       ),
       focusedPaneId: paneId,
+      navigationHistory: nextNavHistory,
       ...(tab.kind === "PAGE" && tab.pageId
         ? { activePageId: tab.pageId }
         : {}),
@@ -2335,12 +2806,14 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
   },
 
   applyRemoteYjsBlocks: (pageId, remoteBlocks) => {
-    set((state) => ({
-      blocks: [
-        ...state.blocks.filter((b) => b.pageId !== pageId),
-        ...remoteBlocks,
-      ],
-    }));
+    withHistoryPaused(() => {
+      rawSet((state) => ({
+        blocks: [
+          ...state.blocks.filter((b) => b.pageId !== pageId),
+          ...remoteBlocks,
+        ],
+      }));
+    });
     get().reindexPageForRag(pageId);
   },
 
@@ -4127,4 +4600,5 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
     });
     get().persistToServer();
   },
-}));
+  };
+});

@@ -1204,6 +1204,7 @@ export function AiAgentSidePanel({
 
               <input
                 type="text"
+                data-sam-native-undo="true"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder={
