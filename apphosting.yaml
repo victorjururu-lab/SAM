@@ -83,11 +83,6 @@ env:
     availability:
       - RUNTIME
 
-  - variable: MISTRAL_API_KEY
-    secret: MISTRAL_API_KEY
-    availability:
-      - RUNTIME
-
   - variable: OPENROUTER_API_KEY
     secret: OPENROUTER_API_KEY
     availability:

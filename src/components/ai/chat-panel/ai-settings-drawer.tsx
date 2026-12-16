@@ -94,7 +94,7 @@ const PROVIDERS: Array<{
     id: "auto",
     label: "Automático (Cascata Gratuita)",
     shortLabel: "Automático",
-    hint: "Alterna sozinho entre Groq, NVIDIA, Gemini, Mistral, OpenRouter, Cloudflare e Cohere",
+    hint: "Alterna sozinho entre Groq, NVIDIA, Gemini, OpenRouter, Cloudflare e Cohere",
     defaultModel: "automático",
   },
   {
