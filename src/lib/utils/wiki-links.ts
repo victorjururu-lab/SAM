@@ -37,14 +37,12 @@ export function buildWikiHyperlinkHtml(params: {
     .replace(/"/g, "&quot;")
     .trim();
 
-  const iconPart = params.icon ? `${params.icon} ` : "";
-
   if (params.pageId) {
-    return `<a href="#note-${params.pageId}" data-wiki-page="${params.pageId}" data-wiki-title="${safeTargetTitle}" contenteditable="false" title="Clique para abrir a nota (Ctrl+Clique abre em nova aba)" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-accent-soft hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-sam-accent/60 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">${iconPart}${safeDisplay}</a>`;
+    return `<a href="#note-${params.pageId}" data-wiki-page="${params.pageId}" data-wiki-title="${safeTargetTitle}" contenteditable="false" title="Clique para abrir a nota (Ctrl+Clique abre em nova aba)" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-accent-soft hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-sam-accent/60 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">${safeDisplay}</a>`;
   }
 
   // Caso a nota ainda não exista, cria um link clicável pontilhado que cria e abre a nota ao clicar
-  return `<a href="#create-note" data-wiki-create="${safeTargetTitle}" contenteditable="false" title="Clique para criar e abrir a nota &quot;${safeTargetTitle}&quot;" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-subtle hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-dashed decoration-sam-accent/70 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">📝 ${safeDisplay}</a>`;
+  return `<a href="#create-note" data-wiki-create="${safeTargetTitle}" contenteditable="false" title="Clique para criar e abrir a nota &quot;${safeTargetTitle}&quot;" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-subtle hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-dashed decoration-sam-accent/70 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">${safeDisplay}</a>`;
 }
 
 /**
@@ -74,7 +72,7 @@ export function convertBracketLinksToHyperlinks(
           pageId: found.id,
           targetTitle: found.title,
           displayText: label,
-          icon: found.iconValue || "📝",
+          icon: null,
         });
       }
       return buildWikiHyperlinkHtml({

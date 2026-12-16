@@ -29,6 +29,7 @@ import {
   computeAggregation,
   extractComparableScalar,
 } from "@/lib/database-engine/rollups/calculator";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn, generateId } from "@/lib/utils/cn";
 
 export const BADGE_COLORS: Record<SamColorToken, string> = {
@@ -198,7 +199,11 @@ export function PropertyCellEditor({
     return (
       <div className="group/title flex items-center justify-between gap-1.5 w-full min-w-0">
         <div className="flex items-center gap-1.5 flex-1 min-w-0">
-          <span className="text-sm shrink-0">{page.iconValue || "📄"}</span>
+          <SamPageIcon
+            kind={page.kind}
+            iconValue={page.iconValue}
+            className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted"
+          />
           <input
             type="text"
             value={page.title}
@@ -745,7 +750,12 @@ export function PropertyCellEditor({
                   }}
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent text-[10px] font-medium hover:underline"
                 >
-                  {rp.iconValue || "📄"} {rp.title}
+                  <SamPageIcon
+                    kind={rp.kind}
+                    iconValue={rp.iconValue}
+                    className="w-3 h-3 shrink-0"
+                  />
+                  <span>{rp.title}</span>
                 </span>
               );
             })
@@ -778,8 +788,13 @@ export function PropertyCellEditor({
                     }}
                     className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center justify-between gap-2"
                   >
-                    <span className="truncate text-sam-ink-primary">
-                      {cand.iconValue || "📄"} {cand.title}
+                    <span className="flex items-center gap-1.5 truncate text-sam-ink-primary">
+                      <SamPageIcon
+                        kind={cand.kind}
+                        iconValue={cand.iconValue}
+                        className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted"
+                      />
+                      <span className="truncate">{cand.title}</span>
                     </span>
                     {linked && (
                       <span className="text-sam-accent font-bold">✓</span>

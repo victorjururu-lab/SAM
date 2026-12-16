@@ -14,7 +14,9 @@ import {
   History,
   Info,
   Loader2,
+  Lock,
   Maximize2,
+  MessageSquare,
   MessageSquarePlus,
   Mic,
   MicOff,
@@ -316,7 +318,7 @@ export function AiAgentSidePanel({
 
     const now = new Date().toISOString();
     const displayText =
-      trimmed || `📎 Analisar ${allAttachments.map((a) => a.name).join(", ")}`;
+      trimmed || `Analisar ${allAttachments.map((a) => a.name).join(", ")}`;
 
     appendAiChatMessage(activeConv.id, {
       id: generateId("msg"),
@@ -638,7 +640,7 @@ export function AiAgentSidePanel({
             {actionsMenuOpen && (
               <div className="absolute right-3 top-10 z-30 w-60 rounded-xl bg-sam-elevated border border-sam-border shadow-lg p-1.5 space-y-0.5 text-xs">
                 <QuickActionRow
-                  icon={<CalendarCheck className="w-3.5 h-3.5 text-sam-ai" />}
+                  icon={<CalendarCheck className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Planejar meu dia"
                   subtitle="Tarefas pendentes e lembretes"
                   onClick={() =>
@@ -648,7 +650,7 @@ export function AiAgentSidePanel({
                   }
                 />
                 <QuickActionRow
-                  icon={<FileText className="w-3.5 h-3.5 text-emerald-500" />}
+                  icon={<FileText className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Revisão da semana"
                   subtitle="O que avancei e o que falta"
                   onClick={() =>
@@ -658,7 +660,7 @@ export function AiAgentSidePanel({
                   }
                 />
                 <QuickActionRow
-                  icon={<Sparkles className="w-3.5 h-3.5 text-amber-500" />}
+                  icon={<Sparkles className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Limpar e organizar cofre"
                   subtitle="Achar soltas, vazias e conexões"
                   onClick={() =>
@@ -668,7 +670,7 @@ export function AiAgentSidePanel({
                   }
                 />
                 <QuickActionRow
-                  icon={<Radio className="w-3.5 h-3.5 text-rose-500" />}
+                  icon={<Radio className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Gravar e resumir reunião"
                   subtitle="Transcreve e extrai decisões"
                   onClick={() => {
@@ -677,7 +679,7 @@ export function AiAgentSidePanel({
                   }}
                 />
                 <QuickActionRow
-                  icon={<GraduationCap className="w-3.5 h-3.5 text-violet-500" />}
+                  icon={<GraduationCap className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Cartões de estudo (Quiz)"
                   subtitle="Perguntas da nota aberta"
                   onClick={() =>
@@ -687,7 +689,7 @@ export function AiAgentSidePanel({
                   }
                 />
                 <QuickActionRow
-                  icon={<Network className="w-3.5 h-3.5 text-sky-500" />}
+                  icon={<Network className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Criar Mapa Mental (Canvas)"
                   subtitle="Liga suas notas com setas"
                   onClick={() =>
@@ -697,7 +699,7 @@ export function AiAgentSidePanel({
                   }
                 />
                 <QuickActionRow
-                  icon={<Tag className="w-3.5 h-3.5 text-teal-500" />}
+                  icon={<Tag className="w-3.5 h-3.5 text-sam-ink-secondary" />}
                   title="Sugerir pasta e tags"
                   subtitle="Para a nota aberta agora"
                   onClick={() =>
@@ -736,7 +738,10 @@ export function AiAgentSidePanel({
                       setHistoryOpen(false);
                     }}
                   >
-                    <span className="truncate">💬 {c.title}</span>
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
+                      <span className="truncate">{c.title}</span>
+                    </span>
                     {aiConversations.length > 1 && (
                       <button
                         type="button"
@@ -758,8 +763,11 @@ export function AiAgentSidePanel({
 
           {/* Aviso de Cofre Privado */}
           {isVaultPrivate && (
-            <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-700 dark:text-amber-300 flex items-center justify-between gap-2">
-              <span>🔒 Este cofre está protegido (IA não lê).</span>
+            <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 shrink-0 text-sam-accent" />
+                <span>Este cofre está protegido (IA não lê).</span>
+              </span>
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
@@ -834,9 +842,10 @@ export function AiAgentSidePanel({
                         {msg.attachments.map((a, idx) => (
                           <span
                             key={idx}
-                            className="text-[10px] px-2 py-0.5 rounded-full bg-white/15 border border-white/25"
+                            className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-white/15 border border-white/25"
                           >
-                            📎 {a.name}
+                            <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                            <span>{a.name}</span>
                           </span>
                         ))}
                       </div>
@@ -1028,8 +1037,9 @@ export function AiAgentSidePanel({
                         key={tp.id}
                         className="w-full p-3 rounded-xl bg-sam-elevated border border-sam-accent/40 space-y-2 text-xs shadow-2xs"
                       >
-                        <p className="font-semibold text-sam-ink-primary">
-                          ✨ {tp.previewSummary}
+                        <p className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
+                          <Sparkles className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                          <span>{tp.previewSummary}</span>
                         </p>
 
                         {tp.previewLines && tp.previewLines.length > 0 && (
@@ -1148,7 +1158,8 @@ export function AiAgentSidePanel({
                     key={idx}
                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-ai-soft/50 border border-sam-ai/30 text-[11px] text-sam-ai"
                   >
-                    📎 {att.name}
+                    <Paperclip className="w-3 h-3 shrink-0" />
+                    <span>{att.name}</span>
                     <button
                       type="button"
                       onClick={() =>

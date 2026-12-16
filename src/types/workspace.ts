@@ -386,6 +386,8 @@ export interface SamCanvasNode {
   title?: string;
   /** Em TEXT_CARD: `false` = caixa de texto minimalista sem cabeçalho; `true` = caixa com barra de título */
   hasHeader?: boolean;
+  /** Tamanho da fonte (px) do texto na caixa do Canvas */
+  fontSize?: number;
   text?: string;
   linkedPageId?: string | null;
   url?: string;

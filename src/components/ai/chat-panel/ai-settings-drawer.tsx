@@ -16,6 +16,7 @@ import {
 import type { SamVaultMeta } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
+import { SamVaultIcon } from "@/components/brand/sam-item-icon";
 
 export interface ClientAiConfigState {
   configured: boolean;
@@ -379,8 +380,12 @@ export function AiSettingsDrawer({
                 key={v.id}
                 className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-sam-elevated border border-sam-border cursor-pointer"
               >
-                <span className="text-[11px] text-sam-ink-primary truncate">
-                  {v.icon} {v.name}
+                <span className="flex items-center gap-1.5 text-[11px] text-sam-ink-primary truncate">
+                  <SamVaultIcon
+                    icon={v.icon}
+                    className="w-3.5 h-3.5 text-sam-ink-muted shrink-0"
+                  />
+                  <span className="truncate">{v.name}</span>
                 </span>
                 <span className="flex items-center gap-1.5 text-[10px]">
                   <span className={blocked ? "text-amber-600 dark:text-amber-400 font-medium" : "text-sam-ink-muted"}>

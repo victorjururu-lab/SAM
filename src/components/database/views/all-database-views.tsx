@@ -11,6 +11,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import {
+  AlertTriangle,
   ArrowRight,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +34,7 @@ import {
   PropertyCellEditor,
 } from "@/components/database/properties/property-cell-editor";
 import { computeAggregation } from "@/lib/database-engine/rollups/calculator";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn } from "@/lib/utils/cn";
 
 export interface SharedViewProps {
@@ -641,7 +643,11 @@ function KanbanDraggableCard({
       )}
       <div className="p-2.5 space-y-2">
         <div className="text-xs font-semibold text-sam-ink-primary flex items-start gap-1.5">
-          <span>{page.iconValue || "📄"}</span>
+          <SamPageIcon
+            kind={page.kind}
+            iconValue={page.iconValue}
+            className="w-3.5 h-3.5 mt-0.5 shrink-0 text-sam-ink-muted"
+          />
           <span className="leading-snug">{page.title || "Sem título"}</span>
         </div>
 
@@ -835,8 +841,13 @@ export function DatabaseTimelineView({
                   onClick={() => onOpenItem(item.id)}
                   className="h-11 px-3 border-b border-sam-border/70 flex items-center justify-between gap-1.5 cursor-pointer hover:bg-sam-subtle text-xs"
                 >
-                  <span className="truncate font-medium text-sam-ink-primary">
-                    {item.iconValue || "📄"} {item.title}
+                  <span className="flex items-center gap-1.5 truncate font-medium text-sam-ink-primary">
+                    <SamPageIcon
+                      kind={item.kind}
+                      iconValue={item.iconValue}
+                      className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted"
+                    />
+                    <span className="truncate">{item.title}</span>
                   </span>
                   {deps.length > 0 && (
                     <span
@@ -933,9 +944,11 @@ export function DatabaseTimelineView({
                         isBlockedByDeadline ? "bg-rose-500" : "bg-sam-accent"
                       )}
                     >
-                      <span className="truncate">
-                        {isBlockedByDeadline ? "⚠️ " : ""}
-                        {item.title}
+                      <span className="flex items-center gap-1 truncate">
+                        {isBlockedByDeadline && (
+                          <AlertTriangle className="w-3 h-3 shrink-0" />
+                        )}
+                        <span className="truncate">{item.title}</span>
                       </span>
                       <div
                         onMouseDown={(e) => startDragBar(item, "RESIZE_END", e)}
@@ -1144,9 +1157,14 @@ export function DatabaseCalendarView({
                       key={it.id}
                       type="button"
                       onClick={() => onOpenItem(it.id)}
-                      className="w-full text-left px-1.5 py-1 rounded bg-sam-accent-soft hover:bg-sam-accent hover:text-white text-sam-accent text-[10px] font-medium truncate transition-colors"
+                      className="w-full text-left px-1.5 py-1 rounded bg-sam-accent-soft hover:bg-sam-accent hover:text-white text-sam-accent text-[10px] font-medium flex items-center gap-1 truncate transition-colors"
                     >
-                      {it.iconValue || "📄"} {it.title}
+                      <SamPageIcon
+                        kind={it.kind}
+                        iconValue={it.iconValue}
+                        className="w-3 h-3 shrink-0"
+                      />
+                      <span className="truncate">{it.title}</span>
                     </button>
                   ))}
                 </div>
@@ -1180,7 +1198,11 @@ export function DatabaseListView({
           className="px-3.5 py-2.5 hover:bg-sam-surface flex flex-wrap items-center justify-between gap-3 cursor-pointer transition-colors"
         >
           <div className="flex items-center gap-2 min-w-0">
-            <span>{item.iconValue || "📄"}</span>
+            <SamPageIcon
+              kind={item.kind}
+              iconValue={item.iconValue}
+              className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted"
+            />
             <span className="text-xs font-semibold text-sam-ink-primary truncate">
               {item.title || "Sem título"}
             </span>
@@ -1320,7 +1342,11 @@ export function DatabaseGalleryView({
 
               <div className="p-3 space-y-2 flex-1 flex flex-col justify-between">
                 <div className="text-xs font-semibold text-sam-ink-primary flex items-start gap-1.5">
-                  <span>{item.iconValue || "📄"}</span>
+                  <SamPageIcon
+                    kind={item.kind}
+                    iconValue={item.iconValue}
+                    className="w-3.5 h-3.5 mt-0.5 shrink-0 text-sam-ink-muted"
+                  />
                   <span>{item.title || "Sem título"}</span>
                 </div>
 

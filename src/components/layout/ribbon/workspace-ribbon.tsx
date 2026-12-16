@@ -23,6 +23,10 @@ import {
 } from "lucide-react";
 import { SamLogo } from "@/components/brand/sam-logo";
 import {
+  SAM_VAULT_ICON_KEYS,
+  SamVaultIcon,
+} from "@/components/brand/sam-item-icon";
+import {
   SamRibbonAccountButton,
   useSamAuth,
 } from "@/components/auth/sam-auth-gate";
@@ -31,7 +35,7 @@ import { useAppearanceStore } from "@/stores/appearance-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { cn } from "@/lib/utils/cn";
 
-const VAULT_ICONS = ["🏠", "💼", "🐉", "🎓", "🌿", "🎨", "📚", "🌎"];
+const VAULT_ICONS = [...SAM_VAULT_ICON_KEYS];
 
 export function WorkspaceIconRibbon({
   orientation = "vertical",
@@ -73,7 +77,7 @@ export function WorkspaceIconRibbon({
 
   const [tabMode, setTabMode] = useState<"LIST" | "NEW" | "OPEN_FOLDER">("LIST");
   const [newVaultName, setNewVaultName] = useState("");
-  const [newVaultIcon, setNewVaultIcon] = useState("📓");
+  const [newVaultIcon, setNewVaultIcon] = useState("book");
   const [externalFolderPath, setExternalFolderPath] = useState("X:\\sam\\Cofres");
   const [externalName, setExternalName] = useState("");
   const [folderStatus, setFolderStatus] = useState<string | null>(null);
@@ -209,9 +213,9 @@ export function WorkspaceIconRibbon({
               setVaultSwitcherOpen(true);
             }}
             title={`Cofre Ativo: ${currentVault?.name ?? "Cofre"} (Trocar ou abrir pasta .md)`}
-            className="w-8 h-8 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent flex items-center justify-center text-sm transition-colors"
+            className="w-8 h-8 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent text-sam-ink-secondary hover:text-sam-accent flex items-center justify-center transition-colors"
           >
-            {currentVault?.icon || <Vault className="w-4 h-4" />}
+            <SamVaultIcon icon={currentVault?.icon} className="w-4 h-4" />
           </button>
 
           <SamRibbonAccountButton />
@@ -317,7 +321,9 @@ export function WorkspaceIconRibbon({
                       )}
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="text-xl">{vm.icon}</span>
+                        <span className="w-7 h-7 rounded-sam-sm bg-sam-subtle/80 flex items-center justify-center text-sam-ink-primary shrink-0">
+                          <SamVaultIcon icon={vm.icon} className="w-4 h-4" />
+                        </span>
                         <div className="min-w-0">
                           <div className="font-semibold text-sam-ink-primary truncate">
                             {vm.name}
@@ -367,7 +373,7 @@ export function WorkspaceIconRibbon({
                     const res = await openExternalDiskFolderAsVault({
                       folderPath: externalFolderPath.trim(),
                       vaultName: externalName.trim() || undefined,
-                      icon: "📂",
+                      icon: "folder",
                     });
                     setLoadingFolder(false);
                     if (!res.ok) {
@@ -451,13 +457,13 @@ export function WorkspaceIconRibbon({
                           type="button"
                           onClick={() => setNewVaultIcon(ic)}
                           className={cn(
-                            "w-8 h-8 rounded-sam-sm text-base flex items-center justify-center border",
+                            "w-8 h-8 rounded-sam-sm flex items-center justify-center border transition-colors",
                             newVaultIcon === ic
-                              ? "border-sam-accent bg-sam-accent-soft"
-                              : "border-sam-border bg-sam-surface"
+                              ? "border-sam-accent bg-sam-accent-soft text-sam-accent"
+                              : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:text-sam-ink-primary"
                           )}
                         >
-                          {ic}
+                          <SamVaultIcon icon={ic} className="w-4 h-4" />
                         </button>
                       ))}
                     </div>

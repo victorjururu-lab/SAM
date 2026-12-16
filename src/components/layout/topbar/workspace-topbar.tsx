@@ -26,6 +26,7 @@ import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamWorkspacePane } from "@/types/workspace";
 import { PageSettingsPopover } from "@/components/page-settings/page-settings-menu";
 import { SamLogo } from "@/components/brand/sam-logo";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { cn } from "@/lib/utils/cn";
 
@@ -35,6 +36,7 @@ import { cn } from "@/lib/utils/cn";
  */
 export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
   const {
+    pages,
     focusedPaneId,
     activateTab,
     closeTab,
@@ -55,6 +57,9 @@ export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
     >
       {pane.tabs.map((tab) => {
         const isActive = pane.activeTabId === tab.id;
+        const tabPage = tab.pageId
+          ? pages.find((p) => p.id === tab.pageId)
+          : undefined;
         return (
           <div
             key={tab.id}
@@ -75,7 +80,14 @@ export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
                 : "bg-transparent border-transparent text-sam-ink-muted hover:bg-sam-subtle/70 hover:text-sam-ink-secondary"
             )}
           >
-            <span className="text-xs shrink-0">{tab.icon || "📝"}</span>
+            <SamPageIcon
+              kind={tab.kind === "GRAPH_GLOBAL" ? "GRAPH_GLOBAL" : tabPage?.kind}
+              iconValue={tabPage?.iconValue ?? tab.icon}
+              className={cn(
+                "w-3.5 h-3.5 shrink-0",
+                isActive ? "text-sam-accent" : "text-sam-ink-muted"
+              )}
+            />
             <span className="truncate">{tab.title || "Sem título"}</span>
 
             <button
@@ -318,9 +330,10 @@ export function WorkspaceTopbar() {
                             loadSavedWindowLayout(lay.id);
                             setLayoutsOpen(false);
                           }}
-                          className="text-left font-medium text-sam-ink-primary truncate flex-1"
+                          className="text-left font-medium text-sam-ink-primary truncate flex-1 flex items-center gap-1.5"
                         >
-                          🪟 {lay.name}
+                          <LayoutPanelTop className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted" />
+                          <span className="truncate">{lay.name}</span>
                         </button>
                         <button
                           type="button"
@@ -393,7 +406,7 @@ export function WorkspaceTopbar() {
               <Star
                 className={cn(
                   "w-4 h-4",
-                  currentPage.isFavorite && "fill-amber-400 text-amber-400"
+                  currentPage.isFavorite && "fill-sam-accent text-sam-accent"
                 )}
               />
             </button>

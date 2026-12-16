@@ -80,7 +80,7 @@ export function SamGraphView({
       return {
         id: n.id,
         title: n.title || "Sem título",
-        icon: n.iconValue || "📝",
+        icon: "",
         kind: n.kind ?? "NOTE",
         degree: degreeMap.get(n.id) ?? 0,
         x: cx + Math.cos(angle) * radius,
@@ -342,8 +342,8 @@ export function SamGraphView({
               : node.kind === "CANVAS"
                 ? "hsl(var(--sam-ai))"
                 : isIsolated
-                  ? "#94a3b8"
-                  : "#6366f1";
+                  ? "hsl(var(--sam-ink-faint))"
+                  : "hsl(var(--sam-ink-secondary))";
 
             return (
               <g
@@ -375,7 +375,6 @@ export function SamGraphView({
                   textAnchor="middle"
                   className="fill-sam-ink-primary text-[10px] font-medium pointer-events-none"
                 >
-                  {node.icon}{" "}
                   {node.title.length > 22
                     ? `${node.title.slice(0, 20)}…`
                     : node.title}

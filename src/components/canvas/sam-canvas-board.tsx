@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samFetch } from "@/lib/firebase/client";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import type {
   CanvasAnchorSide,
   CanvasColorKey,
@@ -356,6 +357,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     startPanY: number;
   } | null>(null);
   const lastTapRef = useRef<{ nodeId: string; time: number } | null>(null);
+  const lastEmptyTapRef = useRef<{ time: number; x: number; y: number } | null>(
+    null
+  );
 
   const availableNotes = useMemo(
     () =>
@@ -713,9 +717,31 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     }
     if (singleTouchActionRef.current) {
       const act = singleTouchActionRef.current;
-      if (act.mode === "PAN" && !marquee) {
-        // Toque simples no fundo sem arrastar limpa seleção
-        setSelectedIds((prev) => (prev.length > 0 ? [] : prev));
+      const movedDist = Math.hypot(
+        panRef.current.x - act.startPanX,
+        panRef.current.y - act.startPanY
+      );
+      if (!marquee && movedDist < 8) {
+        // Duplo toque em área vazia no celular cria caixa de texto simples automaticamente!
+        const now = Date.now();
+        const prev = lastEmptyTapRef.current;
+        if (
+          prev &&
+          now - prev.time < 340 &&
+          Math.hypot(act.startClientX - prev.x, act.startClientY - prev.y) < 42
+        ) {
+          lastEmptyTapRef.current = null;
+          createTextCardAt(false, act.startWorld.x - 130, act.startWorld.y - 75);
+        } else {
+          lastEmptyTapRef.current = {
+            time: now,
+            x: act.startClientX,
+            y: act.startClientY,
+          };
+          if (act.mode === "PAN") {
+            setSelectedIds((cur) => (cur.length > 0 ? [] : cur));
+          }
+        }
       }
       singleTouchActionRef.current = null;
       setMarquee(null);
@@ -1101,13 +1127,15 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     };
   };
 
-  const createTextCard = (withTitle: boolean) => {
-    const center = getViewportCenterWorld();
-    const jitter = (board.nodes.length % 5) * 18;
+  const createTextCardAt = (
+    withTitle: boolean,
+    worldX: number,
+    worldY: number
+  ) => {
     const created = addCanvasNode(page.id, {
       type: "TEXT_CARD",
-      x: center.x + jitter,
-      y: center.y + jitter,
+      x: Math.round(worldX),
+      y: Math.round(worldY),
       width: 260,
       height: withTitle ? 170 : 155,
       color: "default",
@@ -1119,6 +1147,44 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     setSelectedIds([created.id]);
     setEditingNodeId(created.id);
     setEditingFocusTarget(withTitle ? "title" : "body");
+  };
+
+  const createTextCard = (withTitle: boolean) => {
+    const center = getViewportCenterWorld();
+    const jitter = (board.nodes.length % 5) * 18;
+    createTextCardAt(withTitle, center.x + jitter, center.y + jitter);
+  };
+
+  const handleAdjustSelectedFontSize = (delta: number) => {
+    const targets = selectedNodes.filter(
+      (n) => n.type === "TEXT_CARD" || n.type === "GROUP_CARD"
+    );
+    if (targets.length === 0) return;
+    updateCanvasNodesBatch(
+      page.id,
+      targets.map((n) => ({
+        id: n.id,
+        patch: {
+          fontSize: Math.max(10, Math.min(36, (n.fontSize ?? 13) + delta)),
+        },
+      }))
+    );
+  };
+
+  const selectedHasResizableText = selectedNodes.some(
+    (n) => n.type === "TEXT_CARD" || n.type === "GROUP_CARD"
+  );
+  const currentSelectedFontSize =
+    selectedNodes.find((n) => n.type === "TEXT_CARD" || n.type === "GROUP_CARD")
+      ?.fontSize ?? 13;
+
+  // Duplo clique em área vazia do Canvas cria caixa de texto simples naquela posição!
+  const handleBoardDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("[data-canvas-card]")) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
+    if ((e.target as HTMLElement).closest("[data-canvas-edge]")) return;
+    const pt = screenToWorld(e.clientX, e.clientY);
+    createTextCardAt(false, pt.x - 130, pt.y - 75);
   };
 
   const handleFileUploadCard = async (
@@ -1168,6 +1234,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     <div
       ref={boardRef}
       onMouseDown={handleBoardMouseDown}
+      onDoubleClick={handleBoardDoubleClick}
       onAuxClick={(e) => {
         if (e.button === 1) e.preventDefault();
       }}
@@ -1629,7 +1696,33 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 />
               )}
 
-              {/* Atalho rápido de Editar para 1 caixa de texto (muito útil no celular!) */}
+              {/* Controle de tamanho da fonte das caixas de texto */}
+              {selectedHasResizableText && (
+                <>
+                  <span className="w-px h-4 bg-sam-border mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSelectedFontSize(-2)}
+                    className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle hover:text-sam-ink-primary text-[11px] font-semibold"
+                    title="Diminuir fonte"
+                  >
+                    A-
+                  </button>
+                  <span className="font-mono text-[10px] w-7 text-center text-sam-ink-muted">
+                    {currentSelectedFontSize}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleAdjustSelectedFontSize(2)}
+                    className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle hover:text-sam-ink-primary text-[11px] font-semibold"
+                    title="Aumentar fonte"
+                  >
+                    A+
+                  </button>
+                </>
+              )}
+
+              {/* Atalho rápido de Editar para 1 caixa de texto */}
               {selectedNodes.length === 1 &&
                 (selectedNodes[0].type === "TEXT_CARD" ||
                   selectedNodes[0].type === "GROUP_CARD") && (
@@ -1727,7 +1820,12 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                       className="px-2 py-0.5 rounded bg-sam-elevated border border-sam-accent text-xs font-semibold text-sam-ink-primary focus:outline-none"
                     />
                   ) : (
-                    <span className="px-2 py-0.5 rounded text-xs font-semibold text-sam-ink-secondary">
+                    <span
+                      style={{
+                        fontSize: `${Math.max(12, Math.round((node.fontSize ?? 13) * 0.95))}px`,
+                      }}
+                      className="px-2 py-0.5 rounded font-semibold text-sam-ink-secondary"
+                    >
                       {node.title || "Grupo"}
                     </span>
                   )}
@@ -1861,10 +1959,17 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                       </span>
                     )
                   ) : (
-                    <span className="text-xs font-semibold text-sam-ink-primary truncate flex-1">
-                      {linkedNote
-                        ? `${linkedNote.iconValue || "📝"} ${linkedNote.title}`
-                        : node.title || ""}
+                    <span className="flex items-center gap-1.5 text-xs font-semibold text-sam-ink-primary truncate flex-1">
+                      {linkedNote && (
+                        <SamPageIcon
+                          kind={linkedNote.kind}
+                          iconValue={linkedNote.iconValue}
+                          className="w-3.5 h-3.5 text-sam-ink-muted"
+                        />
+                      )}
+                      <span className="truncate">
+                        {linkedNote ? linkedNote.title : node.title || ""}
+                      </span>
                     </span>
                   )}
 
@@ -1887,8 +1992,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
               {/* Corpo do Cartão */}
               <div
+                style={
+                  node.type === "TEXT_CARD"
+                    ? { fontSize: `${node.fontSize ?? 13}px` }
+                    : undefined
+                }
                 className={cn(
-                  "flex-1 p-3 overflow-y-auto flex flex-col text-[12.5px] leading-relaxed",
+                  "flex-1 p-3 overflow-y-auto flex flex-col leading-relaxed",
+                  node.type !== "TEXT_CARD" && "text-[12.5px]",
                   isEditing ? "select-text cursor-text" : "select-none"
                 )}
               >
@@ -1903,8 +2014,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                           text: e.target.value,
                         })
                       }
+                      style={{ fontSize: `${node.fontSize ?? 13}px` }}
                       placeholder="Escreva aqui..."
-                      className="w-full h-full bg-transparent text-[12.5px] text-sam-ink-primary placeholder:text-sam-ink-faint resize-none focus:outline-none leading-relaxed"
+                      className="w-full h-full bg-transparent text-sam-ink-primary placeholder:text-sam-ink-faint resize-none focus:outline-none leading-relaxed"
                     />
                   ) : (
                     <div className="w-full h-full text-sam-ink-primary">
@@ -2132,6 +2244,27 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 }}
               />
             )}
+            {selectedHasResizableText && (
+              <>
+                <span className="w-px h-4 bg-sam-border mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => handleAdjustSelectedFontSize(-2)}
+                  className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle text-[11px] font-semibold"
+                  title="Diminuir fonte"
+                >
+                  A-
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAdjustSelectedFontSize(2)}
+                  className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle text-[11px] font-semibold"
+                  title="Aumentar fonte"
+                >
+                  A+
+                </button>
+              </>
+            )}
             {selectedNodes.length === 1 &&
               (selectedNodes[0].type === "TEXT_CARD" ||
                 selectedNodes[0].type === "GROUP_CARD") && (
@@ -2246,9 +2379,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     });
                     setNotePickerOpen(false);
                   }}
-                  className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle truncate text-sam-ink-primary"
+                  className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-1.5 text-sam-ink-primary"
                 >
-                  {nt.iconValue || "📝"} {nt.title}
+                  <SamPageIcon
+                    kind={nt.kind}
+                    iconValue={nt.iconValue}
+                    className="w-3.5 h-3.5 text-sam-ink-muted"
+                  />
+                  <span className="truncate">{nt.title}</span>
                 </button>
               ))}
             </div>
@@ -2261,7 +2399,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
           title="Adicionar Imagem"
         >
-          <ImageIcon className="w-3.5 h-3.5 text-emerald-500" />
+          <ImageIcon className="w-3.5 h-3.5 text-sam-ink-secondary" />
           <span className="hidden sm:inline">Imagem</span>
         </button>
         <input
@@ -2278,7 +2416,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
           title="Adicionar PDF"
         >
-          <Upload className="w-3.5 h-3.5 text-rose-500" />
+          <Upload className="w-3.5 h-3.5 text-sam-ink-secondary" />
           <span className="hidden sm:inline">PDF</span>
         </button>
         <input
@@ -2307,7 +2445,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-sam-ink-primary"
           title="Adicionar Site"
         >
-          <Globe className="w-3.5 h-3.5 text-sam-ai" />
+          <Globe className="w-3.5 h-3.5 text-sam-ink-secondary" />
           <span className="hidden sm:inline">Site</span>
         </button>
       </div>

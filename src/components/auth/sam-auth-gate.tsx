@@ -114,7 +114,7 @@ export function SamAuthGate({ children }: { children: React.ReactNode }) {
               <span>Sincronizado entre PC e celular</span>
             </div>
             <div className="p-2.5 rounded-xl bg-sam-surface border border-sam-border/70 flex items-start gap-2">
-              <Lock className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+              <Lock className="w-4 h-4 text-sam-accent shrink-0 mt-0.5" />
               <span>Notas privadas na sua conta</span>
             </div>
           </div>

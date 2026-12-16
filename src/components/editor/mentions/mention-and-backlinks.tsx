@@ -16,6 +16,7 @@ import {
   computeUnlinkedMentionsForPage,
 } from "@/lib/import-export/converters";
 import { buildWikiHyperlinkHtml } from "@/lib/utils/wiki-links";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn } from "@/lib/utils/cn";
 
 interface MentionMenuProps {
@@ -77,7 +78,7 @@ export function MentionAndWikiPopup({
         pageId: p.id,
         targetTitle: p.title,
         displayText: displayLabel,
-        icon: p.iconValue || "📝",
+        icon: null,
       })
     );
   };
@@ -93,7 +94,7 @@ export function MentionAndWikiPopup({
         pageId: created.id,
         targetTitle: created.title,
         displayText: created.title,
-        icon: created.iconValue || "📝",
+        icon: null,
       })
     );
   };
@@ -156,16 +157,16 @@ export function MentionAndWikiPopup({
                 label: `Lembrete (${todayISO})`,
               });
               onInsertHtml(
-                `<span class="sam-mention-date inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium text-[0.9em]" contenteditable="false">📅 Hoje (${todayISO})</span>`
+                `<span class="sam-mention-date inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium text-[0.9em]" contenteditable="false">Hoje (${todayISO})</span>`
               );
             }}
             className="w-full text-left px-2 py-1.5 rounded-sam-sm hover:bg-sam-subtle flex items-center justify-between text-sam-ink-secondary"
           >
             <span className="flex items-center gap-2">
-              <Calendar className="w-3.5 h-3.5 text-amber-500" />
+              <Calendar className="w-3.5 h-3.5 text-sam-accent" />
               Hoje ({todayISO})
             </span>
-            <Bell className="w-3 h-3 text-amber-500" />
+            <Bell className="w-3 h-3 text-sam-ink-muted" />
           </button>
           <button
             type="button"
@@ -178,16 +179,16 @@ export function MentionAndWikiPopup({
                 label: `Lembrete (${tomorrowISO})`,
               });
               onInsertHtml(
-                `<span class="sam-mention-date inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 font-medium text-[0.9em]" contenteditable="false">📅 Amanhã (${tomorrowISO})</span>`
+                `<span class="sam-mention-date inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium text-[0.9em]" contenteditable="false">Amanhã (${tomorrowISO})</span>`
               );
             }}
             className="w-full text-left px-2 py-1.5 rounded-sam-sm hover:bg-sam-subtle flex items-center justify-between text-sam-ink-secondary"
           >
             <span className="flex items-center gap-2">
-              <Calendar className="w-3.5 h-3.5 text-amber-500" />
+              <Calendar className="w-3.5 h-3.5 text-sam-accent" />
               Amanhã + Lembrete
             </span>
-            <Bell className="w-3 h-3 text-amber-500" />
+            <Bell className="w-3 h-3 text-sam-ink-muted" />
           </button>
         </div>
       )}
@@ -231,7 +232,11 @@ export function MentionAndWikiPopup({
             )}
           >
             <div className="flex items-center gap-2 truncate">
-              <span className="shrink-0">{p.iconValue || "📝"}</span>
+              <SamPageIcon
+                kind={p.kind}
+                iconValue={p.iconValue}
+                className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted"
+              />
               <span className="truncate font-medium underline decoration-sam-accent/40 underline-offset-2">
                 {p.title}
               </span>
@@ -344,7 +349,10 @@ export function AutomaticBacklinksPanel({ pageId }: { pageId: string }) {
                 >
                   <div className="min-w-0">
                     <div className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
-                      <span>{bl.sourcePageIcon}</span>
+                      <SamPageIcon
+                        iconValue={bl.sourcePageIcon}
+                        className="w-3.5 h-3.5 text-sam-ink-muted shrink-0"
+                      />
                       <span className="underline decoration-sam-accent/40 underline-offset-2">
                         {bl.sourcePageTitle}
                       </span>
@@ -380,7 +388,10 @@ export function AutomaticBacklinksPanel({ pageId }: { pageId: string }) {
                     className="text-left min-w-0 flex-1"
                   >
                     <div className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
-                      <span>{um.sourcePageIcon}</span>
+                      <SamPageIcon
+                        iconValue={um.sourcePageIcon}
+                        className="w-3.5 h-3.5 text-sam-ink-muted shrink-0"
+                      />
                       <span>{um.sourcePageTitle}</span>
                       <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400">
                         citou &ldquo;{um.matchedTerm}&rdquo;

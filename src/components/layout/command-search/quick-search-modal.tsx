@@ -4,6 +4,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Calendar, Folder, Hash, Search, X } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { normalizeSearchText } from "@/lib/ai/rag/indexer";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
+import type { VaultItemKind } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
 
 export function QuickSearchModal() {
@@ -40,7 +42,8 @@ export function QuickSearchModal() {
       title: string;
       aliases: string[];
       tags: string[];
-      icon: string;
+      kind: VaultItemKind | undefined;
+      icon: string | null;
       snippet: string;
       score: number;
     }> = [];
@@ -78,7 +81,8 @@ export function QuickSearchModal() {
           title: page.title || "Sem título",
           aliases,
           tags,
-          icon: page.iconValue || "📝",
+          kind: page.kind,
+          icon: page.iconValue,
           snippet: firstText.slice(0, 140),
           score: 1,
         });
@@ -111,7 +115,8 @@ export function QuickSearchModal() {
           title: page.title || "Sem título",
           aliases,
           tags,
-          icon: page.iconValue || "📝",
+          kind: page.kind,
+          icon: page.iconValue,
           snippet:
             matchedSnippet ||
             (aliasMatch
@@ -208,7 +213,7 @@ export function QuickSearchModal() {
 
           {folders.length > 0 && (
             <div className="flex items-center gap-1 bg-sam-elevated border border-sam-border rounded-sam-sm px-2 py-1">
-              <Folder className="w-3.5 h-3.5 text-amber-500" />
+              <Folder className="w-3.5 h-3.5 text-sam-ink-muted" />
               <select
                 value={folderFilter}
                 onChange={(e) => setFolderFilter(e.target.value)}
@@ -250,8 +255,12 @@ export function QuickSearchModal() {
                     : "hover:bg-sam-subtle"
                 )}
               >
-                <span className="text-lg leading-none mt-0.5 shrink-0">
-                  {hit.icon}
+                <span className="mt-0.5 shrink-0 text-sam-ink-muted">
+                  <SamPageIcon
+                    kind={hit.kind}
+                    iconValue={hit.icon}
+                    className="w-4 h-4"
+                  />
                 </span>
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">

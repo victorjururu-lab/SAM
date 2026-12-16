@@ -59,6 +59,13 @@ import {
 } from "@/components/editor/advanced-blocks";
 import { samYjsCollab } from "@/lib/collab/yjs-sync";
 import {
+  SAM_CALLOUT_ICON_KEYS,
+  SAM_NOTE_ICON_KEYS,
+  SamCalloutIcon,
+  SamPageIcon,
+  normalizeIconKey,
+} from "@/components/brand/sam-item-icon";
+import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
@@ -288,7 +295,7 @@ export function SamBlockEditor({
         plainText: "",
         props:
           item.type === "CALLOUT"
-            ? { iconType: "EMOJI", iconValue: "💡", accentColor: "cobalt" }
+            ? { iconType: "LUCIDE", iconValue: "lightbulb", accentColor: "cobalt" }
             : item.type === "SIMPLE_TABLE"
               ? {
                   hasHeaderRow: true,
@@ -458,9 +465,7 @@ export function SamBlockEditor({
         ? "font-mono"
         : "font-sans";
 
-  const EMOJI_CHOICES = [
-    "📝", "✈️", "📚", "🌿", "💡", "🎯", "❤️", "🏡", "🎓", "🗡️", "🏰", "🥧",
-  ];
+  const currentIconKey = normalizeIconKey(page.iconValue) || "file";
 
   const aliases = page.aliases ?? [];
   const tags = page.tags ?? [];
@@ -528,14 +533,21 @@ export function SamBlockEditor({
                 type="button"
                 disabled={page.isLocked}
                 onClick={() => {
-                  const idx = EMOJI_CHOICES.indexOf(page.iconValue || "📝");
-                  const next = EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length];
-                  updatePage(page.id, { iconType: "EMOJI", iconValue: next });
+                  const idx = SAM_NOTE_ICON_KEYS.indexOf(
+                    currentIconKey as (typeof SAM_NOTE_ICON_KEYS)[number]
+                  );
+                  const next =
+                    SAM_NOTE_ICON_KEYS[(idx + 1) % SAM_NOTE_ICON_KEYS.length];
+                  updatePage(page.id, { iconType: "LUCIDE", iconValue: next });
                 }}
-                className="text-2xl leading-none p-1 rounded-sam-md hover:bg-sam-subtle transition-colors"
+                className="p-1.5 rounded-sam-md hover:bg-sam-subtle text-sam-ink-secondary hover:text-sam-accent transition-colors"
                 title="Clique para trocar o ícone"
               >
-                {page.iconValue || "📝"}
+                <SamPageIcon
+                  kind={page.kind}
+                  iconValue={page.iconValue}
+                  className="w-6 h-6"
+                />
               </button>
 
               {page.coverType === "NONE" && !page.isLocked && (
@@ -1248,7 +1260,7 @@ function SingleBlockRow({
         pageId: targetPage.id,
         targetTitle: targetPage.title,
         displayText: linkEl.textContent?.replace(/^📝\s*/, "") || createTitle,
-        icon: targetPage.iconValue || "📝",
+        icon: null,
       });
       const tmp = document.createElement("div");
       tmp.innerHTML = upgraded;
@@ -1369,7 +1381,6 @@ function SingleBlockRow({
 
     if (block.type === "CALLOUT") {
       const color = block.props.accentColor || "cobalt";
-      const CALLOUT_ICONS = ["💡", "🌟", "📌", "✨", "🌿", "⚠️", "✅", "❤️"];
       const COLOR_KEYS: SamColorToken[] = [
         "cobalt",
         "teal",
@@ -1389,17 +1400,23 @@ function SingleBlockRow({
             type="button"
             disabled={readOnly}
             onClick={() => {
-              const curr = block.props.iconValue || "💡";
+              const curr = normalizeIconKey(block.props.iconValue) || "lightbulb";
+              const idx = SAM_CALLOUT_ICON_KEYS.indexOf(
+                curr as (typeof SAM_CALLOUT_ICON_KEYS)[number]
+              );
               const next =
-                CALLOUT_ICONS[
-                  (CALLOUT_ICONS.indexOf(curr) + 1) % CALLOUT_ICONS.length
-                ];
-              updateBlock(block.id, { props: { iconValue: next } });
+                SAM_CALLOUT_ICON_KEYS[(idx + 1) % SAM_CALLOUT_ICON_KEYS.length];
+              updateBlock(block.id, {
+                props: { iconType: "LUCIDE", iconValue: next },
+              });
             }}
-            className="text-lg leading-none mt-0.5 hover:scale-110 transition-transform"
+            className="mt-0.5 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
             title="Trocar ícone"
           >
-            {block.props.iconValue || "💡"}
+            <SamCalloutIcon
+              iconValue={block.props.iconValue}
+              className="w-4 h-4"
+            />
           </button>
           {editableNode}
           {!readOnly && (

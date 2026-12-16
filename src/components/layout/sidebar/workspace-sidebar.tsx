@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
+import { SamVaultIcon } from "@/components/brand/sam-item-icon";
 import type { SamPage } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
 
@@ -303,7 +304,7 @@ export function WorkspaceSidebar() {
             className={cn(
               "p-1.5 rounded-sam-sm transition-colors",
               explorerTab === "FAVORITES"
-                ? "bg-sam-elevated text-amber-500 shadow-2xs"
+                ? "bg-sam-elevated text-sam-accent shadow-2xs"
                 : "text-sam-ink-muted hover:text-sam-ink-primary"
             )}
           >
@@ -466,7 +467,7 @@ export function WorkspaceSidebar() {
           {draggedItem ? (
             <div className="px-2.5 py-1.5 rounded-sam-md bg-sam-elevated border border-sam-accent shadow-sam-float flex items-center gap-2 text-xs font-medium text-sam-ink-primary max-w-[210px] pointer-events-none">
               {draggedItem.kind === "FOLDER" ? (
-                <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <Folder className="w-3.5 h-3.5 text-sam-ink-secondary shrink-0" />
               ) : (
                 <FileText className="w-3.5 h-3.5 text-sam-accent shrink-0" />
               )}
@@ -547,7 +548,7 @@ export function WorkspaceSidebar() {
           title="Trocar cofre ou abrir pasta .md do computador"
         >
           <span className="flex items-center gap-1.5 truncate font-medium text-sam-ink-primary">
-            <span>{currentVault?.icon || "🏠"}</span>
+            <SamVaultIcon icon={currentVault?.icon} className="w-3.5 h-3.5 text-sam-ink-muted" />
             <span className="truncate">{currentVault?.name}</span>
           </span>
           <span className="text-[10px] text-sam-ink-muted shrink-0">
@@ -730,16 +731,31 @@ function DraggableExplorerNode({
         <span className="shrink-0 flex items-center">
           {isFolder ? (
             isExpanded || isHighlightedFolderDrop ? (
-              <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+              <FolderOpen className="w-3.5 h-3.5 text-sam-ink-secondary" />
             ) : (
-              <Folder className="w-3.5 h-3.5 text-amber-500" />
+              <Folder className="w-3.5 h-3.5 text-sam-ink-muted" />
             )
           ) : isCanvas ? (
-            <Palette className="w-3.5 h-3.5 text-sam-ai" />
+            <Palette
+              className={cn(
+                "w-3.5 h-3.5",
+                isActive ? "text-sam-accent" : "text-sam-ink-muted"
+              )}
+            />
           ) : isCollection ? (
-            <LayoutGrid className="w-3.5 h-3.5 text-sam-accent" />
+            <LayoutGrid
+              className={cn(
+                "w-3.5 h-3.5",
+                isActive ? "text-sam-accent" : "text-sam-ink-muted"
+              )}
+            />
           ) : (
-            <FileText className="w-3.5 h-3.5 text-sam-ink-muted" />
+            <FileText
+              className={cn(
+                "w-3.5 h-3.5",
+                isActive ? "text-sam-accent" : "text-sam-ink-muted"
+              )}
+            />
           )}
         </span>
 

@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamBlock } from "@/types/workspace";
+import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn } from "@/lib/utils/cn";
 
 // 1. BLOCO SINCRONIZADO
@@ -82,13 +83,18 @@ export function SyncedBlockRenderer({
                 type="button"
                 onClick={() => openPageInTab(up.id)}
                 className={cn(
-                  "px-1.5 py-0.2 rounded text-[10px] border transition-colors",
+                  "inline-flex items-center gap-1 px-1.5 py-0.2 rounded text-[10px] border transition-colors",
                   up.id === block.pageId
                     ? "border-sam-ai bg-sam-ai text-white"
                     : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-ai"
                 )}
               >
-                {up.iconValue || "📝"} {up.title}
+                <SamPageIcon
+                  kind={up.kind}
+                  iconValue={up.iconValue}
+                  className="w-3 h-3 shrink-0"
+                />
+                <span>{up.title}</span>
               </button>
             ) : null
           )}
@@ -493,7 +499,11 @@ export function MediaAndEmbedBlockRenderer({
         className="my-1 w-full text-left px-3 py-2 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border flex items-center justify-between transition-colors"
       >
         <span className="flex items-center gap-2 text-sm font-medium text-sam-ink-primary">
-          <span>{sub?.iconValue || "📝"}</span>
+          <SamPageIcon
+            kind={sub?.kind}
+            iconValue={sub?.iconValue}
+            className="w-4 h-4 text-sam-ink-muted shrink-0"
+          />
           <span className="underline decoration-sam-borderStrong underline-offset-4">
             {sub?.title || "Subnota"}
           </span>
