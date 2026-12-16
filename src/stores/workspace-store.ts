@@ -419,6 +419,9 @@ function deriveActivePageFromPanes(
   pages: SamPage[]
 ): string {
   const focused = panes.find((p) => p.id === focusedPaneId) ?? panes[0];
+  if (focused && focused.tabs.length === 0) {
+    return "";
+  }
   const activeTab = focused?.tabs.find((t) => t.id === focused.activeTabId);
   if (activeTab?.kind === "PAGE" && activeTab.pageId) {
     return activeTab.pageId;
@@ -882,7 +885,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
 
     const remainingTabs = pane.tabs.filter((t) => t.id !== tabId);
 
-    // Se fechou a última aba do painel secundário, encerra a divisão de tela
+    // Se fechou a última aba: encerra divisão de tela se houver 2 painéis, ou deixa o painel vazio limpo
     if (remainingTabs.length === 0) {
       if (state.panes.length > 1) {
         const otherPanes = state.panes.filter((p) => p.id !== paneId);
@@ -897,8 +900,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
             state.pages
           ),
         });
-        get().persistToServer();
+      } else {
+        set({
+          panes: state.panes.map((p) =>
+            p.id === paneId ? { ...p, tabs: [], activeTabId: "" } : p
+          ),
+          activePageId: "",
+          highlightedBlockId: null,
+        });
       }
+      get().persistToServer();
       return;
     }
 

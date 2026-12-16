@@ -25,6 +25,7 @@ import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
 import { cn } from "@/lib/utils/cn";
 import { SamAuthGate } from "@/components/auth/sam-auth-gate";
+import { SamLogo } from "@/components/brand/sam-logo";
 import { MobileBottomNav } from "@/components/layout/mobile/mobile-bottom-nav";
 import { SamCustomizerDrawer } from "@/components/appearance/sam-customizer-drawer";
 import { useAppearanceStore } from "@/stores/appearance-store";
@@ -50,6 +51,8 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     setSplitRatio,
     setFocusedPane,
     openPageInTab,
+    createPage,
+    createCanvasPage,
     isSearchOpen,
     setSearchOpen,
     setSidebarOpen,
@@ -127,8 +130,41 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
     if (!activeTab) {
       return (
-        <div className="p-12 text-center text-sm text-sam-ink-muted">
-          Selecione uma nota no explorador à esquerda.
+        <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center select-none">
+          <div className="max-w-sm space-y-5 flex flex-col items-center">
+            <SamLogo size={56} showWordmark={false} />
+            <div className="space-y-1">
+              <h2 className="font-serif text-xl font-semibold text-sam-ink-primary">
+                Nenhuma aba aberta
+              </h2>
+              <p className="text-xs text-sam-ink-muted">
+                Escolha uma nota na barra lateral ou comece algo novo agora.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => createPage({ navigate: true })}
+                className="px-3.5 py-2 rounded-sam-md bg-sam-accent text-sam-accent-fg font-medium hover:bg-sam-accent-hover transition-colors"
+              >
+                + Nova Nota
+              </button>
+              <button
+                type="button"
+                onClick={() => createCanvasPage("Novo Quadro", null)}
+                className="px-3.5 py-2 rounded-sam-md bg-sam-surface border border-sam-border text-sam-ink-primary hover:border-sam-accent/50 transition-colors"
+              >
+                + Novo Quadro Branco
+              </button>
+              <button
+                type="button"
+                onClick={() => setSearchOpen(true)}
+                className="px-3.5 py-2 rounded-sam-md bg-sam-surface border border-sam-border text-sam-ink-secondary hover:text-sam-ink-primary transition-colors"
+              >
+                Buscar (Ctrl+K)
+              </button>
+            </div>
+          </div>
         </div>
       );
     }
