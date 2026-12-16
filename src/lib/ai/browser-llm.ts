@@ -350,9 +350,11 @@ class SamBrowserLlmManager {
 
       const webllm = await import("@mlc-ai/web-llm");
       const modelId = this.getModelIdForTier(tier);
-      const chatOpts = this.state.isMobile
-        ? { context_window_size: 2048 }
-        : undefined;
+      // Reduz context_window_size apenas nos modelos pesados no celular (Gemma 3 1B já é ultraleve com 711MB)
+      const chatOpts =
+        this.state.isMobile && tier !== "light"
+          ? { context_window_size: 2048 }
+          : undefined;
 
       const engineConfig = {
         initProgressCallback: (report: { progress?: number; text?: string }) => {
@@ -634,8 +636,6 @@ ${notesContext}`;
 
     const runCompletion = async (compact: boolean): Promise<string> => {
       if (!this.engine) throw new Error("Motor local não inicializado.");
-      // Limpa o KV-cache da conversa anterior para evitar conflito quando o contexto muda
-      await this.engine.resetChat(false).catch(() => {});
 
       const messages = buildMessages(compact);
       const maxTokens = compact
@@ -672,8 +672,20 @@ ${notesContext}`;
     try {
       fullText = await runCompletion(false);
     } catch (firstErr) {
-      // Se estourar janela de contexto (4096 tokens) ou falhar o 1º turno, tenta novamente em modo compacto!
-      console.warn("[SAM BrowserLLM] 1ª tentativa falhou, tentando modo compacto:", firstErr);
+      const errMsg =
+        firstErr instanceof Error ? firstErr.message : String(firstErr);
+      console.warn("[SAM BrowserLLM] 1ª tentativa falhou, recuperando motor:", firstErr);
+
+      // Se o objeto WebGPU/TVM foi descartado (ex.: troca de aba no celular ou perda de contexto GPU),
+      // recarrega o motor limpo do cache antes de tentar novamente!
+      if (/disposed|device lost|not loaded|destroyed|terminated/i.test(errMsg)) {
+        await this.cancelOrUnload();
+        const reloaded = await this.loadTier(activeTier);
+        if (!reloaded || !this.engine) {
+          throw new Error(this.state.errorMessage || errMsg);
+        }
+      }
+
       fullText = await runCompletion(true);
     }
 
