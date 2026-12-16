@@ -1,0 +1,168 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==========================================================================
+   SAM — Estética Inspirada na Logotipo Oficial
+   Papel Pergaminho Quente + Tinta Nanquim (Carvão) + Fita Marcadora Carmesim
+   Minimalista, sereno e confortável para leitura e escrita no PC ou celular.
+   ========================================================================== */
+
+@layer base {
+  :root {
+    /* Superfícies (Modo Claro — Papel Pergaminho Quente) */
+    --sam-canvas: 37 52% 96%;
+    --sam-surface: 35 42% 92%;
+    --sam-elevated: 38 64% 98%;
+    --sam-subtle: 34 32% 88%;
+
+    /* Bordas sutis de papel */
+    --sam-border: 34 24% 84%;
+    --sam-border-strong: 32 20% 74%;
+
+    /* Tipografia — Tinta Nanquim */
+    --sam-ink-primary: 20 12% 10%;
+    --sam-ink-secondary: 24 10% 28%;
+    --sam-ink-muted: 26 9% 46%;
+    --sam-ink-faint: 28 10% 62%;
+
+    /* Destaque Principal: Fita Marcadora Carmesim (#A82D26) */
+    --sam-accent: 3 63% 41%;
+    --sam-accent-hover: 3 66% 35%;
+    --sam-accent-soft: 6 58% 92%;
+    --sam-accent-fg: 38 60% 97%;
+
+    /* Assistente IA: Tinta Carvão & Carmesim Editorial (sem neon) */
+    --sam-ai: 3 58% 39%;
+    --sam-ai-soft: 8 52% 91%;
+    --sam-ai-glow: 3 63% 46%;
+
+    /* Semânticas suaves */
+    --sam-danger: 3 68% 46%;
+    --sam-warning: 32 76% 44%;
+    --sam-success: 146 44% 34%;
+
+    /* Tokens customizáveis de caixas, balões, texto e formas */
+    --sam-heading-color: #181513;
+    --sam-wiki-link: #A82D26;
+    --sam-chat-panel-bg: #F4ECE1;
+    --sam-chat-user-bg: #A82D26;
+    --sam-chat-user-fg: #FFF9F5;
+    --sam-chat-ai-bg: #FFFDF9;
+    --sam-chat-ai-fg: #1D1917;
+    --sam-chat-input-bg: #FFFDF9;
+    --sam-body-font: var(--font-sam-sans), Inter, system-ui, sans-serif;
+    --sam-heading-font: var(--font-sam-serif), Newsreader, Georgia, serif;
+    --sam-note-font-size: 15px;
+    --sam-note-line-height: 1.65;
+    --sam-radius-sm: 6px;
+    --sam-radius-md: 10px;
+    --sam-radius-lg: 14px;
+    --sam-radius-xl: 20px;
+  }
+
+  .dark {
+    /* Superfícies (Modo Escuro — Nanquim Profundo & Carvão Quente) */
+    --sam-canvas: 24 10% 8%;
+    --sam-surface: 24 10% 11%;
+    --sam-elevated: 24 9% 14%;
+    --sam-subtle: 24 9% 18%;
+
+    /* Bordas quentes sutis */
+    --sam-border: 26 10% 20%;
+    --sam-border-strong: 28 11% 28%;
+
+    /* Tipografia — Creme Pergaminho */
+    --sam-ink-primary: 35 46% 91%;
+    --sam-ink-secondary: 34 22% 75%;
+    --sam-ink-muted: 32 14% 55%;
+    --sam-ink-faint: 30 10% 38%;
+
+    /* Destaque Principal: Carmesim Quente Luminoso */
+    --sam-accent: 4 58% 55%;
+    --sam-accent-hover: 4 64% 62%;
+    --sam-accent-soft: 4 38% 19%;
+    --sam-accent-fg: 36 55% 96%;
+
+    /* Assistente IA */
+    --sam-ai: 5 56% 56%;
+    --sam-ai-soft: 4 36% 18%;
+    --sam-ai-glow: 4 62% 60%;
+
+    /* Semânticas */
+    --sam-danger: 3 72% 58%;
+    --sam-warning: 36 80% 56%;
+    --sam-success: 146 46% 48%;
+  }
+
+  body {
+    @apply bg-sam-canvas text-sam-ink-primary antialiased selection:bg-sam-accent-soft selection:text-sam-accent;
+    font-family: var(--sam-body-font);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Títulos editoriais respeitando a fonte e cor escolhidas pelo usuário */
+  h1,
+  h2,
+  h3 {
+    font-family: var(--sam-heading-font);
+    color: var(--sam-heading-color);
+  }
+}
+
+/* Utilitários de área segura e rolagem limpa no celular */
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Efeito vidro (Glass) quando escolhido na personalização */
+html[data-sam-elevation="GLASS"] .bg-sam-elevated,
+html[data-sam-elevation="GLASS"] .bg-sam-surface {
+  backdrop-filter: blur(14px);
+}
+
+/* Tipografia dinâmica das anotações */
+.sam-note-body {
+  font-family: var(--sam-body-font);
+  font-size: var(--sam-note-font-size);
+  line-height: var(--sam-note-line-height);
+}
+.sam-note-heading {
+  font-family: var(--sam-heading-font);
+  color: var(--sam-heading-color);
+}
+
+/* Links entre notas: sempre destacados na cor escolhida pelo usuário */
+@layer components {
+  .sam-wiki-link,
+  [data-wiki-page],
+  [data-mention-page],
+  [data-wiki-create] {
+    cursor: pointer !important;
+    color: var(--sam-wiki-link, hsl(var(--sam-accent)));
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 3px;
+    font-weight: 500;
+    border-radius: 4px;
+    user-select: none;
+  }
+  [data-wiki-create] {
+    text-decoration-style: dashed;
+  }
+  .sam-wiki-link:hover,
+  [data-wiki-page]:hover,
+  [data-mention-page]:hover,
+  [data-wiki-create]:hover {
+    background-color: var(--sam-wiki-link, hsl(var(--sam-accent)));
+    color: hsl(var(--sam-accent-fg));
+  }
+}

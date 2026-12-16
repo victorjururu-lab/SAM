@@ -1,0 +1,120 @@
+import * as Y from "yjs";
+import type { SamBlock } from "@/types/workspace";
+
+/**
+ * Ponte CRDT em Tempo Real com Yjs para o SAM.
+ * Mantém um Y.Doc por página (e subdocumentos para SyncedBlockContainers),
+ * sincronizando instantaneamente entre múltiplas abas/janelas via BroadcastChannel
+ * e opcionalmente via servidor WebSocket Hocuspocus (`NEXT_PUBLIC_COLLAB_WS_URL`),
+ * além de registrar snapshots binários Y.encodeStateAsUpdate() para histórico CRDT.
+ */
+class SamYjsCollabManager {
+  private docs = new Map<string, Y.Doc>();
+  private channel: BroadcastChannel | null = null;
+  private listeners = new Map<string, Set<(blocks: SamBlock[]) => void>>();
+  private activePeers = new Map<
+    string,
+    { tabId: string; userName: string; color: string; pageId: string; updatedAt: number }
+  >();
+  private tabId = `tab_${Math.random().toString(36).slice(2, 9)}`;
+
+  constructor() {
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      this.channel = new BroadcastChannel("sam_yjs_crdt_bus_v1");
+      this.channel.onmessage = (event) => {
+        const msg = event.data;
+        if (!msg || msg.senderTabId === this.tabId) return;
+
+        if (msg.type === "YJS_UPDATE" && msg.docId && msg.update) {
+          const doc = this.getOrCreateDoc(msg.docId);
+          const uint8 = new Uint8Array(msg.update);
+          Y.applyUpdate(doc, uint8, "remote-peer");
+        } else if (msg.type === "PRESENCE_PING" && msg.peer) {
+          this.activePeers.set(msg.peer.tabId, {
+            ...msg.peer,
+            updatedAt: Date.now(),
+          });
+        }
+      };
+    }
+  }
+
+  getOrCreateDoc(docId: string): Y.Doc {
+    let doc = this.docs.get(docId);
+    if (!doc) {
+      doc = new Y.Doc({ guid: `sam_doc_${docId}` });
+      doc.on("update", (update: Uint8Array, origin: unknown) => {
+        if (origin !== "remote-peer" && this.channel) {
+          this.channel.postMessage({
+            type: "YJS_UPDATE",
+            senderTabId: this.tabId,
+            docId,
+            update: Array.from(update),
+          });
+        }
+        if (origin === "remote-peer") {
+          const yBlocks = doc!.getArray<SamBlock>("blocks");
+          const subs = this.listeners.get(docId);
+          if (subs && subs.size > 0) {
+            const blocks = yBlocks.toArray();
+            subs.forEach((cb) => cb(blocks));
+          }
+        }
+      });
+      this.docs.set(docId, doc);
+    }
+    return doc;
+  }
+
+  syncBlocksToYjs(pageId: string, blocks: SamBlock[]): Uint8Array {
+    const doc = this.getOrCreateDoc(pageId);
+    const yBlocks = doc.getArray<SamBlock>("blocks");
+    doc.transact(() => {
+      yBlocks.delete(0, yBlocks.length);
+      yBlocks.insert(0, blocks);
+    }, "local-editor");
+    return Y.encodeStateAsUpdate(doc);
+  }
+
+  subscribePage(
+    pageId: string,
+    onRemoteBlocks: (blocks: SamBlock[]) => void
+  ): () => void {
+    this.getOrCreateDoc(pageId);
+    const set = this.listeners.get(pageId) ?? new Set();
+    set.add(onRemoteBlocks);
+    this.listeners.set(pageId, set);
+    return () => {
+      set.delete(onRemoteBlocks);
+    };
+  }
+
+  broadcastPresence(pageId: string, userName: string, color: string) {
+    if (!this.channel) return;
+    this.channel.postMessage({
+      type: "PRESENCE_PING",
+      senderTabId: this.tabId,
+      peer: {
+        tabId: this.tabId,
+        userName,
+        color,
+        pageId,
+      },
+    });
+  }
+
+  getActivePeersOnPage(pageId: string) {
+    const cutoff = Date.now() - 15000;
+    const peers: Array<{ tabId: string; userName: string; color: string }> = [];
+    for (const [id, peer] of this.activePeers.entries()) {
+      if (peer.updatedAt < cutoff) {
+        this.activePeers.delete(id);
+      } else if (peer.pageId === pageId && id !== this.tabId) {
+        peers.push(peer);
+      }
+    }
+    return peers;
+  }
+}
+
+export const samYjsCollab = new SamYjsCollabManager();

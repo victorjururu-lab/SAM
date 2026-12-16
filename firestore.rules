@@ -1,0 +1,16 @@
+rules_version = '2';
+
+// Regras de segurança do Cloud Firestore para o SAM:
+// Cada pessoa autenticada só pode ler e alterar os próprios dados.
+// Todo acesso anônimo ou cruzado entre contas é bloqueado na raiz.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "SAM — Caderno Inteligente",
+  "short_name": "SAM",
+  "description": "Seu caderno minimalista de anotações, pastas, conexões e Assistente de IA.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#FAF5ED",
+  "theme_color": "#181615",
+  "lang": "pt-BR",
+  "categories": ["productivity", "utilities", "education"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

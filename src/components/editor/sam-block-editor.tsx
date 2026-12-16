@@ -1,0 +1,1699 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  DndContext,
+  PointerSensor,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  Bookmark,
+  CheckSquare,
+  ChevronDown,
+  ChevronRight,
+  ChevronRightSquare,
+  Copy,
+  FileText,
+  GripVertical,
+  Hash,
+  Heading2,
+  Image as ImageIcon,
+  Link2,
+  List,
+  Minus,
+  Plus,
+  Repeat,
+  Sparkles,
+  Square,
+  Tag,
+  Trash2,
+  X,
+  Zap,
+} from "lucide-react";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+import { useAppearanceStore } from "@/stores/appearance-store";
+import type { BlockType, SamBlock, SamPage } from "@/types/workspace";
+import type { SamColorToken } from "@/types/blocks";
+import {
+  SlashCommandMenu,
+  type SlashMenuItem,
+} from "@/components/editor/slash-menu/slash-command-menu";
+import { FloatingSelectionToolbar } from "@/components/editor/floating-toolbar/floating-selection-toolbar";
+import { InlineAiPopover } from "@/components/ai/inline-assistant/inline-ai-popover";
+import {
+  AutomaticBacklinksPanel,
+  MentionAndWikiPopup,
+} from "@/components/editor/mentions/mention-and-backlinks";
+import {
+  AutomationButtonRenderer,
+  CodeBlockRenderer,
+  EquationBlockRenderer,
+  MediaAndEmbedBlockRenderer,
+  SimpleTableBlockRenderer,
+  SyncedBlockRenderer,
+  TableOfContentsRenderer,
+} from "@/components/editor/advanced-blocks";
+import { samYjsCollab } from "@/lib/collab/yjs-sync";
+import {
+  exportPageToMarkdown,
+  parseMarkdownToBlocks,
+} from "@/lib/import-export/converters";
+import { cn } from "@/lib/utils/cn";
+import {
+  buildWikiHyperlinkHtml,
+  convertBracketLinksToHyperlinks,
+  findNoteByTitleOrAlias,
+} from "@/lib/utils/wiki-links";
+
+/** Posiciona o cursor de texto no final de um elemento editável. */
+function placeCaretAtEnd(el: HTMLElement) {
+  try {
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  } catch {
+    /* ignora */
+  }
+}
+
+const CALLOUT_COLOR_STYLES: Record<SamColorToken, string> = {
+  default: "bg-sam-surface border-sam-border",
+  slate: "bg-slate-500/10 border-slate-500/30",
+  stone: "bg-stone-500/10 border-stone-500/30",
+  amber: "bg-amber-500/10 border-amber-500/35",
+  orange: "bg-orange-500/10 border-orange-500/35",
+  emerald: "bg-emerald-500/10 border-emerald-500/35",
+  teal: "bg-teal-500/10 border-teal-500/35",
+  cobalt: "bg-indigo-500/10 border-indigo-500/35",
+  violet: "bg-violet-500/10 border-violet-500/35",
+  magenta: "bg-pink-500/10 border-pink-500/35",
+  crimson: "bg-rose-500/10 border-rose-500/35",
+};
+
+const TURN_INTO_TYPES: Array<{ type: BlockType; label: string }> = [
+  { type: "PARAGRAPH", label: "Texto comum" },
+  { type: "HEADING_1", label: "Título 1 (H1)" },
+  { type: "HEADING_2", label: "Título 2 (H2)" },
+  { type: "HEADING_3", label: "Título 3 (H3)" },
+  { type: "HEADING_4", label: "Título 4 (H4)" },
+  { type: "HEADING_5", label: "Título 5 (H5)" },
+  { type: "HEADING_6", label: "Título 6 (H6)" },
+  { type: "BULLETED_LIST_ITEM", label: "Lista com Marcadores" },
+  { type: "NUMBERED_LIST_ITEM", label: "Lista Numerada" },
+  { type: "TASK_ITEM", label: "Checklist (Tarefa)" },
+  { type: "TOGGLE", label: "Seção Recolhível (Toggle)" },
+  { type: "QUOTE", label: "Citação" },
+  { type: "CALLOUT", label: "Caixa de Destaque" },
+];
+
+export interface SamBlockEditorProps {
+  page: SamPage;
+  renderDatabaseEmbed?: (params: {
+    databaseId: string;
+    linkedViewId?: string | null;
+  }) => React.ReactNode;
+}
+
+export function SamBlockEditor({
+  page,
+  renderDatabaseEmbed,
+}: SamBlockEditorProps) {
+  const {
+    blocks,
+    highlightedBlockId,
+    selectedBlockIds,
+    setSelectedBlockIds,
+    toggleBlockSelection,
+    updatePage,
+    addPageAlias,
+    removePageAlias,
+    addPageTag,
+    removePageTag,
+    setActiveTagFilter,
+    addBlock,
+    updateBlock,
+    deleteBlocks,
+    moveOrColumnizeBlock,
+    resizeAdjacentColumns,
+    createDatabase,
+    applyRemoteYjsBlocks,
+    openPageInTab,
+    replacePageBlocksWithParsed,
+    currentUserId,
+  } = useWorkspaceStore();
+
+  const [editorMode, setEditorMode] = useState<"LIVE_PREVIEW" | "RAW_MARKDOWN">(
+    "LIVE_PREVIEW"
+  );
+  const [rawMdDraft, setRawMdDraft] = useState("");
+  const appearanceLayout = useAppearanceStore((s) => s.config.layout);
+  const [showQuickToolbar, setShowQuickToolbar] = useState(false);
+
+  const [activeSlash, setActiveSlash] = useState<{
+    blockId: string;
+    query: string;
+  } | null>(null);
+  const [activeMention, setActiveMention] = useState<{
+    blockId: string;
+    mode: "AT_MENTION" | "WIKI_LINK";
+    query: string;
+  } | null>(null);
+  const [inlineAiState, setInlineAiState] = useState<{
+    blockId: string;
+    selectedText?: string;
+  } | null>(null);
+  const [selectionToolbar, setSelectionToolbar] = useState<{
+    position: { top: number; left: number };
+    blockId: string;
+    text: string;
+  } | null>(null);
+
+  const [tagDraft, setTagDraft] = useState("");
+  const [aliasDraft, setAliasDraft] = useState("");
+  const [showAliasInput, setShowAliasInput] = useState(false);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+  );
+
+  useEffect(() => {
+    const unsub = samYjsCollab.subscribePage(page.id, (remoteBlocks) => {
+      applyRemoteYjsBlocks(page.id, remoteBlocks);
+    });
+    return unsub;
+  }, [applyRemoteYjsBlocks, page.id]);
+
+  useEffect(() => {
+    const handleSelectionChange = () => {
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        setSelectionToolbar(null);
+        return;
+      }
+      const anchorEl =
+        sel.anchorNode instanceof HTMLElement
+          ? sel.anchorNode
+          : sel.anchorNode?.parentElement;
+      const blockWrapper = anchorEl?.closest("[data-sam-block-id]");
+      if (!blockWrapper) {
+        setSelectionToolbar(null);
+        return;
+      }
+      const bId = blockWrapper.getAttribute("data-sam-block-id");
+      if (!bId) return;
+      const range = sel.getRangeAt(0);
+      const rect = range.getBoundingClientRect();
+      if (rect.width > 0) {
+        setSelectionToolbar({
+          position: { top: rect.top, left: rect.left },
+          blockId: bId,
+          text: sel.toString(),
+        });
+      }
+    };
+
+    document.addEventListener("selectionchange", handleSelectionChange);
+    return () =>
+      document.removeEventListener("selectionchange", handleSelectionChange);
+  }, []);
+
+  const pageBlocks = blocks
+    .filter((b) => b.pageId === page.id)
+    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+  const rootBlocks = pageBlocks.filter((b) => !b.parentBlockId);
+  const lastRootId = rootBlocks[rootBlocks.length - 1]?.id ?? null;
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    if (page.isLocked) return;
+    const draggedId = String(event.active.id);
+    const overId = event.over?.id ? String(event.over.id) : null;
+    if (!overId || !overId.includes("::")) return;
+
+    const [targetBlockId, zone] = overId.split("::") as [
+      string,
+      "before" | "after" | "left" | "right",
+    ];
+    moveOrColumnizeBlock(draggedId, targetBlockId, zone);
+  };
+
+  const handleSelectSlashItem = (block: SamBlock, item: SlashMenuItem) => {
+    setActiveSlash(null);
+    const cleanText = block.plainText.replace(/\/[^\s]*$/, "").trim();
+
+    if (item.type === "AI_INLINE") {
+      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      setInlineAiState({ blockId: block.id });
+      return;
+    }
+
+    if (item.type === "SYNCED_EXISTING") {
+      return;
+    }
+
+    if (item.type === "INLINE_DATABASE") {
+      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      createDatabase({
+        hostPageId: page.id,
+        displayMode: "INLINE",
+        afterBlockId: block.id,
+      });
+      if (!cleanText) deleteBlocks([block.id]);
+      return;
+    }
+
+    if (
+      item.type === "COLUMN_LIST" ||
+      item.type === "SUBPAGE" ||
+      item.type === "SYNCED_BLOCK_SOURCE"
+    ) {
+      addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
+      if (!cleanText) deleteBlocks([block.id]);
+      else updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      return;
+    }
+
+    if (!cleanText) {
+      updateBlock(block.id, {
+        type: item.type,
+        html: "",
+        plainText: "",
+        props:
+          item.type === "CALLOUT"
+            ? { iconType: "EMOJI", iconValue: "💡", accentColor: "cobalt" }
+            : item.type === "SIMPLE_TABLE"
+              ? {
+                  hasHeaderRow: true,
+                  tableRows: [
+                    ["Coluna 1", "Coluna 2", "Coluna 3"],
+                    ["", "", ""],
+                  ],
+                }
+              : item.type === "TOGGLE" || item.type.startsWith("TOGGLE_")
+                ? { open: true }
+                : {},
+      });
+    } else {
+      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
+    }
+  };
+
+  const getNumberedIndex = (blk: SamBlock): number => {
+    const siblings = pageBlocks.filter(
+      (b) => b.parentBlockId === blk.parentBlockId
+    );
+    const idx = siblings.findIndex((s) => s.id === blk.id);
+    let count = 1;
+    for (let i = idx - 1; i >= 0; i--) {
+      if (siblings[i].type === "NUMBERED_LIST_ITEM") count++;
+      else break;
+    }
+    return count;
+  };
+
+  const renderBlockTree = (blk: SamBlock): React.ReactNode => {
+    if (blk.type === "COLUMN_LIST") {
+      const columns = pageBlocks.filter(
+        (c) => c.parentBlockId === blk.id && c.type === "COLUMN"
+      );
+      return (
+        <MultiColumnRow
+          key={blk.id}
+          columns={columns}
+          readOnly={page.isLocked}
+          onResize={resizeAdjacentColumns}
+          renderColumnChildren={(col) => {
+            const inner = pageBlocks.filter((x) => x.parentBlockId === col.id);
+            return inner.map((child) => renderBlockTree(child));
+          }}
+        />
+      );
+    }
+
+    const childBlocks = pageBlocks.filter((c) => c.parentBlockId === blk.id);
+
+    return (
+      <SingleBlockRow
+        key={blk.id}
+        block={blk}
+        numberedIndex={
+          blk.type === "NUMBERED_LIST_ITEM" ? getNumberedIndex(blk) : 1
+        }
+        readOnly={page.isLocked}
+        isHighlighted={highlightedBlockId === blk.id}
+        isSelected={selectedBlockIds.includes(blk.id)}
+        onToggleSelect={() => toggleBlockSelection(blk.id)}
+        onTriggerSlash={(q) => setActiveSlash({ blockId: blk.id, query: q })}
+        onCloseSlash={() =>
+          activeSlash?.blockId === blk.id && setActiveSlash(null)
+        }
+        onTriggerMention={(mode, q) =>
+          setActiveMention({ blockId: blk.id, mode, query: q })
+        }
+        onCloseMention={() =>
+          activeMention?.blockId === blk.id && setActiveMention(null)
+        }
+        onTriggerInlineAi={() => setInlineAiState({ blockId: blk.id })}
+        onWikiClick={(targetId, newTab) =>
+          openPageInTab(targetId, { inNewTab: newTab })
+        }
+        renderDatabaseEmbed={renderDatabaseEmbed}
+        slashPopup={
+          activeSlash?.blockId === blk.id ? (
+            <SlashCommandMenu
+              query={activeSlash.query}
+              onSelect={(item) => handleSelectSlashItem(blk, item)}
+              onClose={() => setActiveSlash(null)}
+            />
+          ) : null
+        }
+        mentionPopup={
+          activeMention?.blockId === blk.id ? (
+            <MentionAndWikiPopup
+              mode={activeMention.mode}
+              query={activeMention.query}
+              currentPageId={page.id}
+              currentBlockId={blk.id}
+              onInsertHtml={(chipHtml) => {
+                const domEl = document.querySelector(
+                  `[data-sam-editable="${blk.id}"]`
+                ) as HTMLElement | null;
+                const sourceHtml = domEl?.innerHTML ?? blk.html;
+                const cleanedHtml = sourceHtml
+                  .replace(/(?:<br\s*\/?>)+$/i, "")
+                  .replace(/\[\[[^\]]*$/, "")
+                  .replace(/@[^\s@<>]*$/, "");
+                const nextHtml = `${cleanedHtml}${chipHtml}&nbsp;`;
+                if (domEl) {
+                  domEl.innerHTML = nextHtml;
+                  placeCaretAtEnd(domEl);
+                }
+                updateBlock(blk.id, {
+                  html: nextHtml,
+                  plainText: domEl?.innerText ?? blk.plainText,
+                });
+                setActiveMention(null);
+              }}
+              onClose={() => setActiveMention(null)}
+            />
+          ) : null
+        }
+        inlineAiPopup={
+          inlineAiState?.blockId === blk.id ? (
+            <InlineAiPopover
+              pageId={page.id}
+              blockId={blk.id}
+              selectedText={inlineAiState.selectedText}
+              onInsertResult={(output, asTodos) => {
+                const lines = output.split("\n").filter((l) => l.trim());
+                let cursorId = blk.id;
+                lines.forEach((line, i) => {
+                  const cleanLine = line.replace(/^- \[[ x]\]\s*/i, "");
+                  if (i === 0 && !blk.plainText.trim()) {
+                    updateBlock(blk.id, {
+                      type: asTodos ? "TASK_ITEM" : "PARAGRAPH",
+                      html: cleanLine,
+                      plainText: cleanLine,
+                    });
+                  } else {
+                    const created = addBlock(
+                      page.id,
+                      cursorId,
+                      asTodos ? "TASK_ITEM" : "PARAGRAPH",
+                      asTodos ? { checked: false } : {},
+                      blk.parentBlockId,
+                      cleanLine
+                    );
+                    cursorId = created.id;
+                  }
+                });
+              }}
+              onClose={() => setInlineAiState(null)}
+            />
+          ) : null
+        }
+      >
+        {childBlocks.length > 0 && (
+          <div className="pl-5 mt-1 border-l border-sam-border/60 space-y-0.5">
+            {childBlocks.map((ch) => renderBlockTree(ch))}
+          </div>
+        )}
+      </SingleBlockRow>
+    );
+  };
+
+  const fontClass =
+    page.fontFamily === "SERIF"
+      ? "font-serif"
+      : page.fontFamily === "MONO"
+        ? "font-mono"
+        : "font-sans";
+
+  const EMOJI_CHOICES = [
+    "📝", "✈️", "📚", "🌿", "💡", "🎯", "❤️", "🏡", "🎓", "🗡️", "🏰", "🥧",
+  ];
+
+  const aliases = page.aliases ?? [];
+  const tags = page.tags ?? [];
+
+  const noteWidthClass = page.fullWidth
+    ? "max-w-full"
+    : appearanceLayout.noteWidth === "NARROW"
+      ? "max-w-xl"
+      : appearanceLayout.noteWidth === "WIDE"
+        ? "max-w-5xl"
+        : appearanceLayout.noteWidth === "FULL"
+          ? "max-w-full"
+          : "max-w-3xl";
+
+  const noteAlignClass =
+    appearanceLayout.noteAlignment === "LEFT" ? "mr-auto ml-0" : "mx-auto";
+
+  return (
+    <div
+      className={cn(
+        "w-full pb-28 sam-note-body",
+        page.fontFamily !== "SANS" && fontClass,
+        page.smallText && "text-sm"
+      )}
+    >
+      {/* Capa Personalizável */}
+      {appearanceLayout.showPageHeaderExtras &&
+        page.coverType !== "NONE" &&
+        page.coverValue && (
+        <div
+          className="w-full h-40 md:h-48 relative overflow-hidden border-b border-sam-border"
+          style={
+            page.coverType === "GRADIENT"
+              ? { background: page.coverValue }
+              : page.coverType === "COLOR"
+                ? { backgroundColor: page.coverValue }
+                : undefined
+          }
+        >
+          {page.coverType === "IMAGE" && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={page.coverValue}
+              alt="Capa"
+              style={{ objectPosition: `center ${page.coverPositionY}%` }}
+              className="w-full h-full object-cover"
+            />
+          )}
+        </div>
+      )}
+
+      <div
+        className={cn(
+          "px-4 sm:px-6 md:px-14 pt-5 md:pt-8 transition-all",
+          noteAlignClass,
+          noteWidthClass
+        )}
+      >
+        {/* Ícone + Título da Nota + Alternância Escrita Fluida / Markdown (.md) */}
+        <div className="mb-4 space-y-2">
+          {appearanceLayout.showPageHeaderExtras && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={page.isLocked}
+                onClick={() => {
+                  const idx = EMOJI_CHOICES.indexOf(page.iconValue || "📝");
+                  const next = EMOJI_CHOICES[(idx + 1) % EMOJI_CHOICES.length];
+                  updatePage(page.id, { iconType: "EMOJI", iconValue: next });
+                }}
+                className="text-2xl leading-none p-1 rounded-sam-md hover:bg-sam-subtle transition-colors"
+                title="Clique para trocar o ícone"
+              >
+                {page.iconValue || "📝"}
+              </button>
+
+              {page.coverType === "NONE" && !page.isLocked && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updatePage(page.id, {
+                      coverType: "GRADIENT",
+                      coverValue:
+                        "linear-gradient(135deg, #1b1817 0%, #6e221e 65%, #a82d26 100%)",
+                    })
+                  }
+                  className="text-[11px] text-sam-ink-faint hover:text-sam-ink-secondary px-2 py-0.5 rounded hover:bg-sam-subtle"
+                >
+                  + Capa
+                </button>
+              )}
+            </div>
+
+            {/* Alternador minimalista estilo Obsidian: Escrita Fluida vs Fonte Markdown (.md) */}
+            <div className="flex items-center gap-1.5 text-[11px]">
+              {!page.isLocked && editorMode === "LIVE_PREVIEW" && (
+                <button
+                  type="button"
+                  onClick={() => setShowQuickToolbar((v) => !v)}
+                  className={cn(
+                    "px-2 py-1 rounded-sam-sm border transition-colors",
+                    showQuickToolbar
+                      ? "border-sam-accent bg-sam-accent-soft text-sam-accent font-medium"
+                      : "border-sam-border bg-sam-surface text-sam-ink-muted hover:text-sam-ink-primary"
+                  )}
+                >
+                  {showQuickToolbar ? "Ocultar barra" : "+ Formatar / Inserir"}
+                </button>
+              )}
+
+              <div className="flex items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (editorMode === "RAW_MARKDOWN") {
+                      const parsed = parseMarkdownToBlocks(
+                        `# ${page.title}\n${rawMdDraft}`,
+                        page.id,
+                        currentUserId
+                      );
+                      const allPages = useWorkspaceStore.getState().pages;
+                      const linkedBlocks = parsed.blocks.map((b) => {
+                        const conv = convertBracketLinksToHyperlinks(
+                          b.html ?? "",
+                          allPages
+                        );
+                        return conv.changed ? { ...b, html: conv.html } : b;
+                      });
+                      replacePageBlocksWithParsed(page.id, linkedBlocks);
+                    }
+                    setEditorMode("LIVE_PREVIEW");
+                  }}
+                  className={cn(
+                    "px-2 py-0.5 rounded-xs transition-colors",
+                    editorMode === "LIVE_PREVIEW"
+                      ? "bg-sam-elevated text-sam-ink-primary font-medium shadow-2xs"
+                      : "text-sam-ink-muted hover:text-sam-ink-primary"
+                  )}
+                >
+                  Escrita Fluida
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const md = exportPageToMarkdown(page, blocks)
+                      .replace(/^#\s+[^\n]+\n+/, "")
+                      .replace(/^\*Apelidos:[^\n]+\n?/m, "")
+                      .replace(/^\*Tags:[^\n]+\n?/m, "")
+                      .trim();
+                    setRawMdDraft(md);
+                    setEditorMode("RAW_MARKDOWN");
+                  }}
+                  className={cn(
+                    "px-2 py-0.5 rounded-xs font-mono transition-colors",
+                    editorMode === "RAW_MARKDOWN"
+                      ? "bg-sam-elevated text-sam-accent font-medium shadow-2xs"
+                      : "text-sam-ink-muted hover:text-sam-ink-primary"
+                  )}
+                >
+                  .md
+                </button>
+              </div>
+            </div>
+          </div>
+          )}
+
+          <input
+            type="text"
+            readOnly={page.isLocked}
+            value={page.title}
+            onChange={(e) => updatePage(page.id, { title: e.target.value })}
+            placeholder="Título da nota..."
+            className="w-full bg-transparent sam-note-heading text-2xl sm:text-3xl font-semibold tracking-tight placeholder:text-sam-ink-faint focus:outline-none"
+          />
+
+          {/* Barra Leve de Tags (#tag) e Apelidos (Aliases) */}
+          {appearanceLayout.showTagsAndAliases && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
+            {/* Tags (#tag) */}
+            {tags.map((tg) => (
+              <span
+                key={tg}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-accent-soft text-sam-accent text-[11px] font-medium"
+              >
+                <button
+                  type="button"
+                  onClick={() => setActiveTagFilter(tg)}
+                  className="hover:underline flex items-center"
+                >
+                  <Hash className="w-2.5 h-2.5" />
+                  {tg}
+                </button>
+                {!page.isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => removePageTag(page.id, tg)}
+                    className="hover:text-sam-danger"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
+
+            {!page.isLocked && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!tagDraft.trim()) return;
+                  addPageTag(page.id, tagDraft);
+                  setTagDraft("");
+                }}
+                className="inline-flex items-center"
+              >
+                <input
+                  type="text"
+                  value={tagDraft}
+                  onChange={(e) => setTagDraft(e.target.value)}
+                  placeholder="+ #tag"
+                  className="w-18 focus:w-28 transition-all bg-transparent hover:bg-sam-subtle focus:bg-sam-surface rounded-full px-2 py-0.5 text-[11px] text-sam-ink-muted focus:text-sam-ink-primary focus:outline-none"
+                />
+              </form>
+            )}
+
+            <span className="text-sam-borderStrong mx-0.5">·</span>
+
+            {/* Apelidos / Sinônimos (Aliases) */}
+            {aliases.map((al) => (
+              <span
+                key={al}
+                title="Apelido desta nota (permite encontrá-la e linká-la por sinônimos)"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-subtle text-sam-ink-secondary text-[11px]"
+              >
+                <Tag className="w-2.5 h-2.5 text-sam-ink-muted" />
+                <span>{al}</span>
+                {!page.isLocked && (
+                  <button
+                    type="button"
+                    onClick={() => removePageAlias(page.id, al)}
+                    className="hover:text-sam-danger"
+                  >
+                    <X className="w-2.5 h-2.5" />
+                  </button>
+                )}
+              </span>
+            ))}
+
+            {!page.isLocked &&
+              (showAliasInput ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (aliasDraft.trim()) {
+                      addPageAlias(page.id, aliasDraft);
+                      setAliasDraft("");
+                    }
+                    setShowAliasInput(false);
+                  }}
+                >
+                  <input
+                    type="text"
+                    autoFocus
+                    onBlur={() => setShowAliasInput(false)}
+                    value={aliasDraft}
+                    onChange={(e) => setAliasDraft(e.target.value)}
+                    placeholder="Ex: Portugal, Férias..."
+                    className="bg-sam-surface border border-sam-border rounded-full px-2.5 py-0.5 text-[11px] text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                  />
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowAliasInput(true)}
+                  className="text-[11px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded hover:bg-sam-subtle"
+                >
+                  + Apelido (sinônimo)
+                </button>
+              ))}
+          </div>
+          )}
+        </div>
+
+        {/* Barra de Inserção Rápida Visual (Opcional para manter a página limpa) */}
+        {!page.isLocked && showQuickToolbar && editorMode === "LIVE_PREVIEW" && (
+          <div className="mb-5 py-1.5 px-2 rounded-sam-md bg-sam-surface/80 border border-sam-border flex items-center gap-1 flex-wrap text-[11px]">
+            <QuickBarBtn
+              icon={<Heading2 className="w-3.5 h-3.5" />}
+              label="Título"
+              onClick={() => addBlock(page.id, lastRootId, "HEADING_2")}
+            />
+            <QuickBarBtn
+              icon={<CheckSquare className="w-3.5 h-3.5 text-sam-accent" />}
+              label="Checklist"
+              onClick={() =>
+                addBlock(page.id, lastRootId, "TASK_ITEM", { checked: false })
+              }
+            />
+            <QuickBarBtn
+              icon={<List className="w-3.5 h-3.5" />}
+              label="Lista"
+              onClick={() =>
+                addBlock(page.id, lastRootId, "BULLETED_LIST_ITEM")
+              }
+            />
+            <QuickBarBtn
+              icon={<Zap className="w-3.5 h-3.5 text-amber-500" />}
+              label="Destaque"
+              onClick={() => addBlock(page.id, lastRootId, "CALLOUT")}
+            />
+            <QuickBarBtn
+              icon={<ChevronRightSquare className="w-3.5 h-3.5" />}
+              label="Recolhível"
+              onClick={() =>
+                addBlock(page.id, lastRootId, "TOGGLE", { open: true })
+              }
+            />
+            <QuickBarBtn
+              icon={<ImageIcon className="w-3.5 h-3.5 text-emerald-500" />}
+              label="Imagem"
+              onClick={() => addBlock(page.id, lastRootId, "IMAGE")}
+            />
+            <QuickBarBtn
+              icon={<FileText className="w-3.5 h-3.5 text-rose-500" />}
+              label="PDF"
+              onClick={() => addBlock(page.id, lastRootId, "PDF_EMBED")}
+            />
+            <QuickBarBtn
+              icon={<Bookmark className="w-3.5 h-3.5" />}
+              label="Link"
+              onClick={() => addBlock(page.id, lastRootId, "WEB_BOOKMARK")}
+            />
+            <QuickBarBtn
+              icon={<Minus className="w-3.5 h-3.5" />}
+              label="Divisor"
+              onClick={() => addBlock(page.id, lastRootId, "DIVIDER")}
+            />
+            <QuickBarBtn
+              icon={<Sparkles className="w-3.5 h-3.5 text-sam-ai" />}
+              label="Ajuda IA"
+              onClick={() =>
+                lastRootId && setInlineAiState({ blockId: lastRootId })
+              }
+            />
+          </div>
+        )}
+
+        {page.showTableOfContents && (
+          <TableOfContentsRenderer pageId={page.id} />
+        )}
+
+        {/* Barra de Seleção Múltipla */}
+        {selectedBlockIds.length > 0 && (
+          <div className="mb-3 px-3 py-2 rounded-sam-md bg-sam-accent-soft border border-sam-accent/40 flex items-center justify-between text-xs">
+            <span className="font-medium text-sam-accent">
+              {selectedBlockIds.length} item(ns) selecionado(s)
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => deleteBlocks(selectedBlockIds)}
+                className="px-2.5 py-1 rounded bg-sam-danger text-white font-medium flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Apagar
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedBlockIds([])}
+                className="px-2 py-1 rounded bg-sam-elevated text-sam-ink-secondary"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Barra Flutuante ao Selecionar Texto */}
+        <FloatingSelectionToolbar
+          position={selectionToolbar?.position ?? null}
+          blockId={selectionToolbar?.blockId ?? null}
+          pageId={page.id}
+          selectedText={selectionToolbar?.text ?? ""}
+          onOpenInlineAi={() => {
+            if (selectionToolbar) {
+              setInlineAiState({
+                blockId: selectionToolbar.blockId,
+                selectedText: selectionToolbar.text,
+              });
+              setSelectionToolbar(null);
+            }
+          }}
+          onAfterFormat={() => {
+            if (!selectionToolbar) return;
+            const el = document.querySelector(
+              `[data-sam-editable="${selectionToolbar.blockId}"]`
+            );
+            if (el instanceof HTMLElement) {
+              updateBlock(selectionToolbar.blockId, {
+                html: el.innerHTML,
+                plainText: el.innerText,
+              });
+            }
+          }}
+        />
+
+        {/* Modo Markdown Puro (.md) vs Modo Escrita Fluida (Live Preview) */}
+        {editorMode === "RAW_MARKDOWN" ? (
+          <div className="mt-2 rounded-sam-lg bg-sam-surface/50 border border-sam-border p-4">
+            <textarea
+              readOnly={page.isLocked}
+              value={rawMdDraft}
+              onChange={(e) => setRawMdDraft(e.target.value)}
+              rows={Math.max(16, rawMdDraft.split("\n").length + 3)}
+              spellCheck={false}
+              placeholder="Escreva em Markdown puro (# Títulos, - Listas, - [ ] Tarefas, [[Outra Nota]])..."
+              className="w-full bg-transparent font-mono text-sm text-sam-ink-primary leading-relaxed focus:outline-none resize-y"
+            />
+          </div>
+        ) : (
+          <>
+            <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+              <div className="space-y-0.5">
+                {rootBlocks.map((blk) => renderBlockTree(blk))}
+              </div>
+            </DndContext>
+
+            {!page.isLocked && (
+              <button
+                type="button"
+                onClick={() => addBlock(page.id, lastRootId, "PARAGRAPH")}
+                className="mt-4 w-full py-3 text-left text-xs text-sam-ink-faint hover:text-sam-ink-muted transition-colors"
+              >
+                + Continuar escrevendo...
+              </button>
+            )}
+          </>
+        )}
+
+        {/* Painel Inferior de Conexões (Backlinks + Menções Não Vinculadas 1-clique) */}
+        {page.showBacklinks && <AutomaticBacklinksPanel pageId={page.id} />}
+      </div>
+    </div>
+  );
+}
+
+function QuickBarBtn({
+  icon,
+  label,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex items-center gap-1 px-2 py-1 rounded hover:bg-sam-elevated text-sam-ink-secondary hover:text-sam-ink-primary transition-colors"
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function MultiColumnRow({
+  columns,
+  readOnly,
+  onResize,
+  renderColumnChildren,
+}: {
+  columns: SamBlock[];
+  readOnly: boolean;
+  onResize: (
+    leftId: string,
+    rightId: string,
+    leftRatio: number,
+    rightRatio: number
+  ) => void;
+  renderColumnChildren: (col: SamBlock) => React.ReactNode;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const startResize = (idx: number, e: React.MouseEvent) => {
+    if (readOnly) return;
+    e.preventDefault();
+    const leftCol = columns[idx];
+    const rightCol = columns[idx + 1];
+    if (!leftCol || !rightCol || !containerRef.current) return;
+
+    const totalWidth = containerRef.current.getBoundingClientRect().width;
+    const startX = e.clientX;
+    const startLeft = leftCol.props.widthRatio ?? 1 / columns.length;
+    const startRight = rightCol.props.widthRatio ?? 1 / columns.length;
+    const combined = startLeft + startRight;
+
+    const onMove = (ev: MouseEvent) => {
+      const deltaRatio = (ev.clientX - startX) / Math.max(200, totalWidth);
+      const nextLeft = Math.max(
+        0.15,
+        Math.min(combined - 0.15, startLeft + deltaRatio)
+      );
+      const nextRight = Number((combined - nextLeft).toFixed(4));
+      onResize(leftCol.id, rightCol.id, Number(nextLeft.toFixed(4)), nextRight);
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  return (
+    <div
+      ref={containerRef}
+      className="my-2 flex flex-col md:flex-row items-stretch gap-2 w-full"
+    >
+      {columns.map((col, idx) => {
+        const ratio = col.props.widthRatio ?? 1 / columns.length;
+        return (
+          <React.Fragment key={col.id}>
+            <div
+              style={{ flex: `${ratio} 1 0%` }}
+              className="min-w-0 rounded-sam-md border border-transparent hover:border-sam-border/60 px-1 py-0.5"
+            >
+              {renderColumnChildren(col)}
+            </div>
+            {idx < columns.length - 1 && !readOnly && (
+              <div
+                onMouseDown={(e) => startResize(idx, e)}
+                className="hidden md:flex w-2 cursor-col-resize items-center justify-center group shrink-0"
+              >
+                <div className="w-0.5 h-full min-h-[36px] rounded-full bg-sam-border/50 group-hover:bg-sam-accent" />
+              </div>
+            )}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+interface SingleBlockRowProps {
+  block: SamBlock;
+  numberedIndex: number;
+  readOnly: boolean;
+  isHighlighted: boolean;
+  isSelected: boolean;
+  onToggleSelect: () => void;
+  onTriggerSlash: (q: string) => void;
+  onCloseSlash: () => void;
+  onTriggerMention: (mode: "AT_MENTION" | "WIKI_LINK", q: string) => void;
+  onCloseMention: () => void;
+  onTriggerInlineAi: () => void;
+  onWikiClick: (pageId: string, inNewTab: boolean) => void;
+  renderDatabaseEmbed?: (params: {
+    databaseId: string;
+    linkedViewId?: string | null;
+  }) => React.ReactNode;
+  slashPopup: React.ReactNode;
+  mentionPopup: React.ReactNode;
+  inlineAiPopup: React.ReactNode;
+  children?: React.ReactNode;
+}
+
+function SingleBlockRow({
+  block,
+  numberedIndex,
+  readOnly,
+  isHighlighted,
+  isSelected,
+  onToggleSelect,
+  onTriggerSlash,
+  onCloseSlash,
+  onTriggerMention,
+  onCloseMention,
+  onTriggerInlineAi,
+  onWikiClick,
+  renderDatabaseEmbed,
+  slashPopup,
+  mentionPopup,
+  inlineAiPopup,
+  children,
+}: SingleBlockRowProps) {
+  const { addBlock, updateBlock, deleteBlocks, duplicateBlock } =
+    useWorkspaceStore();
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const editableRef = useRef<HTMLDivElement>(null);
+
+  const { attributes, listeners, setNodeRef: setDragRef, isDragging } =
+    useDraggable({
+      id: block.id,
+      disabled: readOnly,
+    });
+
+  const beforeDrop = useDroppable({ id: `${block.id}::before` });
+  const afterDrop = useDroppable({ id: `${block.id}::after` });
+  const leftDrop = useDroppable({ id: `${block.id}::left` });
+  const rightDrop = useDroppable({ id: `${block.id}::right` });
+
+  useEffect(() => {
+    const el = editableRef.current;
+    if (!el) return;
+    if (el.innerHTML === block.html) return;
+    const isFocused = document.activeElement === el;
+    // Mesmo com o foco no bloco, sincroniza quando um link de nota foi inserido
+    // externamente (popup [[ / @ ou "Transformar em Hyperlink").
+    const externalLinkInsert =
+      block.html.includes("sam-wiki-link") &&
+      (el.innerHTML.match(/sam-wiki-link/g)?.length ?? 0) !==
+        (block.html.match(/sam-wiki-link/g)?.length ?? 0);
+    if (!isFocused || externalLinkInsert) {
+      el.innerHTML = block.html;
+      if (isFocused) placeCaretAtEnd(el);
+    }
+  }, [block.html, block.type]);
+
+  const isToggleType =
+    block.type === "TOGGLE" || block.type.startsWith("TOGGLE_HEADING_");
+  const isOpen = block.props.open ?? true;
+
+  const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    const text = el.innerText;
+
+    // Atalhos Markdown Ao Vivo (H1–H6, Listas, Checklists, Citações e Divisores!)
+    if (block.type === "PARAGRAPH") {
+      const mdRules: Array<{
+        regex: RegExp;
+        type: BlockType;
+        checked?: boolean;
+      }> = [
+        { regex: /^######\s([\s\S]*)$/, type: "HEADING_6" },
+        { regex: /^#####\s([\s\S]*)$/, type: "HEADING_5" },
+        { regex: /^####\s([\s\S]*)$/, type: "HEADING_4" },
+        { regex: /^###\s([\s\S]*)$/, type: "HEADING_3" },
+        { regex: /^##\s([\s\S]*)$/, type: "HEADING_2" },
+        { regex: /^#\s([\s\S]*)$/, type: "HEADING_1" },
+        { regex: /^[-*]\s\[\s?\]\s([\s\S]*)$/, type: "TASK_ITEM", checked: false },
+        { regex: /^\[\s?\]\s([\s\S]*)$/, type: "TASK_ITEM", checked: false },
+        { regex: /^\[x\]\s([\s\S]*)$/i, type: "TASK_ITEM", checked: true },
+        { regex: /^[-*]\s([\s\S]*)$/, type: "BULLETED_LIST_ITEM" },
+        { regex: /^1\.\s([\s\S]*)$/, type: "NUMBERED_LIST_ITEM" },
+        { regex: /^>\s([\s\S]*)$/, type: "QUOTE" },
+      ];
+
+      for (const rule of mdRules) {
+        const m = text.match(rule.regex);
+        if (m) {
+          const rest = m[1] ?? "";
+          el.innerHTML = rest;
+          updateBlock(block.id, {
+            type: rule.type,
+            html: rest,
+            plainText: rest,
+            ...(rule.checked !== undefined
+              ? { props: { checked: rule.checked } }
+              : {}),
+          });
+          return;
+        }
+      }
+
+      if (text.trim() === "---") {
+        updateBlock(block.id, { type: "DIVIDER", html: "", plainText: "" });
+        addBlock(block.pageId, block.id, "PARAGRAPH", {}, block.parentBlockId);
+        return;
+      }
+    }
+
+    // Converte [[Nome da Nota]] digitado manualmente em hyperlink clicável ao fechar "]]"
+    if (text.includes("]]")) {
+      const converted = convertBracketLinksToHyperlinks(
+        el.innerHTML,
+        useWorkspaceStore.getState().pages
+      );
+      if (converted.changed) {
+        const nextHtml = `${converted.html}&nbsp;`;
+        el.innerHTML = nextHtml;
+        placeCaretAtEnd(el);
+        onCloseMention();
+        updateBlock(block.id, { html: nextHtml, plainText: el.innerText });
+        return;
+      }
+    }
+
+    updateBlock(block.id, { html: el.innerHTML, plainText: text });
+
+    const slashMatch = text.match(/(?:^|\s)\/([a-zA-Z0-9À-ÿ_-]*)$/);
+    if (slashMatch) onTriggerSlash(slashMatch[1]);
+    else onCloseSlash();
+
+    const wikiMatch = text.match(/\[\[([^\]]*)$/);
+    const atMatch = text.match(/(?:^|\s)@([a-zA-Z0-9À-ÿ_ -]{0,25})$/);
+    if (wikiMatch) onTriggerMention("WIKI_LINK", wikiMatch[1]);
+    else if (atMatch) onTriggerMention("AT_MENTION", atMatch[1]);
+    else onCloseMention();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (readOnly) return;
+    const currentText = e.currentTarget.innerText;
+
+    if (
+      e.key === "Enter" &&
+      !e.shiftKey &&
+      !slashPopup &&
+      !mentionPopup
+    ) {
+      e.preventDefault();
+      const nextType: BlockType =
+        block.type === "BULLETED_LIST_ITEM" ||
+        block.type === "NUMBERED_LIST_ITEM" ||
+        block.type === "TASK_ITEM"
+          ? block.type
+          : "PARAGRAPH";
+      const created = addBlock(
+        block.pageId,
+        block.id,
+        nextType,
+        nextType === "TASK_ITEM" ? { checked: false } : {},
+        block.parentBlockId
+      );
+      setTimeout(() => {
+        const nextEl = document.querySelector(
+          `[data-sam-editable="${created.id}"]`
+        ) as HTMLElement | null;
+        nextEl?.focus();
+      }, 25);
+      return;
+    }
+
+    if (e.key === "Backspace" && currentText === "") {
+      if (block.type !== "PARAGRAPH") {
+        e.preventDefault();
+        updateBlock(block.id, { type: "PARAGRAPH" });
+      } else {
+        e.preventDefault();
+        deleteBlocks([block.id]);
+      }
+    }
+  };
+
+  const linkSelector =
+    "[data-wiki-page], [data-mention-page], [data-wiki-create], a[href]";
+
+  const handleLinkMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (e.button !== 0 && e.button !== 1) return;
+    const target = e.target as HTMLElement;
+    const linkEl = target.closest(linkSelector) as HTMLElement | null;
+    if (!linkEl || !e.currentTarget.contains(linkEl)) return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    const inNewTab = e.ctrlKey || e.metaKey || e.button === 1;
+    const store = useWorkspaceStore.getState();
+
+    let pageId =
+      linkEl.getAttribute("data-wiki-page") ??
+      linkEl.getAttribute("data-mention-page");
+    if (pageId && !store.pages.some((p) => p.id === pageId && !p.isInTrash)) {
+      const byTitle = linkEl.getAttribute("data-wiki-title");
+      pageId = byTitle
+        ? findNoteByTitleOrAlias(byTitle, store.pages)?.id ?? pageId
+        : pageId;
+    }
+    if (pageId) {
+      onWikiClick(pageId, inNewTab);
+      return;
+    }
+
+    const createTitle = linkEl.getAttribute("data-wiki-create");
+    if (createTitle) {
+      let targetPage = findNoteByTitleOrAlias(createTitle, store.pages);
+      if (!targetPage) {
+        targetPage = store.createPage({ title: createTitle, navigate: false });
+      }
+      const upgraded = buildWikiHyperlinkHtml({
+        pageId: targetPage.id,
+        targetTitle: targetPage.title,
+        displayText: linkEl.textContent?.replace(/^📝\s*/, "") || createTitle,
+        icon: targetPage.iconValue || "📝",
+      });
+      const tmp = document.createElement("div");
+      tmp.innerHTML = upgraded;
+      const newNode = tmp.firstElementChild;
+      const host = editableRef.current;
+      if (newNode && host) {
+        linkEl.replaceWith(newNode);
+        updateBlock(block.id, {
+          html: host.innerHTML,
+          plainText: host.innerText,
+        });
+      }
+      onWikiClick(targetPage.id, inNewTab);
+      return;
+    }
+
+    const href = linkEl.getAttribute("href") ?? "";
+    if (/^(https?:|mailto:)/i.test(href)) {
+      window.open(href, "_blank", "noopener,noreferrer");
+    }
+  };
+
+  const handleEditorClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    // A navegação já é feita no mousedown; aqui apenas evitamos a âncora padrão.
+    if (target.closest(linkSelector)) e.preventDefault();
+  };
+
+  const renderSpecializedOrEditable = () => {
+    if (block.type === "DIVIDER") {
+      return <hr className="my-3 border-sam-borderStrong" />;
+    }
+    if (
+      block.type === "SYNCED_BLOCK_SOURCE" ||
+      block.type === "SYNCED_BLOCK_REFERENCE"
+    ) {
+      return <SyncedBlockRenderer block={block} readOnly={readOnly} />;
+    }
+    if (block.type === "EQUATION_BLOCK") {
+      return <EquationBlockRenderer block={block} readOnly={readOnly} />;
+    }
+    if (block.type === "CODE_BLOCK") {
+      return <CodeBlockRenderer block={block} readOnly={readOnly} />;
+    }
+    if (block.type === "SIMPLE_TABLE") {
+      return <SimpleTableBlockRenderer block={block} readOnly={readOnly} />;
+    }
+    if (block.type === "TABLE_OF_CONTENTS") {
+      return <TableOfContentsRenderer pageId={block.pageId} />;
+    }
+    if (block.type === "AUTOMATION_BUTTON") {
+      return <AutomationButtonRenderer block={block} readOnly={readOnly} />;
+    }
+    if (
+      block.type === "IMAGE" ||
+      block.type === "PDF_EMBED" ||
+      block.type === "VIDEO" ||
+      block.type === "AUDIO" ||
+      block.type === "FILE_ATTACHMENT" ||
+      block.type === "WEB_BOOKMARK" ||
+      block.type === "EMBED" ||
+      block.type === "SUBPAGE"
+    ) {
+      return <MediaAndEmbedBlockRenderer block={block} readOnly={readOnly} />;
+    }
+    if (
+      (block.type === "INLINE_DATABASE" ||
+        block.type === "LINKED_DATABASE_VIEW") &&
+      renderDatabaseEmbed &&
+      block.inlineDatabaseId
+    ) {
+      return (
+        <div className="my-3">
+          {renderDatabaseEmbed({
+            databaseId: block.inlineDatabaseId,
+            linkedViewId: block.linkedViewId,
+          })}
+        </div>
+      );
+    }
+
+    // Estilização Tipográfica Completa (Títulos H1 até H6 respeitando personalização do usuário)
+    const typographyClass =
+      block.type === "HEADING_1" || block.type === "TOGGLE_HEADING_1"
+        ? "sam-note-heading text-2xl font-bold tracking-tight mt-4 mb-1"
+        : block.type === "HEADING_2" || block.type === "TOGGLE_HEADING_2"
+          ? "sam-note-heading text-xl font-semibold tracking-tight mt-3 mb-1"
+          : block.type === "HEADING_3" || block.type === "TOGGLE_HEADING_3"
+            ? "sam-note-heading text-lg font-semibold mt-2.5"
+            : block.type === "HEADING_4"
+              ? "sam-note-heading text-base font-semibold mt-2"
+              : block.type === "HEADING_5"
+                ? "text-sm font-semibold uppercase tracking-wide mt-2 text-sam-ink-secondary"
+                : block.type === "HEADING_6"
+                  ? "text-xs font-semibold uppercase tracking-wider mt-1.5 text-sam-ink-muted"
+                  : block.type === "QUOTE"
+                    ? "pl-3.5 border-l-3 border-sam-accent italic text-sam-ink-secondary py-0.5"
+                    : "sam-note-body text-sam-ink-primary";
+
+    const editableNode = (
+      <div
+        ref={editableRef}
+        data-sam-editable={block.id}
+        contentEditable={!readOnly}
+        suppressContentEditableWarning
+        onInput={handleInput}
+        onKeyDown={handleKeyDown}
+        onMouseDown={handleLinkMouseDown}
+        onAuxClick={(e) => e.preventDefault()}
+        onClick={handleEditorClick}
+        data-placeholder="Escreva aqui... (ou digite / para inserir itens e [[ para conectar notas)"
+        className={cn(
+          "flex-1 min-w-0 focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
+          typographyClass
+        )}
+      />
+    );
+
+    if (block.type === "CALLOUT") {
+      const color = block.props.accentColor || "cobalt";
+      const CALLOUT_ICONS = ["💡", "🌟", "📌", "✨", "🌿", "⚠️", "✅", "❤️"];
+      const COLOR_KEYS: SamColorToken[] = [
+        "cobalt",
+        "teal",
+        "amber",
+        "emerald",
+        "violet",
+        "crimson",
+      ];
+      return (
+        <div
+          className={cn(
+            "my-1.5 p-3.5 rounded-sam-md border flex items-start gap-2.5 group/callout",
+            CALLOUT_COLOR_STYLES[color]
+          )}
+        >
+          <button
+            type="button"
+            disabled={readOnly}
+            onClick={() => {
+              const curr = block.props.iconValue || "💡";
+              const next =
+                CALLOUT_ICONS[
+                  (CALLOUT_ICONS.indexOf(curr) + 1) % CALLOUT_ICONS.length
+                ];
+              updateBlock(block.id, { props: { iconValue: next } });
+            }}
+            className="text-lg leading-none mt-0.5 hover:scale-110 transition-transform"
+            title="Trocar ícone"
+          >
+            {block.props.iconValue || "💡"}
+          </button>
+          {editableNode}
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                const nextColor =
+                  COLOR_KEYS[
+                    (COLOR_KEYS.indexOf(color) + 1) % COLOR_KEYS.length
+                  ];
+                updateBlock(block.id, { props: { accentColor: nextColor } });
+              }}
+              className="opacity-0 group-hover/callout:opacity-100 text-[10px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded bg-sam-canvas/60"
+              title="Trocar cor do destaque"
+            >
+              Cor
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (block.type === "TASK_ITEM") {
+      return (
+        <div className="flex items-start gap-2 py-0.5">
+          <input
+            type="checkbox"
+            disabled={readOnly}
+            checked={Boolean(block.props.checked)}
+            onChange={(e) =>
+              updateBlock(block.id, { props: { checked: e.target.checked } })
+            }
+            className="mt-1.5 w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0"
+          />
+          <div
+            className={cn(
+              "flex-1 min-w-0",
+              block.props.checked && "line-through opacity-55"
+            )}
+          >
+            {editableNode}
+          </div>
+        </div>
+      );
+    }
+
+    if (block.type === "BULLETED_LIST_ITEM") {
+      return (
+        <div className="flex items-start gap-2.5 py-0.5">
+          <span className="mt-2.5 w-1.5 h-1.5 rounded-full bg-sam-ink-secondary shrink-0" />
+          {editableNode}
+        </div>
+      );
+    }
+
+    if (block.type === "NUMBERED_LIST_ITEM") {
+      return (
+        <div className="flex items-start gap-2 py-0.5">
+          <span className="text-sm font-medium text-sam-ink-muted min-w-[20px] mt-0.5 select-none">
+            {numberedIndex}.
+          </span>
+          {editableNode}
+        </div>
+      );
+    }
+
+    if (isToggleType) {
+      return (
+        <div className="py-0.5">
+          <div className="flex items-start gap-1.5">
+            <button
+              type="button"
+              onClick={() => updateBlock(block.id, { props: { open: !isOpen } })}
+              className="mt-1 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted"
+            >
+              {isOpen ? (
+                <ChevronDown className="w-4 h-4" />
+              ) : (
+                <ChevronRight className="w-4 h-4" />
+              )}
+            </button>
+            {editableNode}
+          </div>
+          {isOpen && !readOnly && (
+            <div className="pl-6 mt-1">
+              <button
+                type="button"
+                onClick={() =>
+                  addBlock(block.pageId, null, "PARAGRAPH", {}, block.id)
+                }
+                className="text-[11px] text-sam-ink-faint hover:text-sam-accent"
+              >
+                + Adicionar item dentro desta seção
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    return <div className="py-0.5">{editableNode}</div>;
+  };
+
+  return (
+    <div
+      id={`block-${block.id}`}
+      data-sam-block-id={block.id}
+      className={cn(
+        "relative group/block rounded-sam-sm transition-all",
+        isDragging && "opacity-40",
+        isSelected && "bg-sam-accent-soft/45 ring-1 ring-sam-accent/50",
+        isHighlighted &&
+          "bg-sam-ai-soft/50 ring-2 ring-sam-ai transition-all duration-500"
+      )}
+    >
+      <div
+        ref={beforeDrop.setNodeRef}
+        className={cn(
+          "h-1 w-full rounded-full transition-colors",
+          beforeDrop.isOver && "bg-sam-accent h-1.5"
+        )}
+      />
+      <div
+        ref={leftDrop.setNodeRef}
+        className={cn(
+          "absolute left-0 top-1 bottom-1 w-3 z-20 pointer-events-auto rounded-l transition-colors",
+          leftDrop.isOver && "bg-sam-ai/70 w-2"
+        )}
+      />
+      <div
+        ref={rightDrop.setNodeRef}
+        className={cn(
+          "absolute right-0 top-1 bottom-1 w-3 z-20 pointer-events-auto rounded-r transition-colors",
+          rightDrop.isOver && "bg-sam-ai/70 w-2"
+        )}
+      />
+
+      <div className="flex items-start gap-1">
+        {!readOnly && (
+          <div className="opacity-0 group-hover/block:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
+            <button
+              type="button"
+              onClick={() =>
+                addBlock(
+                  block.pageId,
+                  block.id,
+                  "PARAGRAPH",
+                  {},
+                  block.parentBlockId
+                )
+              }
+              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary"
+              title="Nova linha abaixo"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              ref={setDragRef}
+              type="button"
+              {...attributes}
+              {...listeners}
+              onClick={(e) => {
+                if (e.shiftKey) onToggleSelect();
+                else setMenuOpen((v) => !v);
+              }}
+              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary cursor-grab active:cursor-grabbing"
+              title="Arraste para mover · Clique para opções"
+            >
+              <GripVertical className="w-3.5 h-3.5" />
+            </button>
+
+            {menuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setMenuOpen(false)}
+                />
+                <div className="absolute left-0 top-7 z-50 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs animate-sam-spring-in">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onTriggerInlineAi();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ai font-medium"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Pedir ajuda à IA
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      duplicateBlock(block.id);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    Duplicar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onToggleSelect();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"
+                  >
+                    {isSelected ? (
+                      <CheckSquare className="w-3.5 h-3.5 text-sam-accent" />
+                    ) : (
+                      <Square className="w-3.5 h-3.5" />
+                    )}
+                    Selecionar
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/?page=${block.pageId}#block-${block.id}`;
+                      navigator.clipboard?.writeText(url);
+                      setMenuOpen(false);
+                    }}
+                    className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    Copiar link deste trecho
+                  </button>
+
+                  <div className="pt-1 border-t border-sam-border">
+                    <div className="px-2 py-1 text-[10px] font-semibold uppercase text-sam-ink-muted flex items-center gap-1">
+                      <Repeat className="w-3 h-3" />
+                      Mudar formato para
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-0.5">
+                      {TURN_INTO_TYPES.map((t) => (
+                        <button
+                          key={t.type}
+                          type="button"
+                          onClick={() => {
+                            updateBlock(block.id, { type: t.type });
+                            setMenuOpen(false);
+                          }}
+                          className={cn(
+                            "w-full text-left px-2 py-1 rounded text-[11px] hover:bg-sam-subtle",
+                            block.type === t.type
+                              ? "text-sam-accent font-semibold"
+                              : "text-sam-ink-secondary"
+                          )}
+                        >
+                          {t.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="pt-1 border-t border-sam-border">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        deleteBlocks([block.id]);
+                        setMenuOpen(false);
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-danger/15 text-sam-danger flex items-center gap-2 font-medium"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Apagar
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        <div className="flex-1 min-w-0">
+          {renderSpecializedOrEditable()}
+          {slashPopup}
+          {mentionPopup}
+          {inlineAiPopup}
+          {(!isToggleType || isOpen) && children}
+        </div>
+      </div>
+
+      <div
+        ref={afterDrop.setNodeRef}
+        className={cn(
+          "h-1 w-full rounded-full transition-colors",
+          afterDrop.isOver && "bg-sam-accent h-1.5"
+        )}
+      />
+    </div>
+  );
+}

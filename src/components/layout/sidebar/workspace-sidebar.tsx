@@ -1,0 +1,840 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import {
+  DndContext,
+  DragOverlay,
+  PointerSensor,
+  pointerWithin,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  CornerLeftUp,
+  FilePlus2,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  Hash,
+  LayoutGrid,
+  Palette,
+  Plus,
+  RotateCcw,
+  Star,
+  Trash2,
+  X,
+} from "lucide-react";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+import { useAppearanceStore } from "@/stores/appearance-store";
+import type { SamPage } from "@/types/workspace";
+import { cn } from "@/lib/utils/cn";
+
+export function WorkspaceSidebar() {
+  const {
+    savingState,
+    activeVaultId,
+    vaultsMeta,
+    setVaultSwitcherOpen,
+    pages,
+    databases,
+    activePageId,
+    activeTagFilter,
+    setActiveTagFilter,
+    isSidebarOpen,
+    setSidebarOpen,
+    openPageInTab,
+    createPage,
+    createFolder,
+    createCanvasPage,
+    createDatabase,
+    updatePage,
+    moveSidebarItem,
+    duplicatePage,
+    movePageToTrash,
+    restorePageFromTrash,
+    permanentlyDeletePage,
+    emptyTrash,
+  } = useWorkspaceStore();
+
+  const [explorerTab, setExplorerTab] = useState<"FILES" | "FAVORITES" | "TAGS">(
+    "FILES"
+  );
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({
+    folder_viagens: true,
+    folder_gastronomia: true,
+    folder_rotina: true,
+    folder_personagens: true,
+    sec_trash: false,
+  });
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+  const sidebarSide = useAppearanceStore((s) => s.config.layout.sidebarPosition);
+
+  // Distância de 6px diferencia clique simples (abrir nota / expandir pasta) de arrastar!
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+  );
+
+  const toggleExpand = (key: string) =>
+    setExpandedIds((prev) => ({ ...prev, [key]: !prev[key] }));
+
+  const activeNonTrashPages = useMemo(
+    () => pages.filter((p) => !p.isInTrash),
+    [pages]
+  );
+
+  const allTags = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const p of activeNonTrashPages) {
+      if (p.kind === "FOLDER" || p.isTemplate) continue;
+      for (const t of p.tags ?? []) {
+        counts.set(t, (counts.get(t) ?? 0) + 1);
+      }
+    }
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]);
+  }, [activeNonTrashPages]);
+
+  if (!isSidebarOpen) return null;
+
+  const currentVault =
+    vaultsMeta.find((v) => v.id === activeVaultId) ?? vaultsMeta[0];
+
+  const draggedItem = activeDragId
+    ? activeNonTrashPages.find((p) => p.id === activeDragId) ?? null
+    : null;
+
+  const favoritePages = activeNonTrashPages
+    .filter((p) => p.isFavorite && !p.isTemplate && p.kind !== "FOLDER")
+    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+  const rootItems = activeNonTrashPages
+    .filter((p) => !p.parentPageId && !p.parentDatabaseId && !p.isTemplate)
+    .sort((a, b) => {
+      if (a.kind === "FOLDER" && b.kind !== "FOLDER") return -1;
+      if (a.kind !== "FOLDER" && b.kind === "FOLDER") return 1;
+      return a.sortOrder.localeCompare(b.sortOrder);
+    });
+
+  const filteredByTagPages = activeTagFilter
+    ? activeNonTrashPages.filter(
+        (p) =>
+          p.kind !== "FOLDER" &&
+          !p.isTemplate &&
+          (p.tags ?? []).includes(activeTagFilter)
+      )
+    : [];
+
+  const trashedPages = pages.filter((p) => p.isInTrash);
+
+  const getChildren = (parentId: string) =>
+    activeNonTrashPages
+      .filter(
+        (p) =>
+          p.parentPageId === parentId &&
+          !p.parentDatabaseId &&
+          !p.isTemplate
+      )
+      .sort((a, b) => {
+        if (a.kind === "FOLDER" && b.kind !== "FOLDER") return -1;
+        if (a.kind !== "FOLDER" && b.kind === "FOLDER") return 1;
+        return a.sortOrder.localeCompare(b.sortOrder);
+      });
+
+  const isCollectionPage = (page: SamPage) =>
+    page.kind === "COLLECTION" ||
+    databases.some(
+      (d) => d.hostPageId === page.id && d.displayMode === "FULL_PAGE"
+    );
+
+  // Verifica se `candidateFolder` é descendente de `dragged` (para bloquear ciclos visualmente)
+  const isInvalidFolderTarget = (candidateFolder: SamPage): boolean => {
+    if (!draggedItem) return false;
+    if (candidateFolder.id === draggedItem.id) return true;
+    if (candidateFolder.ancestryPath.includes(`/${draggedItem.id}/`)) {
+      return true;
+    }
+    return false;
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    setActiveDragId(String(event.active.id));
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const draggedId = String(event.active.id);
+    const overRaw = event.over?.id ? String(event.over.id) : null;
+    setActiveDragId(null);
+
+    if (!overRaw) return;
+
+    if (overRaw === "root::vault") {
+      moveSidebarItem(draggedId, null, null);
+      return;
+    }
+
+    if (overRaw.startsWith("inside::")) {
+      const targetFolderId = overRaw.slice("inside::".length);
+      const moved = moveSidebarItem(draggedId, targetFolderId, null);
+      if (moved) {
+        setExpandedIds((prev) => ({ ...prev, [targetFolderId]: true }));
+      }
+      return;
+    }
+
+    if (overRaw.startsWith("before::")) {
+      const siblingId = overRaw.slice("before::".length);
+      const sibling = activeNonTrashPages.find((p) => p.id === siblingId);
+      if (!sibling || sibling.id === draggedId) return;
+      moveSidebarItem(draggedId, sibling.parentPageId, sibling.id);
+    }
+  };
+
+  const renderTreeItem = (item: SamPage, depth = 0): React.ReactNode => {
+    const children = getChildren(item.id);
+    const isFolder = item.kind === "FOLDER";
+    const isCanvas = item.kind === "CANVAS";
+    const isCollection = isCollectionPage(item);
+    const isExpanded = Boolean(expandedIds[item.id]);
+    const isActive = !isFolder && activePageId === item.id;
+    const invalidDrop = isFolder && isInvalidFolderTarget(item);
+
+    return (
+      <DraggableExplorerNode
+        key={item.id}
+        item={item}
+        depth={depth}
+        hasChildren={children.length > 0}
+        isFolder={isFolder}
+        isCanvas={isCanvas}
+        isCollection={isCollection}
+        isExpanded={isExpanded}
+        isActive={isActive}
+        isDraggingAny={Boolean(activeDragId)}
+        invalidFolderDrop={invalidDrop}
+        onToggleExpand={() => toggleExpand(item.id)}
+        onAutoExpandFolder={() =>
+          setExpandedIds((prev) => ({ ...prev, [item.id]: true }))
+        }
+        onOpenNote={(inNewTab) => {
+          openPageInTab(item.id, { inNewTab });
+          if (typeof window !== "undefined" && window.innerWidth < 768) {
+            setSidebarOpen(false);
+          }
+        }}
+        onCreateSubfolder={() => {
+          setExpandedIds((prev) => ({ ...prev, [item.id]: true }));
+          createFolder("Subpasta", item.id);
+        }}
+        onCreateChildNote={() => {
+          setExpandedIds((prev) => ({ ...prev, [item.id]: true }));
+          createPage({ parentPageId: item.id, navigate: true });
+        }}
+        onToggleFavorite={() =>
+          updatePage(item.id, { isFavorite: !item.isFavorite })
+        }
+        onDuplicate={() => duplicatePage(item.id)}
+        onMoveToTrash={() => movePageToTrash(item.id)}
+      >
+        {isExpanded && children.length > 0 && (
+          <div className="border-l border-sam-border/50 ml-3.5">
+            {children.map((child) => renderTreeItem(child, depth + 1))}
+          </div>
+        )}
+      </DraggableExplorerNode>
+    );
+  };
+
+  return (
+    <>
+      {/* Fundo escuro no celular para fechar a gaveta ao tocar fora */}
+      <div
+        onClick={() => setSidebarOpen(false)}
+        className="md:hidden fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px]"
+      />
+      <aside
+        className={cn(
+          "fixed inset-y-0 z-40 w-[84vw] max-w-[300px] shadow-2xl md:static md:z-auto md:w-[var(--sam-sidebar-w,244px)] md:max-w-none md:shadow-none shrink-0 h-dvh md:h-full bg-sam-surface flex flex-col overflow-hidden",
+          sidebarSide === "right"
+            ? "right-0 border-l border-sam-border"
+            : "left-0 border-r border-sam-border"
+        )}
+      >
+        {/* Topo Minimalista do Explorador */}
+        <div className="h-11 md:h-10 px-2.5 border-b border-sam-border flex items-center justify-between">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setExplorerTab("FILES")}
+            title="Pastas e Notas (.md)"
+            className={cn(
+              "p-1.5 rounded-sam-sm transition-colors",
+              explorerTab === "FILES"
+                ? "bg-sam-elevated text-sam-ink-primary shadow-2xs"
+                : "text-sam-ink-muted hover:text-sam-ink-primary"
+            )}
+          >
+            <Folder className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setExplorerTab("FAVORITES")}
+            title="Notas Favoritas"
+            className={cn(
+              "p-1.5 rounded-sam-sm transition-colors",
+              explorerTab === "FAVORITES"
+                ? "bg-sam-elevated text-amber-500 shadow-2xs"
+                : "text-sam-ink-muted hover:text-sam-ink-primary"
+            )}
+          >
+            <Star className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setExplorerTab("TAGS")}
+            title="Navegar por #Tags"
+            className={cn(
+              "p-1.5 rounded-sam-sm transition-colors",
+              explorerTab === "TAGS"
+                ? "bg-sam-elevated text-sam-accent shadow-2xs"
+                : "text-sam-ink-muted hover:text-sam-ink-primary"
+            )}
+          >
+            <Hash className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => createPage({ navigate: true })}
+            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+            title="Nova Nota (.md)"
+          >
+            <FilePlus2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => createFolder("Nova Pasta", null)}
+            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+            title="Nova Pasta"
+          >
+            <FolderPlus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => createCanvasPage("Novo Quadro", null)}
+            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ai"
+            title="Novo Quadro Branco (.canvas)"
+          >
+            <Palette className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              createDatabase({
+                displayMode: "FULL_PAGE",
+                name: "Nova Coleção",
+              })
+            }
+            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
+            title="Nova Coleção (Tabela / Kanban / Gráficos)"
+          >
+            <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Lista Principal com Drag & Drop de Notas e Pastas */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={pointerWithin}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onDragCancel={() => setActiveDragId(null)}
+      >
+        <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-2 flex flex-col">
+          {activeTagFilter && (
+            <div className="mx-1 p-2 rounded-sam-md bg-sam-accent-soft/60 border border-sam-accent/30 space-y-1">
+              <div className="flex items-center justify-between text-[11px] font-semibold text-sam-accent">
+                <span>#{activeTagFilter}</span>
+                <button
+                  type="button"
+                  onClick={() => setActiveTagFilter(null)}
+                  className="p-0.5 hover:bg-sam-accent/20 rounded"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+              {filteredByTagPages.map((fp) => (
+                <button
+                  key={fp.id}
+                  type="button"
+                  onClick={() => openPageInTab(fp.id)}
+                  className="w-full text-left px-1.5 py-1 rounded text-xs hover:bg-sam-elevated text-sam-ink-primary truncate block"
+                >
+                  {fp.title}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {explorerTab === "FILES" && (
+            <>
+              <div className="space-y-0.5">
+                {rootItems.map((item) => renderTreeItem(item, 0))}
+              </div>
+
+              {/* Zona de Soltura para mover notas ou subpastas de volta para a Raiz do Cofre */}
+              <RootVaultDropZone
+                visible={Boolean(activeDragId)}
+                needsUnnest={Boolean(draggedItem?.parentPageId)}
+              />
+            </>
+          )}
+
+          {explorerTab === "FAVORITES" && (
+            <div className="space-y-0.5 px-1">
+              {favoritePages.length === 0 ? (
+                <p className="text-xs text-sam-ink-muted py-6 text-center">
+                  Passe o mouse sobre qualquer nota e clique na estrela para
+                  favoritá-la.
+                </p>
+              ) : (
+                favoritePages.map((fp) => renderTreeItem(fp, 0))
+              )}
+            </div>
+          )}
+
+          {explorerTab === "TAGS" && (
+            <div className="px-2 py-1 space-y-1">
+              {allTags.length === 0 ? (
+                <p className="text-xs text-sam-ink-muted py-6 text-center">
+                  Escreva <code>#tag</code> em qualquer nota para organizar por
+                  assunto.
+                </p>
+              ) : (
+                allTags.map(([tag, count]) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => {
+                      setActiveTagFilter(activeTagFilter === tag ? null : tag);
+                      setExplorerTab("FILES");
+                    }}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-sam-sm hover:bg-sam-subtle text-xs text-sam-ink-secondary"
+                  >
+                    <span className="flex items-center gap-1.5 text-sam-ink-primary">
+                      <Hash className="w-3.5 h-3.5 text-sam-accent" />
+                      {tag}
+                    </span>
+                    <span className="text-[10px] px-1.5 rounded-full bg-sam-elevated border border-sam-border">
+                      {count}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Crachá Flutuante Suave durante o Arraste */}
+        <DragOverlay dropAnimation={null}>
+          {draggedItem ? (
+            <div className="px-2.5 py-1.5 rounded-sam-md bg-sam-elevated border border-sam-accent shadow-sam-float flex items-center gap-2 text-xs font-medium text-sam-ink-primary max-w-[210px] pointer-events-none">
+              {draggedItem.kind === "FOLDER" ? (
+                <Folder className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              ) : (
+                <FileText className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+              )}
+              <span className="truncate">{draggedItem.title}</span>
+            </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
+
+      {/* Rodapé Minimalista: Lixeira + Nome do Cofre */}
+      <div className="border-t border-sam-border p-1.5 space-y-1 bg-sam-surface">
+        {trashedPages.length > 0 && (
+          <div>
+            <button
+              type="button"
+              onClick={() => toggleExpand("sec_trash")}
+              className="w-full flex items-center justify-between px-2 py-1 rounded text-[11px] text-sam-ink-muted hover:bg-sam-subtle"
+            >
+              <span className="flex items-center gap-1.5">
+                <Trash2 className="w-3 h-3" />
+                Lixeira ({trashedPages.length})
+              </span>
+              {expandedIds.sec_trash ? (
+                <ChevronDown className="w-3 h-3" />
+              ) : (
+                <ChevronRight className="w-3 h-3" />
+              )}
+            </button>
+
+            {expandedIds.sec_trash && (
+              <div className="mt-1 p-1.5 rounded bg-sam-canvas border border-sam-border space-y-1 max-h-36 overflow-y-auto">
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={emptyTrash}
+                    className="text-[10px] text-sam-danger hover:underline"
+                  >
+                    Esvaziar
+                  </button>
+                </div>
+                {trashedPages.map((tp) => (
+                  <div
+                    key={tp.id}
+                    className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-sam-surface text-[11px]"
+                  >
+                    <span className="truncate text-sam-ink-secondary">
+                      {tp.title}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => restorePageFromTrash(tp.id)}
+                        className="text-sam-success"
+                        title="Restaurar"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => permanentlyDeletePage(tp.id)}
+                        className="text-sam-danger"
+                        title="Excluir"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={() => setVaultSwitcherOpen(true)}
+          className="w-full px-2 py-1.5 rounded-sam-sm hover:bg-sam-subtle flex items-center justify-between text-xs transition-colors"
+          title="Trocar cofre ou abrir pasta .md do computador"
+        >
+          <span className="flex items-center gap-1.5 truncate font-medium text-sam-ink-primary">
+            <span>{currentVault?.icon || "🏠"}</span>
+            <span className="truncate">{currentVault?.name}</span>
+          </span>
+          <span className="text-[10px] text-sam-ink-muted shrink-0">
+            {savingState === "saving" ? "salvando..." : ".md"}
+          </span>
+        </button>
+      </div>
+    </aside>
+    </>
+  );
+}
+
+// ============================================================================
+// NÓ ARRASTÁVEL & RECEPTOR DE PASTA NA ÁRVORE LATERAL
+// ============================================================================
+function DraggableExplorerNode({
+  item,
+  depth,
+  hasChildren,
+  isFolder,
+  isCanvas,
+  isCollection,
+  isExpanded,
+  isActive,
+  isDraggingAny,
+  invalidFolderDrop,
+  onToggleExpand,
+  onAutoExpandFolder,
+  onOpenNote,
+  onCreateSubfolder,
+  onCreateChildNote,
+  onToggleFavorite,
+  onDuplicate,
+  onMoveToTrash,
+  children,
+}: {
+  item: SamPage;
+  depth: number;
+  hasChildren: boolean;
+  isFolder: boolean;
+  isCanvas: boolean;
+  isCollection: boolean;
+  isExpanded: boolean;
+  isActive: boolean;
+  isDraggingAny: boolean;
+  invalidFolderDrop: boolean;
+  onToggleExpand: () => void;
+  onAutoExpandFolder: () => void;
+  onOpenNote: (inNewTab: boolean) => void;
+  onCreateSubfolder: () => void;
+  onCreateChildNote: () => void;
+  onToggleFavorite: () => void;
+  onDuplicate: () => void;
+  onMoveToTrash: () => void;
+  children?: React.ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef: setDragRef,
+    isDragging,
+  } = useDraggable({
+    id: item.id,
+  });
+
+  // Linha superior fina para reordenar ou mover para o mesmo nível deste item
+  const beforeDrop = useDroppable({
+    id: `before::${item.id}`,
+    disabled: isDragging,
+  });
+
+  // Corpo inteiro da Pasta aceita soltar Notas ou outras Pastas dentro dela!
+  const insideFolderDrop = useDroppable({
+    id: `inside::${item.id}`,
+    disabled: !isFolder || invalidFolderDrop || isDragging,
+  });
+
+  // Auto-expande pasta fechada ao segurar um item arrastado sobre ela por 500ms
+  useEffect(() => {
+    if (isFolder && !isExpanded && insideFolderDrop.isOver && !invalidFolderDrop) {
+      const timer = setTimeout(() => {
+        onAutoExpandFolder();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [
+    insideFolderDrop.isOver,
+    invalidFolderDrop,
+    isExpanded,
+    isFolder,
+    onAutoExpandFolder,
+  ]);
+
+  const setCombinedRowRef = (el: HTMLDivElement | null) => {
+    setDragRef(el);
+    if (isFolder) {
+      insideFolderDrop.setNodeRef(el);
+    }
+  };
+
+  const isHighlightedFolderDrop =
+    isFolder && insideFolderDrop.isOver && !invalidFolderDrop && !isDragging;
+
+  return (
+    <div className={cn("select-none", isDragging && "opacity-35")}>
+      {/* Linha magnética superior para posicionar antes deste item */}
+      {isDraggingAny && !isDragging && (
+        <div
+          ref={beforeDrop.setNodeRef}
+          style={{ marginLeft: `${8 + depth * 13}px` }}
+          className={cn(
+            "h-1 rounded-full transition-all",
+            beforeDrop.isOver ? "bg-sam-accent h-1.5 my-0.5" : "bg-transparent"
+          )}
+        />
+      )}
+
+      <div
+        ref={setCombinedRowRef}
+        {...attributes}
+        {...listeners}
+        style={{ paddingLeft: `${8 + depth * 13}px` }}
+        onClick={(e) => {
+          if (isFolder) {
+            onToggleExpand();
+          } else {
+            onOpenNote(e.ctrlKey || e.metaKey);
+          }
+        }}
+        className={cn(
+          "group flex items-center gap-1.5 pr-1.5 py-1 rounded-sam-sm text-[12.5px] transition-all cursor-grab active:cursor-grabbing",
+          isHighlightedFolderDrop
+            ? "bg-amber-500/20 text-sam-ink-primary ring-1 ring-amber-500 font-medium"
+            : isActive
+              ? "bg-sam-accent-soft text-sam-accent font-medium"
+              : "text-sam-ink-secondary hover:bg-sam-subtle/80 hover:text-sam-ink-primary",
+          isDraggingAny && invalidFolderDrop && "opacity-40 cursor-not-allowed"
+        )}
+      >
+        <span
+          onClick={(e) => {
+            if (isFolder || hasChildren) {
+              e.stopPropagation();
+              onToggleExpand();
+            }
+          }}
+          className="w-3.5 h-3.5 flex items-center justify-center text-sam-ink-muted shrink-0"
+        >
+          {isFolder || hasChildren ? (
+            isExpanded ? (
+              <ChevronDown className="w-3 h-3" />
+            ) : (
+              <ChevronRight className="w-3 h-3" />
+            )
+          ) : null}
+        </span>
+
+        <span className="shrink-0 flex items-center">
+          {isFolder ? (
+            isExpanded || isHighlightedFolderDrop ? (
+              <FolderOpen className="w-3.5 h-3.5 text-amber-500" />
+            ) : (
+              <Folder className="w-3.5 h-3.5 text-amber-500" />
+            )
+          ) : isCanvas ? (
+            <Palette className="w-3.5 h-3.5 text-sam-ai" />
+          ) : isCollection ? (
+            <LayoutGrid className="w-3.5 h-3.5 text-sam-accent" />
+          ) : (
+            <FileText className="w-3.5 h-3.5 text-sam-ink-muted" />
+          )}
+        </span>
+
+        <span
+          className={cn(
+            "truncate flex-1",
+            isFolder && "font-medium text-sam-ink-primary"
+          )}
+        >
+          {item.title || "Sem título"}
+        </span>
+
+        {isHighlightedFolderDrop && (
+          <span className="text-[9px] px-1.5 py-0.2 rounded bg-amber-500 text-white font-semibold shrink-0">
+            Soltar aqui
+          </span>
+        )}
+
+        {isCanvas && !isHighlightedFolderDrop && (
+          <span className="text-[9px] px-1 rounded bg-sam-ai-soft text-sam-ai font-medium shrink-0">
+            canvas
+          </span>
+        )}
+
+        {/* Botões rápidos quando não estiver arrastando */}
+        {!isDraggingAny && (
+          <div
+            className="hidden group-hover:flex items-center gap-0.5 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {isFolder && (
+              <button
+                type="button"
+                onClick={onCreateSubfolder}
+                className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted"
+                title="Criar subpasta"
+              >
+                <FolderPlus className="w-3 h-3" />
+              </button>
+            )}
+
+            {!isCollection && !isCanvas && (
+              <button
+                type="button"
+                onClick={onCreateChildNote}
+                className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-accent"
+                title={isFolder ? "Nova nota nesta pasta" : "Nova subnota"}
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            )}
+
+            {!isFolder && (
+              <button
+                type="button"
+                onClick={onToggleFavorite}
+                className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted"
+                title="Favoritar"
+              >
+                <Star
+                  className={cn(
+                    "w-3 h-3",
+                    item.isFavorite && "fill-amber-400 text-amber-400"
+                  )}
+                />
+              </button>
+            )}
+
+            {!isFolder && (
+              <button
+                type="button"
+                onClick={onDuplicate}
+                className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted"
+                title="Duplicar"
+              >
+                <Copy className="w-3 h-3" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onMoveToTrash}
+              className="p-0.5 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-danger"
+              title="Mover para a Lixeira"
+            >
+              <Trash2 className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {children}
+    </div>
+  );
+}
+
+// ============================================================================
+// ZONA DE SOLTURA NA RAIZ DO COFRE (TIRAR ITEM DE DENTRO DE UMA PASTA)
+// ============================================================================
+function RootVaultDropZone({
+  visible,
+  needsUnnest,
+}: {
+  visible: boolean;
+  needsUnnest: boolean;
+}) {
+  const { setNodeRef, isOver } = useDroppable({
+    id: "root::vault",
+    disabled: !visible,
+  });
+
+  if (!visible) {
+    return <div className="flex-1" />;
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "mt-2 flex-1 min-h-[54px] mx-1 rounded-sam-md border border-dashed flex items-center justify-center gap-1.5 px-2 py-3 text-[11px] transition-colors",
+        isOver
+          ? "border-sam-accent bg-sam-accent-soft/60 text-sam-accent font-medium"
+          : needsUnnest
+            ? "border-sam-borderStrong text-sam-ink-muted bg-sam-canvas/40"
+            : "border-transparent text-transparent"
+      )}
+    >
+      {(needsUnnest || isOver) && (
+        <>
+          <CornerLeftUp className="w-3.5 h-3.5 shrink-0" />
+          <span>Soltar aqui para mover para a raiz (fora das pastas)</span>
+        </>
+      )}
+    </div>
+  );
+}

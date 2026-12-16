@@ -1,0 +1,1057 @@
+// ============================================================================
+// SAM — Structured Adaptive Mind
+// Prisma Schema Completo (Fase 1)
+// Cobre: Workspaces, Árvore Infinita de Páginas, Editor de Blocos + Yjs CRDT,
+// Blocos Sincronizados, Backlinks, Comentários, Motor de Bancos de Dados
+// Relacionais (23 tipos de propriedades, 6 views, linked views) e Agente IA
+// Nativo com pgvector (RAG Híbrido + Citações + Function Calling com aprovação).
+// ============================================================================
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions", "fullTextSearchPostgres"]
+}
+
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  directUrl  = env("DIRECT_URL")
+  extensions = [vector, pg_trgm, unaccent]
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum WorkspaceRole {
+  OWNER
+  ADMIN
+  MEMBER
+  GUEST
+}
+
+enum TeamspaceAccess {
+  OPEN
+  CLOSED
+  PRIVATE
+}
+
+enum TeamspaceRole {
+  OWNER
+  MEMBER
+}
+
+enum PageVisibility {
+  PRIVATE
+  TEAMSPACE
+  WORKSPACE
+  PUBLIC_READ
+}
+
+enum IconType {
+  NONE
+  EMOJI
+  LUCIDE
+  IMAGE
+}
+
+enum CoverType {
+  NONE
+  COLOR
+  GRADIENT
+  IMAGE
+}
+
+enum PageFontFamily {
+  SANS
+  SERIF
+  MONO
+}
+
+enum VersionReason {
+  AUTO_SAVE
+  MANUAL_CHECKPOINT
+  PRE_RESTORE
+  AI_MUTATION
+}
+
+enum BlockType {
+  // Texto & Estrutura
+  PARAGRAPH
+  HEADING_1
+  HEADING_2
+  HEADING_3
+  BULLETED_LIST_ITEM
+  NUMBERED_LIST_ITEM
+  TASK_ITEM
+  TOGGLE
+  TOGGLE_HEADING_1
+  TOGGLE_HEADING_2
+  TOGGLE_HEADING_3
+  QUOTE
+  DIVIDER
+  CALLOUT
+  TABLE_OF_CONTENTS
+
+  // Layout Multi-Colunas (@dnd-kit redimensionável)
+  COLUMN_LIST
+  COLUMN
+
+  // Avançados
+  SYNCED_BLOCK_SOURCE
+  SYNCED_BLOCK_REFERENCE
+  SIMPLE_TABLE
+  EQUATION_BLOCK
+  CODE_BLOCK
+  AUTOMATION_BUTTON
+
+  // Mídia & Embeds
+  IMAGE
+  VIDEO
+  AUDIO
+  FILE_ATTACHMENT
+  WEB_BOOKMARK
+  EMBED
+
+  // Estruturais / Relacionais
+  SUBPAGE
+  INLINE_DATABASE
+  LINKED_DATABASE_VIEW
+}
+
+enum LinkReferenceType {
+  WIKI_LINK
+  PAGE_MENTION
+  BLOCK_LINK
+  SYNCED_REFERENCE
+}
+
+enum ReminderStatus {
+  SCHEDULED
+  TRIGGERED
+  DISMISSED
+  CANCELLED
+}
+
+enum DatabaseDisplayMode {
+  INLINE
+  FULL_PAGE
+}
+
+enum PropertyType {
+  TITLE
+  TEXT
+  NUMBER
+  SELECT
+  MULTI_SELECT
+  STATUS
+  DATE
+  PERSON
+  FILES
+  CHECKBOX
+  URL
+  EMAIL
+  PHONE
+  RELATION
+  ROLLUP
+  FORMULA
+  AUTO_ID
+  CREATED_TIME
+  CREATED_BY
+  LAST_EDITED_TIME
+  LAST_EDITED_BY
+  // Propriedades Nativas de IA (AI Autofill — Spec 3.D.4)
+  AI_SUMMARY
+  AI_KEYWORDS
+  AI_CUSTOM_PROMPT
+}
+
+enum StatusGroup {
+  TODO
+  IN_PROGRESS
+  COMPLETE
+}
+
+enum AiAutofillStatus {
+  IDLE
+  GENERATING
+  COMPLETED
+  STALE
+  ERROR
+}
+
+enum DatabaseViewType {
+  TABLE
+  BOARD
+  TIMELINE
+  CALENDAR
+  LIST
+  GALLERY
+}
+
+enum RagChunkType {
+  PAGE_METADATA
+  BLOCK_SEMANTIC_GROUP
+  DATABASE_ITEM_PROPS
+}
+
+enum IndexingJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum AiScopeType {
+  WORKSPACE
+  PAGE_SUBTREE
+  DATABASE
+}
+
+enum AiMessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+  TOOL
+}
+
+enum AiToolName {
+  CREATE_PAGE
+  APPEND_BLOCKS
+  CREATE_DATABASE_ITEM
+  UPDATE_DATABASE_ITEM
+  STRUCTURE_SUMMARY_PAGE
+}
+
+enum AiToolActionStatus {
+  AWAITING_CONFIRMATION
+  APPROVED
+  EXECUTED
+  REJECTED
+  FAILED
+}
+
+// ============================================================================
+// 1. IDENTIDADE, WORKSPACES & ESPAÇOS DE EQUIPE (TEAMSPACES)
+// ============================================================================
+
+model User {
+  id              String   @id @default(cuid())
+  email           String   @unique
+  name            String
+  avatarUrl       String?
+  passwordHash    String?
+  preferredTheme  String   @default("system")
+  preferredLocale String   @default("pt-BR")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  sessions                Session[]
+  workspaceMemberships    WorkspaceMember[]
+  teamspaceMemberships    TeamspaceMember[]
+  ownedPages              Page[]              @relation("PageOwner")
+  createdPages            Page[]              @relation("PageCreatedBy")
+  editedPages             Page[]              @relation("PageEditedBy")
+  trashedPages            Page[]              @relation("PageDeletedBy")
+  favorites               PageFavorite[]
+  pageVersions            PageVersion[]
+  createdBlocks           Block[]             @relation("BlockCreatedBy")
+  editedBlocks            Block[]             @relation("BlockEditedBy")
+  comments                CommentMessage[]
+  resolvedThreads         CommentThread[]     @relation("ThreadResolvedBy")
+  reminders               Reminder[]
+  uploadedAssets          WorkspaceAsset[]
+  propertyUserAssignments PropertyValueUser[]
+  aiConversations         AiConversation[]
+  decidedToolActions      AiToolAction[]      @relation("ToolActionDecidedBy")
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Workspace {
+  id                String   @id @default(cuid())
+  name              String
+  slug              String   @unique
+  iconType          IconType @default(LUCIDE)
+  iconValue         String?  @default("layers")
+  defaultAiProvider String   @default("google")
+  settings          Json     @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  members          WorkspaceMember[]
+  teamspaces       Teamspace[]
+  pages            Page[]
+  databases        Database[]
+  syncedContainers SyncedBlockContainer[]
+  backlinks        Backlink[]
+  assets           WorkspaceAsset[]
+  embeddingChunks  EmbeddingChunk[]
+  aiIndexingJobs   AiIndexingJob[]
+  aiConversations  AiConversation[]
+  aiToolActions    AiToolAction[]
+
+  @@map("workspaces")
+}
+
+model WorkspaceMember {
+  id          String        @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole @default(MEMBER)
+  joinedAt    DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("workspace_members")
+}
+
+model Teamspace {
+  id          String          @id @default(cuid())
+  workspaceId String
+  name        String
+  description String?
+  iconType    IconType        @default(LUCIDE)
+  iconValue   String?         @default("users")
+  accessLevel TeamspaceAccess @default(OPEN)
+  isArchived  Boolean         @default(false)
+  sortOrder   String          @default("a0")
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  workspace Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  members   TeamspaceMember[]
+  pages     Page[]
+
+  @@index([workspaceId, isArchived, sortOrder])
+  @@map("teamspaces")
+}
+
+model TeamspaceMember {
+  id          String        @id @default(cuid())
+  teamspaceId String
+  userId      String
+  role        TeamspaceRole @default(MEMBER)
+  joinedAt    DateTime      @default(now())
+
+  teamspace Teamspace @relation(fields: [teamspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([teamspaceId, userId])
+  @@map("teamspace_members")
+}
+
+// ============================================================================
+// 2. PÁGINAS (ÁRVORE INFINITA, ITENS DE BANCO, MODELOS & LIXEIRA)
+// ============================================================================
+
+model Page {
+  id               String         @id @default(cuid())
+  workspaceId      String
+  teamspaceId      String?
+  parentPageId     String?
+  parentDatabaseId String?
+  parentItemPageId String?
+
+  // Materialized Path (/rootId/parentId/) para breadcrumbs O(1) e escopo RAG
+  ancestryPath     String         @default("/")
+  depth            Int            @default(0)
+  sortOrder        String         @default("a0")
+
+  // Conteúdo & Configurações Visuais (Spec 3.A)
+  title               String         @default("Sem título")
+  visibility          PageVisibility @default(PRIVATE)
+  iconType            IconType       @default(NONE)
+  iconValue           String?
+  coverType           CoverType      @default(NONE)
+  coverValue          String?
+  coverPositionY      Float          @default(50)
+  fontFamily          PageFontFamily @default(SANS)
+  smallText           Boolean        @default(false)
+  fullWidth           Boolean        @default(false)
+  isLocked            Boolean        @default(false)
+  showBacklinks       Boolean        @default(true)
+  showTableOfContents Boolean        @default(false)
+
+  // Templates & ID Automático quando a página é um item de Database
+  isTemplate       Boolean        @default(false)
+  templateCategory String?
+  autoIdNumber     Int?
+
+  // Lixeira (Soft Delete com restauração em lote)
+  isInTrash    Boolean   @default(false)
+  trashedAt    DateTime?
+  trashedById  String?
+  trashBatchId String?
+
+  // Auditoria
+  ownerId        String
+  createdById    String
+  lastEditedById String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relações
+  workspace      Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  teamspace      Teamspace? @relation(fields: [teamspaceId], references: [id], onDelete: SetNull)
+  parentPage     Page?      @relation("PageHierarchy", fields: [parentPageId], references: [id], onDelete: SetNull)
+  childPages     Page[]     @relation("PageHierarchy")
+  parentDatabase Database?  @relation("DatabaseItems", fields: [parentDatabaseId], references: [id], onDelete: Cascade)
+  parentItemPage Page?      @relation("DatabaseSubItems", fields: [parentItemPageId], references: [id], onDelete: SetNull)
+  subItemPages   Page[]     @relation("DatabaseSubItems")
+
+  owner        User  @relation("PageOwner", fields: [ownerId], references: [id])
+  createdBy    User  @relation("PageCreatedBy", fields: [createdById], references: [id])
+  lastEditedBy User  @relation("PageEditedBy", fields: [lastEditedById], references: [id])
+  trashedBy    User? @relation("PageDeletedBy", fields: [trashedById], references: [id], onDelete: SetNull)
+
+  blocks              Block[]                @relation("PageBlocks")
+  referencedInBlocks  Block[]                @relation("BlockTargetPage")
+  hostedDatabases     Database[]             @relation("DatabaseHostPage")
+  hostedDatabaseViews DatabaseView[]         @relation("ViewHostPage")
+  propertyValues      PagePropertyValue[]
+  outgoingRelations   DatabaseRelationEdge[] @relation("RelationSourcePage")
+  incomingRelations   DatabaseRelationEdge[] @relation("RelationTargetPage")
+  outgoingLinks       Backlink[]             @relation("BacklinkSourcePage")
+  incomingLinks       Backlink[]             @relation("BacklinkTargetPage")
+  favorites           PageFavorite[]
+  versions            PageVersion[]
+  collabDocument      CollabDocument?
+  commentThreads      CommentThread[]
+  reminders           Reminder[]
+  embeddingChunks     EmbeddingChunk[]
+  aiIndexingJobs      AiIndexingJob[]
+  scopedConversations AiConversation[]       @relation("ConversationScopePage")
+  aiCitations         AiCitation[]
+
+  @@index([workspaceId, parentPageId, isInTrash, sortOrder])
+  @@index([workspaceId, teamspaceId, visibility, isInTrash])
+  @@index([parentDatabaseId, isInTrash, sortOrder])
+  @@index([parentItemPageId, sortOrder])
+  @@index([workspaceId, isTemplate, isInTrash])
+  @@index([workspaceId, isInTrash, trashedAt])
+  @@index([workspaceId, ancestryPath])
+  @@map("pages")
+}
+
+model PageFavorite {
+  id        String   @id @default(cuid())
+  userId    String
+  pageId    String
+  sortOrder String   @default("a0")
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, pageId])
+  @@index([userId, sortOrder])
+  @@map("page_favorites")
+}
+
+model PageVersion {
+  id                 String        @id @default(cuid())
+  pageId             String
+  versionNumber      Int
+  title              String
+  yjsSnapshot        Bytes?
+  blocksSnapshot     Json
+  propertiesSnapshot Json?
+  reason             VersionReason @default(AUTO_SAVE)
+  authorId           String
+  createdAt          DateTime      @default(now())
+
+  page   Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  author User @relation(fields: [authorId], references: [id])
+
+  @@unique([pageId, versionNumber])
+  @@index([pageId, createdAt])
+  @@map("page_versions")
+}
+
+// ============================================================================
+// 3. COLABORAÇÃO EM TEMPO REAL (YJS), EDITOR DE BLOCOS & GRAFO WIKI
+// ============================================================================
+
+model CollabDocument {
+  id                String   @id @default(cuid())
+  pageId            String?  @unique
+  syncedContainerId String?  @unique
+  yjsState          Bytes
+  stateVector       Bytes?
+  version           Int      @default(1)
+  updatedAt         DateTime @updatedAt
+
+  page            Page?                 @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  syncedContainer SyncedBlockContainer? @relation(fields: [syncedContainerId], references: [id], onDelete: Cascade)
+
+  @@map("collab_documents")
+}
+
+model SyncedBlockContainer {
+  id              String   @id @default(cuid())
+  workspaceId     String
+  originPageId    String?
+  contentSnapshot Json     @default("[]")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  workspace      Workspace       @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  collabDocument CollabDocument?
+  blocks         Block[]
+
+  @@index([workspaceId])
+  @@map("synced_block_containers")
+}
+
+model Block {
+  id            String    @id @default(cuid())
+  pageId        String
+  parentBlockId String?
+  type          BlockType @default(PARAGRAPH)
+  sortOrder     String    @default("a0")
+
+  // AST inline rico (TipTap JSON: marks, links, equações inline, comentários)
+  content Json @default("{}")
+  // Atributos do bloco (widthRatio de coluna, linguagem de código, cor do callout, steps de automação)
+  props   Json @default("{}")
+
+  // Texto plano desnormalizado para busca rápida Ctrl+K e chunking RAG incremental
+  plainText   String  @default("")
+  contentHash String?
+
+  // Vínculos estruturais opcionais dependendo do BlockType
+  syncedContainerId String?
+  targetPageId      String?
+  inlineDatabaseId  String?
+  linkedViewId      String?
+
+  createdById    String
+  lastEditedById String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  page            Page                  @relation("PageBlocks", fields: [pageId], references: [id], onDelete: Cascade)
+  parentBlock     Block?                @relation("BlockHierarchy", fields: [parentBlockId], references: [id], onDelete: Cascade)
+  childBlocks     Block[]               @relation("BlockHierarchy")
+  syncedContainer SyncedBlockContainer? @relation(fields: [syncedContainerId], references: [id], onDelete: SetNull)
+  targetPage      Page?                 @relation("BlockTargetPage", fields: [targetPageId], references: [id], onDelete: SetNull)
+  inlineDatabase  Database?             @relation("BlockInlineDatabase", fields: [inlineDatabaseId], references: [id], onDelete: SetNull)
+  linkedView      DatabaseView?         @relation("BlockLinkedView", fields: [linkedViewId], references: [id], onDelete: SetNull)
+
+  createdBy    User @relation("BlockCreatedBy", fields: [createdById], references: [id])
+  lastEditedBy User @relation("BlockEditedBy", fields: [lastEditedById], references: [id])
+
+  outgoingBacklinks Backlink[]
+  commentThreads    CommentThread[]
+  reminders         Reminder[]
+  embeddingChunks   EmbeddingChunk[]
+  aiCitations       AiCitation[]
+
+  @@index([pageId, parentBlockId, sortOrder])
+  @@index([syncedContainerId])
+  @@index([targetPageId])
+  @@index([inlineDatabaseId])
+  @@index([linkedViewId])
+  @@map("blocks")
+}
+
+model Backlink {
+  id             String            @id @default(cuid())
+  workspaceId    String
+  sourcePageId   String
+  sourceBlockId  String?
+  targetPageId   String
+  linkType       LinkReferenceType @default(WIKI_LINK)
+  contextSnippet String?
+  createdAt      DateTime          @default(now())
+
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  sourcePage  Page      @relation("BacklinkSourcePage", fields: [sourcePageId], references: [id], onDelete: Cascade)
+  sourceBlock Block?    @relation(fields: [sourceBlockId], references: [id], onDelete: Cascade)
+  targetPage  Page      @relation("BacklinkTargetPage", fields: [targetPageId], references: [id], onDelete: Cascade)
+
+  @@unique([sourceBlockId, targetPageId, linkType])
+  @@index([targetPageId, createdAt])
+  @@index([sourcePageId])
+  @@map("backlinks")
+}
+
+model CommentThread {
+  id             String    @id @default(cuid())
+  pageId         String
+  blockId        String?
+  inlineAnchorId String?
+  quotedText     String?
+  isResolved     Boolean   @default(false)
+  resolvedById   String?
+  resolvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  page       Page             @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  block      Block?           @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  resolvedBy User?            @relation("ThreadResolvedBy", fields: [resolvedById], references: [id], onDelete: SetNull)
+  messages   CommentMessage[]
+
+  @@index([pageId, isResolved])
+  @@index([blockId])
+  @@map("comment_threads")
+}
+
+model CommentMessage {
+  id        String   @id @default(cuid())
+  threadId  String
+  authorId  String
+  content   Json
+  plainText String
+  reactions Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  thread CommentThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  author User          @relation(fields: [authorId], references: [id])
+
+  @@index([threadId, createdAt])
+  @@map("comment_messages")
+}
+
+model Reminder {
+  id         String         @id @default(cuid())
+  userId     String
+  pageId     String
+  blockId    String?
+  propertyId String?
+  remindAt   DateTime
+  timezone   String         @default("America/Sao_Paulo")
+  label      String?
+  status     ReminderStatus @default(SCHEDULED)
+  createdAt  DateTime       @default(now())
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  page  Page   @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  block Block? @relation(fields: [blockId], references: [id], onDelete: Cascade)
+
+  @@index([status, remindAt])
+  @@index([userId, status])
+  @@map("reminders")
+}
+
+model WorkspaceAsset {
+  id           String   @id @default(cuid())
+  workspaceId  String
+  uploadedById String
+  fileName     String
+  mimeType     String
+  sizeBytes    BigInt
+  storagePath  String
+  publicUrl    String
+  width        Int?
+  height       Int?
+  checksum     String?
+  createdAt    DateTime @default(now())
+
+  workspace     Workspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  uploadedBy    User                 @relation(fields: [uploadedById], references: [id])
+  propertyFiles PropertyValueAsset[]
+
+  @@index([workspaceId, createdAt])
+  @@map("workspace_assets")
+}
+
+// ============================================================================
+// 4. MOTOR DE BANCOS DE DADOS RELACIONAIS (SPEC 3.C + 3.D.4 AI AUTOFILL)
+// ============================================================================
+
+model Database {
+  id          String              @id @default(cuid())
+  workspaceId String
+  hostPageId  String
+  displayMode DatabaseDisplayMode @default(FULL_PAGE)
+
+  name        String    @default("Banco de dados sem título")
+  description String?
+  iconType    IconType  @default(LUCIDE)
+  iconValue   String?   @default("database")
+  coverType   CoverType @default(NONE)
+  coverValue  String?
+  isLocked    Boolean   @default(false)
+
+  // Suporte nativo a ID Automático (ex: SAM-104) e Sub-itens hierárquicos
+  autoIdPrefix          String?
+  autoIdCounter         Int     @default(0)
+  isSubItemsEnabled     Boolean @default(false)
+  defaultTemplatePageId String?
+
+  isInTrash Boolean   @default(false)
+  trashedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  hostPage  Page      @relation("DatabaseHostPage", fields: [hostPageId], references: [id], onDelete: Cascade)
+
+  // Todo item do banco de dados é simultaneamente uma Page completa com blocos
+  items               Page[]             @relation("DatabaseItems")
+  properties          DatabaseProperty[] @relation("DatabaseProperties")
+  targetedByRelations DatabaseProperty[] @relation("RelationTargetDatabase")
+  views               DatabaseView[]
+  inlineBlocks        Block[]            @relation("BlockInlineDatabase")
+  embeddingChunks     EmbeddingChunk[]
+  scopedConversations AiConversation[]   @relation("ConversationScopeDatabase")
+
+  @@index([workspaceId, isInTrash])
+  @@index([hostPageId])
+  @@map("databases")
+}
+
+model DatabaseProperty {
+  id          String       @id @default(cuid())
+  databaseId  String
+  name        String
+  type        PropertyType
+  icon        String?
+  description String?
+  sortOrder   String       @default("a0")
+  isRequired  Boolean      @default(false)
+  isHidden    Boolean      @default(false)
+
+  // Configurações tipadas por PropertyType:
+  // - NUMBER: { format: "CURRENCY_BRL"|"PERCENT"|"PLAIN", visual: "NUMBER"|"BAR"|"RING", divideBy: 100 }
+  // - ROLLUP: { relationPropertyId, targetPropertyId, aggregation: "SUM"|"AVG"|"COUNT"|... }
+  // - FORMULA: { expression: "if(prop('Concluído'), 100, 0)", ast: {...}, returnType: "NUMBER" }
+  // - AI_*: { promptTemplate, autoUpdateOnEdit: true, model: "fast" }
+  config Json @default("{}")
+
+  // Relações bidirecionais entre Databases
+  relationTargetDatabaseId String?
+  pairedRelationPropertyId String? @unique
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  database               Database          @relation("DatabaseProperties", fields: [databaseId], references: [id], onDelete: Cascade)
+  relationTargetDatabase Database?         @relation("RelationTargetDatabase", fields: [relationTargetDatabaseId], references: [id], onDelete: SetNull)
+  pairedRelationProperty DatabaseProperty? @relation("BidirectionalPropertyPair", fields: [pairedRelationPropertyId], references: [id], onDelete: SetNull)
+  inversePairedProperty  DatabaseProperty? @relation("BidirectionalPropertyPair")
+
+  options       PropertyOption[]
+  values        PagePropertyValue[]
+  relationEdges DatabaseRelationEdge[]
+
+  @@index([databaseId, sortOrder])
+  @@index([relationTargetDatabaseId])
+  @@map("database_properties")
+}
+
+model PropertyOption {
+  id          String       @id @default(cuid())
+  propertyId  String
+  name        String
+  color       String       @default("slate")
+  statusGroup StatusGroup?
+  description String?
+  sortOrder   String       @default("a0")
+
+  property          DatabaseProperty      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  singleValueUsages PagePropertyValue[]
+  multiValueUsages  PropertyValueOption[]
+
+  @@index([propertyId, sortOrder])
+  @@map("property_options")
+}
+
+model PagePropertyValue {
+  id         String @id @default(cuid())
+  pageId     String
+  propertyId String
+
+  // Colunas escalares fortemente tipadas e indexadas para filtragem/ordenação SQL nativa
+  textValue    String?
+  numberValue  Float?
+  booleanValue Boolean?
+  dateStart    DateTime?
+  dateEnd      DateTime?
+  includeTime  Boolean   @default(false)
+  optionId     String?
+  jsonValue    Json?
+
+  // Metadados de AI Autofill (Spec 3.D.4)
+  aiGenerationStatus AiAutofillStatus?
+  aiGeneratedAt      DateTime?
+  aiSourceHash       String?
+
+  updatedAt DateTime @updatedAt
+
+  page     Page             @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  property DatabaseProperty @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  option   PropertyOption?  @relation(fields: [optionId], references: [id], onDelete: SetNull)
+
+  selectedOptions PropertyValueOption[]
+  assignedUsers   PropertyValueUser[]
+  attachedAssets  PropertyValueAsset[]
+
+  @@unique([pageId, propertyId])
+  @@index([propertyId, numberValue])
+  @@index([propertyId, dateStart, dateEnd])
+  @@index([propertyId, optionId])
+  @@index([propertyId, booleanValue])
+  @@map("page_property_values")
+}
+
+model PropertyValueOption {
+  valueId   String
+  optionId  String
+  sortOrder String @default("a0")
+
+  value  PagePropertyValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+  option PropertyOption    @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@id([valueId, optionId])
+  @@map("property_value_options")
+}
+
+model PropertyValueUser {
+  valueId String
+  userId  String
+
+  value PagePropertyValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+  user  User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([valueId, userId])
+  @@map("property_value_users")
+}
+
+model PropertyValueAsset {
+  valueId     String
+  assetId     String
+  externalUrl String?
+  label       String?
+  sortOrder   String  @default("a0")
+
+  value PagePropertyValue @relation(fields: [valueId], references: [id], onDelete: Cascade)
+  asset WorkspaceAsset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@id([valueId, assetId])
+  @@map("property_value_assets")
+}
+
+model DatabaseRelationEdge {
+  id           String   @id @default(cuid())
+  propertyId   String
+  sourcePageId String
+  targetPageId String
+  sortOrder    String   @default("a0")
+  createdAt    DateTime @default(now())
+
+  property   DatabaseProperty @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  sourcePage Page             @relation("RelationSourcePage", fields: [sourcePageId], references: [id], onDelete: Cascade)
+  targetPage Page             @relation("RelationTargetPage", fields: [targetPageId], references: [id], onDelete: Cascade)
+
+  @@unique([propertyId, sourcePageId, targetPageId])
+  @@index([sourcePageId, propertyId])
+  @@index([targetPageId, propertyId])
+  @@map("database_relation_edges")
+}
+
+model DatabaseView {
+  id           String           @id @default(cuid())
+  databaseId   String
+  hostPageId   String?
+  isLinkedView Boolean          @default(false)
+  name         String
+  type         DatabaseViewType @default(TABLE)
+  icon         String?
+  sortOrder    String           @default("a0")
+
+  // Motor de Consultas & Visualização (Spec 3.C)
+  filterTree           Json    @default("{}")
+  sorts                Json    @default("[]")
+  groupByPropertyId    String?
+  subGroupByPropertyId String?
+  datePropertyId       String?
+  endDatePropertyId    String?
+  dependencyPropertyId String?
+  visibleProperties    Json    @default("[]")
+  calculations         Json    @default("{}")
+  layoutOptions        Json    @default("{}")
+
+  defaultTemplatePageId String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  database       Database @relation(fields: [databaseId], references: [id], onDelete: Cascade)
+  hostPage       Page?    @relation("ViewHostPage", fields: [hostPageId], references: [id], onDelete: Cascade)
+  linkedInBlocks Block[]  @relation("BlockLinkedView")
+
+  @@index([databaseId, isLinkedView, sortOrder])
+  @@index([hostPageId])
+  @@map("database_views")
+}
+
+// ============================================================================
+// 5. PIPELINE VETORIAL RAG (PGVECTOR) & AGENTE DE IA NATIVO (SPEC 3.D)
+// ============================================================================
+
+model EmbeddingChunk {
+  id          String       @id @default(cuid())
+  workspaceId String
+  pageId      String
+  databaseId  String?
+  blockId     String?
+
+  // Caminho materializado herdado da Page para filtro instantâneo "Página Atual + Subpáginas"
+  ancestryPath      String       @default("/")
+  chunkIndex        Int
+  chunkType         RagChunkType @default(BLOCK_SEMANTIC_GROUP)
+  headingBreadcrumb String?
+  content           String
+  contentHash       String
+  tokenCount        Int          @default(0)
+  metadata          Json         @default("{}")
+
+  // Vetor denso pgvector (1536 dimensões — indexado via HNSW cosine)
+  embedding    Unsupported("vector(1536)")?
+  // Vetor léxico PostgreSQL FTS (indexado via GIN para Busca Híbrida RRF)
+  searchVector Unsupported("tsvector")?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  workspace Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  page      Page         @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  database  Database?    @relation(fields: [databaseId], references: [id], onDelete: SetNull)
+  block     Block?       @relation(fields: [blockId], references: [id], onDelete: Cascade)
+  citations AiCitation[]
+
+  @@index([workspaceId, pageId])
+  @@index([workspaceId, databaseId])
+  @@index([workspaceId, ancestryPath])
+  @@index([contentHash])
+  @@map("embedding_chunks")
+}
+
+model AiIndexingJob {
+  id          String            @id @default(cuid())
+  workspaceId String
+  pageId      String
+  status      IndexingJobStatus @default(PENDING)
+  attempts    Int               @default(0)
+  lastError   String?
+  scheduledAt DateTime          @default(now())
+  completedAt DateTime?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  page      Page      @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@index([status, scheduledAt])
+  @@index([pageId, status])
+  @@map("ai_indexing_jobs")
+}
+
+model AiConversation {
+  id              String      @id @default(cuid())
+  workspaceId     String
+  userId          String
+  title           String      @default("Nova conversa")
+  scopeType       AiScopeType @default(WORKSPACE)
+  scopePageId     String?
+  scopeDatabaseId String?
+  isPinned        Boolean     @default(false)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  workspace     Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scopePage     Page?       @relation("ConversationScopePage", fields: [scopePageId], references: [id], onDelete: SetNull)
+  scopeDatabase Database?   @relation("ConversationScopeDatabase", fields: [scopeDatabaseId], references: [id], onDelete: SetNull)
+  messages      AiMessage[]
+
+  @@index([workspaceId, userId, updatedAt])
+  @@map("ai_conversations")
+}
+
+model AiMessage {
+  id               String        @id @default(cuid())
+  conversationId   String
+  role             AiMessageRole
+  content          String
+  groundedOnly     Boolean       @default(true)
+  provider         String?
+  modelId          String?
+  promptTokens     Int?
+  completionTokens Int?
+  latencyMs        Int?
+  createdAt        DateTime      @default(now())
+
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  citations    AiCitation[]
+  toolActions  AiToolAction[]
+
+  @@index([conversationId, createdAt])
+  @@map("ai_messages")
+}
+
+model AiCitation {
+  id              String  @id @default(cuid())
+  messageId       String
+  citationIndex   Int
+  pageId          String
+  blockId         String?
+  chunkId         String?
+  quoteSnippet    String
+  similarityScore Float?
+  hybridScore     Float?
+
+  message AiMessage       @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  page    Page            @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  block   Block?          @relation(fields: [blockId], references: [id], onDelete: SetNull)
+  chunk   EmbeddingChunk? @relation(fields: [chunkId], references: [id], onDelete: SetNull)
+
+  @@index([messageId, citationIndex])
+  @@map("ai_citations")
+}
+
+model AiToolAction {
+  id             String             @id @default(cuid())
+  messageId      String
+  workspaceId    String
+  toolName       AiToolName
+  arguments      Json
+  previewSummary String
+  status         AiToolActionStatus @default(AWAITING_CONFIRMATION)
+  result         Json?
+  errorMessage   String?
+  decidedById    String?
+  decidedAt      DateTime?
+  executedAt     DateTime?
+  createdAt      DateTime           @default(now())
+
+  message   AiMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  decidedBy User?     @relation("ToolActionDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([messageId, status])
+  @@index([workspaceId, status])
+  @@map("ai_tool_actions")
+}

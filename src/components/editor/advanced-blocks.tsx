@@ -1,0 +1,780 @@
+"use client";
+
+import React, { useRef, useState } from "react";
+import katex from "katex";
+import {
+  Bookmark,
+  Check,
+  Copy,
+  ExternalLink,
+  FileText,
+  Globe,
+  Image as ImageIcon,
+  ListTree,
+  Music,
+  Paperclip,
+  Play,
+  Plus,
+  RefreshCw,
+  Sigma,
+  Trash2,
+  Upload,
+  Video,
+  WrapText,
+} from "lucide-react";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+import type { SamBlock } from "@/types/workspace";
+import { cn } from "@/lib/utils/cn";
+
+// 1. BLOCO SINCRONIZADO
+export function SyncedBlockRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const {
+    syncedContainers,
+    blocks,
+    pages,
+    updateSyncedContainerItem,
+    addSyncedContainerItem,
+    openPageInTab,
+  } = useWorkspaceStore();
+
+  const container = syncedContainers.find(
+    (sc) => sc.id === block.syncedContainerId
+  );
+
+  if (!container) {
+    return (
+      <div className="p-3 rounded-sam-md border border-dashed border-sam-border text-xs text-sam-ink-muted">
+        Trecho sincronizado não encontrado.
+      </div>
+    );
+  }
+
+  const usagePageIds = Array.from(
+    new Set(
+      blocks
+        .filter((b) => b.syncedContainerId === container.id)
+        .map((b) => b.pageId)
+    )
+  );
+  const usagePages = usagePageIds
+    .map((pid) => pages.find((p) => p.id === pid))
+    .filter((p) => p && !p.isInTrash);
+
+  return (
+    <div className="my-1.5 rounded-sam-md border-2 border-sam-ai/45 bg-sam-ai-soft/20 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <div className="flex items-center gap-1.5 text-sam-ai font-medium flex-wrap">
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>
+            Espelhado em {usagePages.length} nota
+            {usagePages.length !== 1 ? "s" : ""}:
+          </span>
+          {usagePages.map((up) =>
+            up ? (
+              <button
+                key={up.id}
+                type="button"
+                onClick={() => openPageInTab(up.id)}
+                className={cn(
+                  "px-1.5 py-0.2 rounded text-[10px] border transition-colors",
+                  up.id === block.pageId
+                    ? "border-sam-ai bg-sam-ai text-white"
+                    : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-ai"
+                )}
+              >
+                {up.iconValue || "📝"} {up.title}
+              </button>
+            ) : null
+          )}
+        </div>
+
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => addSyncedContainerItem(container.id)}
+            className="px-1.5 py-0.5 rounded bg-sam-elevated border border-sam-border hover:border-sam-ai text-[10px] text-sam-ink-secondary flex items-center gap-1"
+          >
+            <Plus className="w-3 h-3" /> Linha
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        {container.items.map((item) => (
+          <SyncedEditableLine
+            key={item.id}
+            html={item.html}
+            readOnly={readOnly}
+            onChange={(nextHtml) =>
+              updateSyncedContainerItem(container.id, item.id, nextHtml)
+            }
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SyncedEditableLine({
+  html,
+  readOnly,
+  onChange,
+}: {
+  html: string;
+  readOnly: boolean;
+  onChange: (val: string) => void;
+}) {
+  return (
+    <div
+      contentEditable={!readOnly}
+      suppressContentEditableWarning
+      onBlur={(e) => onChange(e.currentTarget.innerHTML)}
+      dangerouslySetInnerHTML={{ __html: html }}
+      className="px-2.5 py-1.5 rounded bg-sam-elevated/80 border border-sam-border/60 text-sm text-sam-ink-primary focus:outline-none focus:border-sam-ai"
+    />
+  );
+}
+
+// 2. EQUAÇÃO MATEMÁTICA
+export function EquationBlockRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const { updateBlock } = useWorkspaceStore();
+  const [editing, setEditing] = useState(false);
+  const latex = block.props.latex || "a^2 + b^2 = c^2";
+
+  let renderedHtml = "";
+  try {
+    renderedHtml = katex.renderToString(latex, {
+      displayMode: true,
+      throwOnError: false,
+    });
+  } catch {
+    renderedHtml = `<code>${latex}</code>`;
+  }
+
+  return (
+    <div className="my-1.5 rounded-sam-md bg-sam-surface border border-sam-border p-3">
+      <div
+        onClick={() => !readOnly && setEditing((v) => !v)}
+        className="py-2 px-3 text-center overflow-x-auto cursor-pointer hover:bg-sam-subtle/50 rounded"
+        dangerouslySetInnerHTML={{ __html: renderedHtml }}
+      />
+      {(editing || !latex.trim()) && !readOnly && (
+        <div className="mt-2 pt-2 border-t border-sam-border flex items-center gap-2">
+          <Sigma className="w-4 h-4 text-sam-accent shrink-0" />
+          <input
+            type="text"
+            value={latex}
+            onChange={(e) =>
+              updateBlock(block.id, { props: { latex: e.target.value } })
+            }
+            placeholder="Fórmula matemática..."
+            className="flex-1 bg-sam-elevated border border-sam-border rounded px-2.5 py-1 font-mono text-xs text-sam-ink-primary focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="px-2.5 py-1 rounded bg-sam-accent text-white text-xs"
+          >
+            Pronto
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 3. BLOCO DE TEXTO PRÉ-FORMATADO / CÓDIGO
+export function CodeBlockRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const { updateBlock } = useWorkspaceStore();
+  const [copied, setCopied] = useState(false);
+  const wrap = block.props.wrapLines ?? true;
+
+  return (
+    <div className="my-1.5 rounded-sam-md bg-sam-surface border border-sam-border overflow-hidden">
+      <div className="px-3 py-1.5 bg-sam-subtle/60 border-b border-sam-border flex items-center justify-between text-xs">
+        <span className="text-[11px] font-medium text-sam-ink-muted">
+          Bloco de Texto Monoespaçado
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() =>
+              updateBlock(block.id, { props: { wrapLines: !wrap } })
+            }
+            className="px-1.5 py-0.5 rounded text-[11px] text-sam-ink-secondary hover:bg-sam-subtle flex items-center gap-1"
+          >
+            <WrapText className="w-3 h-3" />
+            Quebra
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(block.plainText);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1800);
+            }}
+            className="px-2 py-0.5 rounded bg-sam-elevated border border-sam-border text-sam-ink-primary text-[11px] flex items-center gap-1"
+          >
+            {copied ? (
+              <Check className="w-3 h-3 text-sam-success" />
+            ) : (
+              <Copy className="w-3 h-3" />
+            )}
+            {copied ? "Copiado" : "Copiar"}
+          </button>
+        </div>
+      </div>
+
+      <textarea
+        readOnly={readOnly}
+        value={block.plainText}
+        onChange={(e) =>
+          updateBlock(block.id, {
+            plainText: e.target.value,
+            html: e.target.value,
+          })
+        }
+        spellCheck={false}
+        rows={Math.max(3, block.plainText.split("\n").length)}
+        className={cn(
+          "w-full bg-transparent p-3 font-mono text-xs text-sam-ink-primary focus:outline-none resize-y leading-relaxed",
+          wrap ? "whitespace-pre-wrap" : "whitespace-pre overflow-x-auto"
+        )}
+        placeholder="Digite aqui..."
+      />
+    </div>
+  );
+}
+
+// 4. TABELA SIMPLES
+export function SimpleTableBlockRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const { updateBlock } = useWorkspaceStore();
+  const rows = block.props.tableRows ?? [
+    ["Coluna 1", "Coluna 2"],
+    ["", ""],
+  ];
+  const hasHeader = block.props.hasHeaderRow ?? true;
+
+  const updateMatrix = (nextRows: string[][]) => {
+    const plain = nextRows.map((r) => r.join(" | ")).join(" ; ");
+    updateBlock(block.id, {
+      plainText: plain,
+      props: { tableRows: nextRows },
+    });
+  };
+
+  return (
+    <div className="my-2 space-y-1.5">
+      <div className="overflow-x-auto rounded-sam-md border border-sam-border">
+        <table className="w-full border-collapse text-xs">
+          <tbody>
+            {rows.map((row, rIdx) => (
+              <tr
+                key={rIdx}
+                className={cn(
+                  "border-b border-sam-border last:border-b-0",
+                  hasHeader && rIdx === 0
+                    ? "bg-sam-surface font-semibold text-sam-ink-primary"
+                    : "bg-sam-elevated text-sam-ink-secondary"
+                )}
+              >
+                {row.map((cell, cIdx) => (
+                  <td
+                    key={cIdx}
+                    className="border-r border-sam-border last:border-r-0 p-0 min-w-[130px]"
+                  >
+                    <input
+                      type="text"
+                      readOnly={readOnly}
+                      value={cell}
+                      onChange={(e) => {
+                        const copy = rows.map((r) => [...r]);
+                        copy[rIdx][cIdx] = e.target.value;
+                        updateMatrix(copy);
+                      }}
+                      className="w-full bg-transparent px-2.5 py-1.5 focus:outline-none focus:bg-sam-accent-soft/30"
+                      placeholder="—"
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {!readOnly && (
+        <div className="flex items-center gap-2 text-[11px]">
+          <button
+            type="button"
+            onClick={() =>
+              updateMatrix([
+                ...rows,
+                new Array(rows[0]?.length || 2).fill(""),
+              ])
+            }
+            className="px-2 py-0.5 rounded bg-sam-subtle hover:bg-sam-border text-sam-ink-secondary"
+          >
+            + Linha
+          </button>
+          <button
+            type="button"
+            onClick={() => updateMatrix(rows.map((r) => [...r, ""]))}
+            className="px-2 py-0.5 rounded bg-sam-subtle hover:bg-sam-border text-sam-ink-secondary"
+          >
+            + Coluna
+          </button>
+          {rows.length > 1 && (
+            <button
+              type="button"
+              onClick={() => updateMatrix(rows.slice(0, -1))}
+              className="px-2 py-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted flex items-center gap-1"
+            >
+              <Trash2 className="w-3 h-3" /> Remover última linha
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 5. SUMÁRIO AUTOMÁTICO (H1–H6)
+export function TableOfContentsRenderer({ pageId }: { pageId: string }) {
+  const { blocks } = useWorkspaceStore();
+  const headings = blocks
+    .filter(
+      (b) =>
+        b.pageId === pageId &&
+        (b.type.startsWith("HEADING_") || b.type.startsWith("TOGGLE_HEADING_"))
+    )
+    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+  return (
+    <div className="my-2 p-3 rounded-sam-md bg-sam-surface/80 border border-sam-border space-y-1.5">
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sam-ink-muted">
+        <ListTree className="w-3.5 h-3.5 text-sam-accent" />
+        Índice desta Nota
+      </div>
+      {headings.length === 0 ? (
+        <p className="text-xs text-sam-ink-muted">
+          Adicione Títulos (H1–H6) para montar o índice automaticamente.
+        </p>
+      ) : (
+        <div className="space-y-1">
+          {headings.map((h) => {
+            const level = Number(h.type.slice(-1)) || 1;
+            return (
+              <button
+                key={h.id}
+                type="button"
+                style={{ paddingLeft: `${(level - 1) * 12}px` }}
+                onClick={() => {
+                  document
+                    .getElementById(`block-${h.id}`)
+                    ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                }}
+                className="block text-left text-xs text-sam-ink-secondary hover:text-sam-accent hover:underline truncate w-full"
+              >
+                {h.plainText || "Seção"}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 6. BOTÃO DE AÇÃO RÁPIDA
+export function AutomationButtonRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const { runAutomationButton, updateBlock } = useWorkspaceStore();
+  const [editing, setEditing] = useState(false);
+  const [justRan, setJustRan] = useState(false);
+
+  return (
+    <div className="my-1.5 inline-flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            runAutomationButton(block.id);
+            setJustRan(true);
+            setTimeout(() => setJustRan(false), 1400);
+          }}
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sam-md bg-sam-accent text-white text-xs font-semibold shadow-xs hover:bg-sam-accent-hover transition-all"
+        >
+          <Play className="w-3.5 h-3.5 fill-current" />
+          <span>{block.props.buttonLabel || "Inserir modelo rápido"}</span>
+          {justRan && <Check className="w-3.5 h-3.5" />}
+        </button>
+        {!readOnly && (
+          <button
+            type="button"
+            onClick={() => setEditing((v) => !v)}
+            className="text-[11px] text-sam-ink-muted hover:text-sam-ink-primary"
+          >
+            Renomear
+          </button>
+        )}
+      </div>
+
+      {editing && !readOnly && (
+        <div className="p-2 rounded-sam-md bg-sam-surface border border-sam-border flex items-center gap-2 text-xs">
+          <input
+            type="text"
+            value={block.props.buttonLabel || ""}
+            onChange={(e) =>
+              updateBlock(block.id, { props: { buttonLabel: e.target.value } })
+            }
+            className="bg-sam-elevated border border-sam-border rounded px-2 py-1 text-xs"
+          />
+          <button
+            type="button"
+            onClick={() => setEditing(false)}
+            className="px-2 py-1 rounded bg-sam-accent text-white text-xs"
+          >
+            Salvar
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// 7. MÍDIA E INCORPORAÇÃO (IMAGEM, PDF INCORPORADO, ÁUDIO, VÍDEO, LINKS EXTERNOS)
+export function MediaAndEmbedBlockRenderer({
+  block,
+  readOnly,
+}: {
+  block: SamBlock;
+  readOnly: boolean;
+}) {
+  const { updateBlock, pages, openPageInTab } = useWorkspaceStore();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [urlInput, setUrlInput] = useState(block.props.url || "");
+
+  if (block.type === "SUBPAGE") {
+    const sub = pages.find((p) => p.id === block.targetPageId);
+    return (
+      <button
+        type="button"
+        onClick={() => sub && openPageInTab(sub.id)}
+        className="my-1 w-full text-left px-3 py-2 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border flex items-center justify-between transition-colors"
+      >
+        <span className="flex items-center gap-2 text-sm font-medium text-sam-ink-primary">
+          <span>{sub?.iconValue || "📝"}</span>
+          <span className="underline decoration-sam-borderStrong underline-offset-4">
+            {sub?.title || "Subnota"}
+          </span>
+        </span>
+        <ExternalLink className="w-3.5 h-3.5 text-sam-ink-muted" />
+      </button>
+    );
+  }
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch("/api/import-export", {
+      method: "POST",
+      body: form,
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        url: string;
+        fileName: string;
+        sizeBytes: number;
+        mimeType: string;
+      };
+      updateBlock(block.id, {
+        plainText: data.fileName,
+        props: {
+          url: data.url,
+          fileName: data.fileName,
+          fileSizeBytes: data.sizeBytes,
+          mimeType: data.mimeType,
+          widthPercent: 85,
+        },
+      });
+    }
+  };
+
+  const friendlyLabels: Record<string, { title: string; accept?: string; icon: React.ReactNode }> = {
+    IMAGE: {
+      title: "Inserir Imagem ou Foto",
+      accept: "image/*",
+      icon: <ImageIcon className="w-4 h-4 text-emerald-500" />,
+    },
+    PDF_EMBED: {
+      title: "Inserir Documento PDF",
+      accept: "application/pdf,.pdf",
+      icon: <FileText className="w-4 h-4 text-rose-500" />,
+    },
+    VIDEO: {
+      title: "Inserir Vídeo",
+      accept: "video/*",
+      icon: <Video className="w-4 h-4 text-amber-500" />,
+    },
+    AUDIO: {
+      title: "Inserir Áudio ou Gravação",
+      accept: "audio/*",
+      icon: <Music className="w-4 h-4 text-violet-500" />,
+    },
+    FILE_ATTACHMENT: {
+      title: "Anexar Arquivo",
+      icon: <Paperclip className="w-4 h-4 text-sam-accent" />,
+    },
+    WEB_BOOKMARK: {
+      title: "Salvar Link Externo",
+      icon: <Bookmark className="w-4 h-4 text-sam-accent" />,
+    },
+    EMBED: {
+      title: "Incorporar Conteúdo da Web",
+      icon: <Globe className="w-4 h-4 text-sam-accent" />,
+    },
+  };
+
+  if (!block.props.url) {
+    const meta = friendlyLabels[block.type] ?? friendlyLabels.FILE_ATTACHMENT;
+    return (
+      <div className="my-2 p-3.5 rounded-sam-md bg-sam-surface border border-dashed border-sam-borderStrong space-y-2.5 text-xs">
+        <div className="flex items-center gap-2 font-medium text-sam-ink-primary">
+          {meta.icon}
+          <span>{meta.title}</span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {block.type !== "WEB_BOOKMARK" && block.type !== "EMBED" && (
+            <>
+              <button
+                type="button"
+                disabled={readOnly}
+                onClick={() => fileRef.current?.click()}
+                className="px-3 py-1.5 rounded-sam-sm bg-sam-accent text-white font-medium flex items-center gap-1.5 hover:bg-sam-accent-hover"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Escolher do computador
+              </button>
+              <input
+                ref={fileRef}
+                type="file"
+                accept={meta.accept}
+                className="hidden"
+                onChange={handleUpload}
+              />
+            </>
+          )}
+          <input
+            type="url"
+            value={urlInput}
+            onChange={(e) => setUrlInput(e.target.value)}
+            placeholder="Ou cole um link da internet (https://...)..."
+            className="flex-1 min-w-[200px] bg-sam-elevated border border-sam-border rounded-sam-sm px-2.5 py-1.5 text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+          />
+          <button
+            type="button"
+            onClick={() => {
+              if (!urlInput.trim()) return;
+              let host = urlInput;
+              try {
+                host = new URL(urlInput).hostname;
+              } catch {
+                host = urlInput;
+              }
+              updateBlock(block.id, {
+                plainText: urlInput.trim(),
+                props: {
+                  url: urlInput.trim(),
+                  fileName: urlInput.split("/").pop() || "Documento",
+                  bookmarkTitle: host,
+                  bookmarkDescription: urlInput.trim(),
+                  bookmarkSiteName: host,
+                  widthPercent: 85,
+                },
+              });
+            }}
+            className="px-3 py-1.5 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent font-medium text-sam-ink-primary"
+          >
+            Inserir
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Visualizador Incorporado de PDF
+  if (block.type === "PDF_EMBED") {
+    return (
+      <div className="my-2.5 rounded-sam-lg overflow-hidden border border-sam-border bg-sam-surface">
+        <div className="px-3 py-2 bg-sam-elevated border-b border-sam-border flex items-center justify-between text-xs">
+          <span className="flex items-center gap-2 font-medium text-sam-ink-primary truncate">
+            <FileText className="w-4 h-4 text-rose-500 shrink-0" />
+            <span className="truncate">
+              {block.props.fileName || "Documento PDF"}
+            </span>
+          </span>
+          <a
+            href={block.props.url}
+            target="_blank"
+            rel="noreferrer"
+            className="text-sam-accent hover:underline flex items-center gap-1 shrink-0"
+          >
+            <span>Abrir em tela cheia</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+        <iframe
+          src={block.props.url}
+          title={block.props.fileName || "PDF"}
+          className="w-full h-[460px] border-0 bg-white"
+        />
+      </div>
+    );
+  }
+
+  if (block.type === "IMAGE") {
+    const widthPct = block.props.widthPercent ?? 85;
+    return (
+      <figure className="my-2 space-y-1.5">
+        <div
+          style={{ width: `${widthPct}%` }}
+          className="relative group rounded-sam-md overflow-hidden border border-sam-border bg-sam-surface"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={block.props.url}
+            alt={block.props.caption || "Imagem"}
+            className="w-full h-auto block"
+          />
+          {!readOnly && (
+            <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 bg-black/75 text-white px-2 py-1 rounded flex items-center gap-2 text-[10px]">
+              <span>Tamanho: {widthPct}%</span>
+              <input
+                type="range"
+                min={25}
+                max={100}
+                value={widthPct}
+                onChange={(e) =>
+                  updateBlock(block.id, {
+                    props: { widthPercent: Number(e.target.value) },
+                  })
+                }
+                className="w-20 accent-indigo-400"
+              />
+            </div>
+          )}
+        </div>
+        <input
+          type="text"
+          readOnly={readOnly}
+          value={block.props.caption ?? ""}
+          onChange={(e) =>
+            updateBlock(block.id, { props: { caption: e.target.value } })
+          }
+          placeholder="Escreva uma legenda opcional..."
+          className="w-full bg-transparent text-xs text-sam-ink-muted focus:outline-none"
+        />
+      </figure>
+    );
+  }
+
+  if (block.type === "VIDEO") {
+    return (
+      <div className="my-2 rounded-sam-md overflow-hidden border border-sam-border bg-black">
+        <video src={block.props.url} controls className="w-full max-h-[420px]" />
+      </div>
+    );
+  }
+
+  if (block.type === "AUDIO") {
+    return (
+      <div className="my-2 p-3 rounded-sam-md bg-sam-surface border border-sam-border">
+        <audio src={block.props.url} controls className="w-full" />
+      </div>
+    );
+  }
+
+  if (block.type === "FILE_ATTACHMENT") {
+    return (
+      <a
+        href={block.props.url}
+        target="_blank"
+        rel="noreferrer"
+        className="my-1.5 flex items-center justify-between px-3 py-2.5 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border text-xs"
+      >
+        <span className="flex items-center gap-2 font-medium text-sam-ink-primary">
+          <Paperclip className="w-4 h-4 text-sam-accent" />
+          <span>{block.props.fileName || block.props.url}</span>
+        </span>
+        <span className="text-[11px] text-sam-ink-muted">Abrir arquivo</span>
+      </a>
+    );
+  }
+
+  if (block.type === "WEB_BOOKMARK") {
+    return (
+      <a
+        href={block.props.url}
+        target="_blank"
+        rel="noreferrer"
+        className="my-1.5 block p-3 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border transition-colors"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="text-xs font-semibold text-sam-ink-primary truncate">
+              {block.props.bookmarkTitle || block.props.url}
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] text-sam-accent">
+              <Globe className="w-3 h-3" />
+              <span className="truncate">{block.props.url}</span>
+            </div>
+          </div>
+          <ExternalLink className="w-4 h-4 text-sam-ink-muted shrink-0" />
+        </div>
+      </a>
+    );
+  }
+
+  return (
+    <div className="my-2 rounded-sam-md overflow-hidden border border-sam-border bg-sam-surface">
+      <iframe
+        src={block.props.url}
+        title={block.props.caption || "Conteúdo incorporado"}
+        className="w-full h-80 border-0"
+        sandbox="allow-scripts allow-same-origin allow-popups"
+      />
+    </div>
+  );
+}

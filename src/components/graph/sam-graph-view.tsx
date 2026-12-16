@@ -1,0 +1,409 @@
+"use client";
+
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Hash, Network, Search, X } from "lucide-react";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+import { buildNoteGraphData } from "@/lib/import-export/converters";
+import { cn } from "@/lib/utils/cn";
+
+interface SimNode {
+  id: string;
+  title: string;
+  icon: string;
+  kind: string;
+  degree: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+}
+
+export function SamGraphView({
+  mode = "GLOBAL",
+  focusPageId = null,
+  onCloseLocal,
+}: {
+  mode?: "GLOBAL" | "LOCAL";
+  focusPageId?: string | null;
+  onCloseLocal?: () => void;
+}) {
+  const { pages, blocks, activePageId, openPageInTab } = useWorkspaceStore();
+
+  const [graphMode, setGraphMode] = useState<"GLOBAL" | "LOCAL">(mode);
+  const [tagFilter, setTagFilter] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [simNodes, setSimNodes] = useState<SimNode[]>([]);
+  const draggingIdRef = useRef<string | null>(null);
+
+  const effectiveFocusId =
+    graphMode === "LOCAL" ? (focusPageId ?? activePageId) : null;
+
+  const allTags = useMemo(() => {
+    const s = new Set<string>();
+    pages
+      .filter((p) => !p.isInTrash && p.kind !== "FOLDER")
+      .forEach((p) => (p.tags ?? []).forEach((t) => s.add(t)));
+    return Array.from(s);
+  }, [pages]);
+
+  const { nodes: rawNodes, edges } = useMemo(
+    () =>
+      buildNoteGraphData({
+        pages,
+        blocks,
+        focusPageId: effectiveFocusId,
+        tagFilter,
+      }),
+    [blocks, effectiveFocusId, pages, tagFilter]
+  );
+
+  // Simulação Física Force-Directed Suave
+  useEffect(() => {
+    const width = mode === "LOCAL" ? 320 : 820;
+    const height = mode === "LOCAL" ? 360 : 540;
+    const cx = width / 2;
+    const cy = height / 2;
+
+    const degreeMap = new Map<string, number>();
+    edges.forEach((e) => {
+      degreeMap.set(e.source, (degreeMap.get(e.source) ?? 0) + 1);
+      degreeMap.set(e.target, (degreeMap.get(e.target) ?? 0) + 1);
+    });
+
+    const initial: SimNode[] = rawNodes.map((n, idx) => {
+      const angle = (2 * Math.PI * idx) / Math.max(1, rawNodes.length);
+      const radius =
+        n.id === effectiveFocusId
+          ? 0
+          : Math.min(width, height) * 0.3;
+      return {
+        id: n.id,
+        title: n.title || "Sem título",
+        icon: n.iconValue || "📝",
+        kind: n.kind ?? "NOTE",
+        degree: degreeMap.get(n.id) ?? 0,
+        x: cx + Math.cos(angle) * radius,
+        y: cy + Math.sin(angle) * radius,
+        vx: 0,
+        vy: 0,
+      };
+    });
+
+    // Roda 75 iterações de relaxamento físico imediato para layout limpo e estável
+    const nodesCopy = initial.map((n) => ({ ...n }));
+    const idealDist = mode === "LOCAL" ? 85 : 135;
+
+    for (let iter = 0; iter < 75; iter++) {
+      // Repulsão entre todos os pares
+      for (let i = 0; i < nodesCopy.length; i++) {
+        for (let j = i + 1; j < nodesCopy.length; j++) {
+          const a = nodesCopy[i];
+          const b = nodesCopy[j];
+          let dx = b.x - a.x;
+          let dy = b.y - a.y;
+          const distSq = dx * dx + dy * dy + 0.1;
+          const dist = Math.sqrt(distSq);
+          const force = (idealDist * idealDist * 0.55) / distSq;
+          dx = (dx / dist) * force;
+          dy = (dy / dist) * force;
+          a.vx -= dx;
+          a.vy -= dy;
+          b.vx += dx;
+          b.vy += dy;
+        }
+      }
+
+      // Atração por mola nas conexões
+      for (const e of edges) {
+        const s = nodesCopy.find((n) => n.id === e.source);
+        const t = nodesCopy.find((n) => n.id === e.target);
+        if (!s || !t) continue;
+        const dx = t.x - s.x;
+        const dy = t.y - s.y;
+        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+        const spring = (dist - idealDist) * 0.06;
+        const fx = (dx / dist) * spring;
+        const fy = (dy / dist) * spring;
+        s.vx += fx;
+        s.vy += fy;
+        t.vx -= fx;
+        t.vy -= fy;
+      }
+
+      // Gravidade suave para o centro
+      for (const n of nodesCopy) {
+        if (n.id === effectiveFocusId) {
+          n.x = cx;
+          n.y = cy;
+          continue;
+        }
+        n.vx += (cx - n.x) * 0.018;
+        n.vy += (cy - n.y) * 0.018;
+        n.x = Math.max(48, Math.min(width - 48, n.x + n.vx * 0.45));
+        n.y = Math.max(42, Math.min(height - 42, n.y + n.vy * 0.45));
+        n.vx *= 0.6;
+        n.vy *= 0.6;
+      }
+    }
+
+    setSimNodes(nodesCopy);
+  }, [edges, effectiveFocusId, mode, rawNodes]);
+
+  const neighborIds = useMemo(() => {
+    if (!hoveredId) return new Set<string>();
+    const set = new Set<string>([hoveredId]);
+    for (const e of edges) {
+      if (e.source === hoveredId) set.add(e.target);
+      if (e.target === hoveredId) set.add(e.source);
+    }
+    return set;
+  }, [edges, hoveredId]);
+
+  const width = mode === "LOCAL" ? 320 : 820;
+  const height = mode === "LOCAL" ? 360 : 540;
+
+  const startNodeDrag = (nodeId: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    draggingIdRef.current = nodeId;
+    const svg = (e.currentTarget as SVGElement).ownerSVGElement;
+    if (!svg) return;
+
+    let moved = false;
+    const onMove = (ev: MouseEvent) => {
+      moved = true;
+      const rect = svg.getBoundingClientRect();
+      const scaleX = width / rect.width;
+      const scaleY = height / rect.height;
+      const nx = (ev.clientX - rect.left) * scaleX;
+      const ny = (ev.clientY - rect.top) * scaleY;
+      setSimNodes((prev) =>
+        prev.map((n) => (n.id === nodeId ? { ...n, x: nx, y: ny } : n))
+      );
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      if (!moved) {
+        openPageInTab(nodeId, { inNewTab: false });
+      }
+      draggingIdRef.current = null;
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
+
+  const isolatedCount = simNodes.filter((n) => n.degree === 0).length;
+
+  return (
+    <div
+      className={cn(
+        "flex flex-col bg-sam-canvas overflow-hidden",
+        mode === "LOCAL"
+          ? "w-full h-full bg-sam-surface"
+          : "w-full h-full min-h-[calc(100vh-5.5rem)] p-4 md:p-6"
+      )}
+    >
+      {/* Barra de Controles do Grafo */}
+      <div className="px-3 py-2.5 border-b border-sam-border flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <Network className="w-4 h-4 text-sam-accent" />
+          <span className="font-semibold text-sam-ink-primary">
+            {mode === "LOCAL"
+              ? "Grafo Local da Nota"
+              : "Mapa de Conexões do Cofre"}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {mode !== "LOCAL" && (
+            <>
+              <div className="flex items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setGraphMode("GLOBAL")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-xs text-[11px] font-medium",
+                    graphMode === "GLOBAL"
+                      ? "bg-sam-accent text-white"
+                      : "text-sam-ink-secondary"
+                  )}
+                >
+                  Grafo Global
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGraphMode("LOCAL")}
+                  className={cn(
+                    "px-2.5 py-1 rounded-xs text-[11px] font-medium",
+                    graphMode === "LOCAL"
+                      ? "bg-sam-accent text-white"
+                      : "text-sam-ink-secondary"
+                  )}
+                >
+                  Grafo Local
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 bg-sam-surface border border-sam-border rounded-sam-sm px-2 py-1">
+                <Search className="w-3 h-3 text-sam-ink-muted" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Destacar nota..."
+                  className="bg-transparent text-xs w-28 focus:outline-none"
+                />
+              </div>
+
+              {allTags.length > 0 && (
+                <div className="flex items-center gap-1 bg-sam-surface border border-sam-border rounded-sam-sm px-2 py-1">
+                  <Hash className="w-3 h-3 text-sam-ink-muted" />
+                  <select
+                    value={tagFilter}
+                    onChange={(e) => setTagFilter(e.target.value)}
+                    className="bg-transparent text-xs focus:outline-none"
+                  >
+                    <option value="">Todas as tags</option>
+                    {allTags.map((t) => (
+                      <option key={t} value={t}>
+                        #{t}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </>
+          )}
+
+          {onCloseLocal && (
+            <button
+              type="button"
+              onClick={onCloseLocal}
+              className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Área Interativa SVG do Mapa em Rede */}
+      <div className="flex-1 relative flex items-center justify-center bg-sam-elevated/40 rounded-b-sam-lg overflow-hidden">
+        <svg
+          viewBox={`0 0 ${width} ${height}`}
+          className="w-full h-full max-h-[640px] select-none"
+        >
+          {/* Linhas de Conexão */}
+          {edges.map((e, idx) => {
+            const s = simNodes.find((n) => n.id === e.source);
+            const t = simNodes.find((n) => n.id === e.target);
+            if (!s || !t) return null;
+            const isActiveEdge =
+              !hoveredId ||
+              e.source === hoveredId ||
+              e.target === hoveredId;
+
+            return (
+              <line
+                key={idx}
+                x1={s.x}
+                y1={s.y}
+                x2={t.x}
+                y2={t.y}
+                stroke={
+                  hoveredId && isActiveEdge
+                    ? "hsl(var(--sam-accent))"
+                    : "hsl(var(--sam-border-strong))"
+                }
+                strokeWidth={hoveredId && isActiveEdge ? 2.2 : 1.3}
+                strokeOpacity={isActiveEdge ? 0.85 : 0.2}
+              />
+            );
+          })}
+
+          {/* Pontos (Nós das Notas) */}
+          {simNodes.map((node) => {
+            const isCurrent = node.id === activePageId;
+            const isIsolated = node.degree === 0;
+            const matchesSearch =
+              searchQuery.trim().length > 0 &&
+              node.title
+                .toLowerCase()
+                .includes(searchQuery.toLowerCase().trim());
+
+            const dimmed = hoveredId !== null && !neighborIds.has(node.id);
+            const r = Math.min(18, 7 + node.degree * 2.2);
+
+            const fill = isCurrent
+              ? "hsl(var(--sam-accent))"
+              : node.kind === "CANVAS"
+                ? "hsl(var(--sam-ai))"
+                : isIsolated
+                  ? "#94a3b8"
+                  : "#6366f1";
+
+            return (
+              <g
+                key={node.id}
+                transform={`translate(${node.x}, ${node.y})`}
+                onMouseEnter={() => setHoveredId(node.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                onMouseDown={(e) => startNodeDrag(node.id, e)}
+                style={{ opacity: dimmed ? 0.25 : 1 }}
+                className="cursor-pointer transition-opacity"
+              >
+                {(isCurrent || matchesSearch) && (
+                  <circle
+                    r={r + 6}
+                    fill="none"
+                    stroke={matchesSearch ? "#f59e0b" : "hsl(var(--sam-accent))"}
+                    strokeWidth={2}
+                    strokeDasharray="3 2"
+                  />
+                )}
+                <circle
+                  r={r}
+                  fill={fill}
+                  stroke="hsl(var(--sam-elevated))"
+                  strokeWidth={2}
+                />
+                <text
+                  y={r + 13}
+                  textAnchor="middle"
+                  className="fill-sam-ink-primary text-[10px] font-medium pointer-events-none"
+                >
+                  {node.icon}{" "}
+                  {node.title.length > 22
+                    ? `${node.title.slice(0, 20)}…`
+                    : node.title}
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+
+        {/* Legenda Amigável no Rodapé do Grafo */}
+        <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-sam-elevated/90 border border-sam-border text-[11px] text-sam-ink-muted">
+          <div className="flex items-center gap-3">
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-accent" /> Nota
+              conectada
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-ai" /> Quadro
+              Branco
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> Isolada
+              ({isolatedCount})
+            </span>
+          </div>
+          <span>Clique em um ponto para abrir · Arraste para organizar</span>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,250 @@
+"use client";
+
+import React, { useState } from "react";
+import katex from "katex";
+import {
+  Bold,
+  Code,
+  Highlighter,
+  Italic,
+  Link2,
+  MessageSquarePlus,
+  Palette,
+  Sigma,
+  Sparkles,
+  Strikethrough,
+  Underline,
+} from "lucide-react";
+import { useWorkspaceStore } from "@/stores/workspace-store";
+
+interface FloatingToolbarProps {
+  position: { top: number; left: number } | null;
+  blockId: string | null;
+  pageId: string;
+  selectedText: string;
+  onOpenInlineAi: () => void;
+  onAfterFormat: () => void;
+}
+
+const TEXT_COLORS = [
+  { label: "Padrão", hex: "inherit" },
+  { label: "Cobalto", hex: "#6366f1" },
+  { label: "Veridian", hex: "#14b8a6" },
+  { label: "Esmeralda", hex: "#10b981" },
+  { label: "Âmbar", hex: "#f59e0b" },
+  { label: "Carmesim", hex: "#ef4444" },
+  { label: "Violeta", hex: "#a855f7" },
+];
+
+const BG_COLORS = [
+  { label: "Sem fundo", hex: "transparent" },
+  { label: "Realce Cobalto", hex: "rgba(99, 102, 241, 0.24)" },
+  { label: "Realce Veridian", hex: "rgba(20, 184, 166, 0.24)" },
+  { label: "Realce Âmbar", hex: "rgba(245, 158, 11, 0.26)" },
+  { label: "Realce Carmesim", hex: "rgba(239, 68, 68, 0.24)" },
+  { label: "Realce Violeta", hex: "rgba(168, 85, 247, 0.24)" },
+];
+
+export function FloatingSelectionToolbar({
+  position,
+  blockId,
+  pageId,
+  selectedText,
+  onOpenInlineAi,
+  onAfterFormat,
+}: FloatingToolbarProps) {
+  const { addCommentThread } = useWorkspaceStore();
+  const [showColorMenu, setShowColorMenu] = useState(false);
+
+  if (!position || !selectedText.trim()) return null;
+
+  const execFormat = (cmd: string, value?: string) => {
+    document.execCommand(cmd, false, value);
+    onAfterFormat();
+  };
+
+  const wrapSelectionWithHtml = (htmlSnippet: string) => {
+    document.execCommand("insertHTML", false, htmlSnippet);
+    onAfterFormat();
+  };
+
+  const handleInlineCode = () => {
+    wrapSelectionWithHtml(
+      `<code class="px-1.5 py-0.5 rounded bg-sam-subtle font-mono text-[0.9em] text-sam-accent">${selectedText}</code>`
+    );
+  };
+
+  const handleInlineEquation = () => {
+    const latex = window.prompt("Equação inline (LaTeX):", selectedText);
+    if (!latex) return;
+    let rendered = latex;
+    try {
+      rendered = katex.renderToString(latex, { throwOnError: false });
+    } catch {
+      rendered = latex;
+    }
+    wrapSelectionWithHtml(
+      `<span class="sam-inline-math px-1 rounded bg-sam-subtle/70 font-serif" data-math="${latex.replace(/"/g, "&quot;")}">${rendered}</span>`
+    );
+  };
+
+  const handleLink = () => {
+    const url = window.prompt("URL do link:", "https://");
+    if (!url) return;
+    execFormat("createLink", url);
+  };
+
+  const handleInlineComment = () => {
+    const commentText = window.prompt(
+      `Comentário sobre "${selectedText.slice(0, 40)}":`
+    );
+    if (!commentText?.trim()) return;
+    const anchorId = `anc_${Date.now()}`;
+    wrapSelectionWithHtml(
+      `<mark class="bg-amber-400/25 border-b-2 border-amber-400 text-inherit px-0.5 rounded-xs" data-comment-anchor="${anchorId}">${selectedText}</mark>`
+    );
+    addCommentThread({
+      pageId,
+      blockId,
+      quotedText: selectedText,
+      inlineAnchorId: anchorId,
+      text: commentText.trim(),
+    });
+  };
+
+  return (
+    <div
+      style={{
+        top: Math.max(12, position.top - 46),
+        left: Math.max(16, position.left),
+      }}
+      onMouseDown={(e) => e.preventDefault()}
+      className="fixed z-50 flex items-center gap-0.5 px-1.5 py-1 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float animate-sam-spring-in"
+    >
+      {/* Botão Assistente IA na Seleção */}
+      <button
+        type="button"
+        onClick={onOpenInlineAi}
+        className="flex items-center gap-1 px-2 py-1 rounded-sam-sm bg-sam-ai-soft text-sam-ai text-xs font-medium hover:opacity-90 mr-1"
+      >
+        <Sparkles className="w-3.5 h-3.5" />
+        IA
+      </button>
+
+      <ToolbarBtn
+        icon={<Bold className="w-3.5 h-3.5" />}
+        title="Negrito (Ctrl+B)"
+        onClick={() => execFormat("bold")}
+      />
+      <ToolbarBtn
+        icon={<Italic className="w-3.5 h-3.5" />}
+        title="Itálico (Ctrl+I)"
+        onClick={() => execFormat("italic")}
+      />
+      <ToolbarBtn
+        icon={<Underline className="w-3.5 h-3.5" />}
+        title="Sublinhado (Ctrl+U)"
+        onClick={() => execFormat("underline")}
+      />
+      <ToolbarBtn
+        icon={<Strikethrough className="w-3.5 h-3.5" />}
+        title="Tachado"
+        onClick={() => execFormat("strikeThrough")}
+      />
+      <ToolbarBtn
+        icon={<Code className="w-3.5 h-3.5" />}
+        title="Código inline"
+        onClick={handleInlineCode}
+      />
+      <ToolbarBtn
+        icon={<Sigma className="w-3.5 h-3.5" />}
+        title="Equação matemática inline (KaTeX)"
+        onClick={handleInlineEquation}
+      />
+
+      <div className="relative">
+        <ToolbarBtn
+          icon={<Palette className="w-3.5 h-3.5" />}
+          title="Cor do texto e realce de fundo"
+          onClick={() => setShowColorMenu((v) => !v)}
+        />
+        {showColorMenu && (
+          <div className="absolute left-0 top-8 w-48 p-2 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float space-y-2 z-50">
+            <div className="text-[10px] font-semibold text-sam-ink-muted uppercase">
+              Cor do Texto
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {TEXT_COLORS.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => {
+                    execFormat("foreColor", c.hex);
+                    setShowColorMenu(false);
+                  }}
+                  style={{ backgroundColor: c.hex === "inherit" ? "#64748b" : c.hex }}
+                  className="w-5 h-5 rounded-full border border-white/20"
+                  title={c.label}
+                />
+              ))}
+            </div>
+            <div className="text-[10px] font-semibold text-sam-ink-muted uppercase flex items-center gap-1 pt-1">
+              <Highlighter className="w-3 h-3" />
+              Cor de Fundo
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {BG_COLORS.map((c) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  onClick={() => {
+                    execFormat("hiliteColor", c.hex);
+                    setShowColorMenu(false);
+                  }}
+                  style={{
+                    backgroundColor:
+                      c.hex === "transparent" ? "transparent" : c.hex,
+                  }}
+                  className="w-5 h-5 rounded border border-sam-borderStrong"
+                  title={c.label}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <ToolbarBtn
+        icon={<Link2 className="w-3.5 h-3.5" />}
+        title="Inserir Link"
+        onClick={handleLink}
+      />
+      <ToolbarBtn
+        icon={<MessageSquarePlus className="w-3.5 h-3.5 text-amber-500" />}
+        title="Comentário inline"
+        onClick={handleInlineComment}
+      />
+    </div>
+  );
+}
+
+function ToolbarBtn({
+  icon,
+  title,
+  onClick,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title}
+      className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary transition-colors"
+    >
+      {icon}
+    </button>
+  );
+}

@@ -1,0 +1,4055 @@
+"use client";
+
+import { create } from "zustand";
+import type {
+  BlockType,
+  CanvasColorKey,
+  CanvasNodeType,
+  DatabaseViewType,
+  PropertyType,
+  SamAiChatMessage,
+  SamAiConversationSession,
+  SamAiToolProposal,
+  SamBlock,
+  SamBlockPropsBag,
+  SamCanvasBoardData,
+  SamCanvasEdge,
+  SamCanvasNode,
+  SamCellValue,
+  SamCommentThread,
+  SamDatabase,
+  SamDatabaseProperty,
+  SamDatabaseView,
+  SamMultiVaultStorage,
+  SamOpenTab,
+  SamPage,
+  SamPageVersion,
+  SamSavedWindowLayout,
+  SamVaultMeta,
+  SamWorkspacePane,
+  SamWorkspaceSnapshot,
+  SplitDirection,
+  StatusGroup,
+  VaultItemKind,
+} from "@/types/workspace";
+import type { SamColorToken } from "@/types/blocks";
+import {
+  createBlankVaultSnapshot,
+  createInitialMultiVaultStorage,
+} from "@/lib/db/seed-snapshot";
+import { generateId, stripHtmlToText } from "@/lib/utils/cn";
+import { rankBetween, rankSequence } from "@/lib/utils/fractional";
+import { createEmptyFilterGroup } from "@/lib/database-engine/filters/query-engine";
+import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
+import { samYjsCollab } from "@/lib/collab/yjs-sync";
+import { buildWikiHyperlinkHtml } from "@/lib/utils/wiki-links";
+import { samFetch } from "@/lib/firebase/client";
+
+export interface WorkspaceUiState {
+  hydrated: boolean;
+  savingState: "idle" | "saving" | "saved";
+  theme: "light" | "dark";
+
+  // Cofres (Vaults) Isolados
+  activeVaultId: string;
+  vaultsMeta: SamVaultMeta[];
+  vaultSnapshots: Record<string, SamWorkspaceSnapshot>;
+
+  // Navegação por Abas, Painéis Divididos & Layouts
+  splitDirection: SplitDirection;
+  splitRatio: number;
+  panes: SamWorkspacePane[];
+  focusedPaneId: string;
+  savedLayouts: SamSavedWindowLayout[];
+
+  activePageId: string;
+  activeTagFilter: string | null;
+  isLocalGraphOpen: boolean;
+  sidePeekPageId: string | null;
+  highlightedBlockId: string | null;
+  selectedBlockIds: string[];
+  isSidebarOpen: boolean;
+  isSearchOpen: boolean;
+  isAiPanelOpen: boolean;
+  rightPanelTab: "AI" | "CONNECTIONS" | "LOCAL_GRAPH";
+  isVaultSwitcherOpen: boolean;
+  activeAiConversationId: string;
+  isCommentsOpen: boolean;
+  isVersionHistoryOpen: boolean;
+}
+
+export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiState {
+  hydrateFromServer: () => Promise<void>;
+  persistToServer: () => void;
+
+  // Cofres (Vaults) & Nota Diária
+  switchVault: (vaultId: string) => void;
+  createVault: (params: {
+    name: string;
+    icon?: string;
+    description?: string;
+  }) => string;
+  openExternalDiskFolderAsVault: (params: {
+    folderPath: string;
+    vaultName?: string;
+    icon?: string;
+  }) => Promise<{ ok: boolean; error?: string; notesCount?: number }>;
+  openTodayDailyNote: () => void;
+  setRightPanelTab: (tab: "AI" | "CONNECTIONS" | "LOCAL_GRAPH") => void;
+  setVaultSwitcherOpen: (open: boolean) => void;
+  deleteVault: (vaultId: string) => void;
+
+  // Abas, Telas Divididas e Layouts Salvos
+  openPageInTab: (
+    pageId: string,
+    opts?: {
+      inNewTab?: boolean;
+      paneId?: string;
+      highlightBlockId?: string | null;
+    }
+  ) => void;
+  openGlobalGraphInTab: (inNewTab?: boolean) => void;
+  activateTab: (paneId: string, tabId: string) => void;
+  closeTab: (paneId: string, tabId: string) => void;
+  togglePinTab: (paneId: string, tabId: string) => void;
+  setFocusedPane: (paneId: string) => void;
+  setSplitDirection: (dir: SplitDirection) => void;
+  setSplitRatio: (ratio: number) => void;
+  saveCurrentWindowLayout: (name: string) => void;
+  loadSavedWindowLayout: (layoutId: string) => void;
+  deleteSavedWindowLayout: (layoutId: string) => void;
+
+  // UI Geral
+  setTheme: (theme: "light" | "dark") => void;
+  toggleTheme: () => void;
+  navigateToPage: (
+    pageId: string,
+    highlightBlockId?: string | null,
+    inNewTab?: boolean
+  ) => void;
+  setActiveTagFilter: (tag: string | null) => void;
+  setLocalGraphOpen: (open: boolean) => void;
+  setSidePeekPageId: (pageId: string | null) => void;
+  setSelectedBlockIds: (ids: string[]) => void;
+  toggleBlockSelection: (blockId: string) => void;
+  setSidebarOpen: (open: boolean) => void;
+  setSearchOpen: (open: boolean) => void;
+  setAiPanelOpen: (open: boolean) => void;
+  setActiveAiConversationId: (id: string) => void;
+  setCommentsOpen: (open: boolean) => void;
+  setVersionHistoryOpen: (open: boolean) => void;
+
+  // Pastas, Notas, Apelidos (Aliases), Tags (#tag) e Menções Não Vinculadas
+  createFolder: (title?: string, parentFolderId?: string | null) => SamPage;
+  createCanvasPage: (title?: string, parentFolderId?: string | null) => SamPage;
+  createPage: (opts?: {
+    title?: string;
+    kind?: VaultItemKind;
+    parentPageId?: string | null;
+    teamspaceId?: string | null;
+    visibility?: SamPage["visibility"];
+    parentDatabaseId?: string | null;
+    parentItemPageId?: string | null;
+    templatePageId?: string | null;
+    initialCells?: Record<string, SamCellValue>;
+    tags?: string[];
+    aliases?: string[];
+    navigate?: boolean;
+  }) => SamPage;
+  updatePage: (pageId: string, patch: Partial<SamPage>) => void;
+  moveSidebarItem: (
+    itemId: string,
+    newParentPageId: string | null,
+    beforeSiblingId?: string | null
+  ) => boolean;
+  addPageAlias: (pageId: string, alias: string) => void;
+  removePageAlias: (pageId: string, alias: string) => void;
+  addPageTag: (pageId: string, tag: string) => void;
+  removePageTag: (pageId: string, tag: string) => void;
+  linkUnlinkedMention: (
+    sourceBlockId: string,
+    targetPageId: string,
+    matchedTerm: string
+  ) => void;
+  duplicatePage: (pageId: string) => SamPage | null;
+  movePageToTrash: (pageId: string) => void;
+  restorePageFromTrash: (pageId: string) => void;
+  permanentlyDeletePage: (pageId: string) => void;
+  emptyTrash: () => void;
+  createPageVersion: (
+    pageId: string,
+    reason?: SamPageVersion["reason"]
+  ) => void;
+  restorePageVersion: (pageId: string, versionId: string) => void;
+  importBlocksIntoNewPage: (
+    title: string,
+    blocks: SamBlock[],
+    parentPageId?: string | null
+  ) => SamPage;
+  replacePageBlocksWithParsed: (pageId: string, newBlocks: SamBlock[]) => void;
+
+  // Canvas (Quadro Branco Infinito)
+  addCanvasNode: (
+    canvasPageId: string,
+    partial: {
+      type: CanvasNodeType;
+      x?: number;
+      y?: number;
+      title?: string;
+      text?: string;
+      linkedPageId?: string | null;
+      url?: string;
+      color?: CanvasColorKey;
+    }
+  ) => SamCanvasNode;
+  updateCanvasNode: (
+    canvasPageId: string,
+    nodeId: string,
+    patch: Partial<SamCanvasNode>
+  ) => void;
+  deleteCanvasNode: (canvasPageId: string, nodeId: string) => void;
+  addCanvasEdge: (
+    canvasPageId: string,
+    fromNodeId: string,
+    toNodeId: string,
+    color?: CanvasColorKey,
+    label?: string
+  ) => void;
+  updateCanvasEdge: (
+    canvasPageId: string,
+    edgeId: string,
+    patch: Partial<SamCanvasEdge>
+  ) => void;
+  deleteCanvasEdge: (canvasPageId: string, edgeId: string) => void;
+
+  // Blocos & Formatação
+  addBlock: (
+    pageId: string,
+    afterBlockId: string | null,
+    type?: BlockType,
+    initialProps?: SamBlockPropsBag,
+    parentBlockId?: string | null,
+    initialHtml?: string
+  ) => SamBlock;
+  updateBlock: (
+    blockId: string,
+    patch: Partial<Pick<SamBlock, "html" | "plainText" | "type" | "props">>
+  ) => void;
+  applyRemoteYjsBlocks: (pageId: string, remoteBlocks: SamBlock[]) => void;
+  deleteBlocks: (blockIds: string[]) => void;
+  duplicateBlock: (blockId: string) => void;
+  moveOrColumnizeBlock: (
+    draggedId: string,
+    targetId: string,
+    zone: "before" | "after" | "left" | "right"
+  ) => void;
+  resizeAdjacentColumns: (
+    leftColumnId: string,
+    rightColumnId: string,
+    leftRatio: number,
+    rightRatio: number
+  ) => void;
+  convertToSyncedBlock: (blockId: string) => string | null;
+  insertSyncedBlockReference: (
+    pageId: string,
+    containerId: string,
+    afterBlockId?: string | null
+  ) => void;
+  updateSyncedContainerItem: (
+    containerId: string,
+    itemId: string,
+    html: string
+  ) => void;
+  addSyncedContainerItem: (containerId: string) => void;
+  runAutomationButton: (blockId: string) => void;
+
+  // Comentários & Lembretes
+  addCommentThread: (params: {
+    pageId: string;
+    blockId?: string | null;
+    quotedText?: string | null;
+    inlineAnchorId?: string | null;
+    text: string;
+  }) => string;
+  replyToCommentThread: (threadId: string, text: string) => void;
+  toggleResolveCommentThread: (threadId: string) => void;
+  toggleCommentReaction: (
+    threadId: string,
+    messageId: string,
+    emoji: string
+  ) => void;
+  addReminder: (params: {
+    pageId: string;
+    blockId?: string | null;
+    remindAt: string;
+    label: string;
+  }) => void;
+
+  // Coleções & Visualizações (Tabela, Kanban, Calendário, Timeline, Lista, Galeria e Gráficos)
+  createDatabase: (params: {
+    hostPageId?: string;
+    displayMode: "INLINE" | "FULL_PAGE";
+    name?: string;
+    afterBlockId?: string | null;
+  }) => SamDatabase;
+  createLinkedDatabaseBlock: (params: {
+    hostPageId: string;
+    sourceDatabaseId: string;
+    viewType?: DatabaseViewType;
+    afterBlockId?: string | null;
+  }) => void;
+  addDatabaseProperty: (params: {
+    databaseId: string;
+    name: string;
+    type: PropertyType;
+    relationTargetDatabaseId?: string | null;
+    bidirectional?: boolean;
+  }) => SamDatabaseProperty;
+  updateDatabaseProperty: (
+    propertyId: string,
+    patch: Partial<SamDatabaseProperty>
+  ) => void;
+  deleteDatabaseProperty: (propertyId: string) => void;
+  addPropertyOption: (
+    propertyId: string,
+    name: string,
+    color?: SamColorToken,
+    statusGroup?: StatusGroup
+  ) => string;
+  updateCellValue: (
+    pageId: string,
+    propertyId: string,
+    patch: Partial<SamCellValue>
+  ) => void;
+  addDatabaseView: (
+    databaseId: string,
+    type: DatabaseViewType,
+    name?: string
+  ) => SamDatabaseView;
+  updateDatabaseView: (
+    viewId: string,
+    patch: Partial<SamDatabaseView>
+  ) => void;
+  deleteDatabaseView: (viewId: string) => void;
+  runAiAutofillProperty: (
+    databaseId: string,
+    propertyId: string,
+    onlyPageId?: string
+  ) => Promise<void>;
+
+  // Assistente de IA
+  reindexPageForRag: (pageId: string) => void;
+  createAiConversation: (
+    scopeType?: SamAiConversationSession["scopeType"],
+    scopePageId?: string | null,
+    scopeDatabaseId?: string | null
+  ) => string;
+  updateAiConversationScope: (
+    conversationId: string,
+    scopeType: SamAiConversationSession["scopeType"],
+    scopePageId?: string | null,
+    scopeDatabaseId?: string | null
+  ) => void;
+  appendAiChatMessage: (
+    conversationId: string,
+    message: SamAiChatMessage
+  ) => void;
+  confirmAiToolProposal: (
+    conversationId: string,
+    messageId: string,
+    proposalId: string
+  ) => void;
+  undoAiToolProposal: (
+    conversationId: string,
+    messageId: string,
+    proposalId: string
+  ) => void;
+  rejectAiToolProposal: (
+    conversationId: string,
+    messageId: string,
+    proposalId: string
+  ) => void;
+  setAiMessageFeedback: (
+    conversationId: string,
+    messageId: string,
+    feedback: "UP" | "DOWN" | null
+  ) => void;
+  deleteAiConversation: (conversationId: string) => void;
+}
+
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+const initialMulti = createInitialMultiVaultStorage();
+const initialSnap =
+  initialMulti.vaultSnapshots[initialMulti.activeVaultId] ??
+  Object.values(initialMulti.vaultSnapshots)[0];
+
+function extractSnapshotFromStore(state: SamWorkspaceStore): SamWorkspaceSnapshot {
+  return {
+    schemaVersion: 2,
+    workspace: state.workspace,
+    currentUserId: state.currentUserId,
+    users: state.users,
+    teamspaces: state.teamspaces,
+    pages: state.pages,
+    blocks: state.blocks,
+    syncedContainers: state.syncedContainers,
+    databases: state.databases,
+    properties: state.properties,
+    cellValues: state.cellValues,
+    views: state.views,
+    canvases: state.canvases ?? {},
+    windowState: {
+      splitDirection: state.splitDirection,
+      splitRatio: state.splitRatio,
+      panes: state.panes,
+      focusedPaneId: state.focusedPaneId,
+      savedLayouts: state.savedLayouts,
+    },
+    comments: state.comments,
+    versions: state.versions,
+    reminders: state.reminders,
+    ragChunks: state.ragChunks,
+    aiConversations: state.aiConversations,
+  };
+}
+
+function deriveActivePageFromPanes(
+  panes: SamWorkspacePane[],
+  focusedPaneId: string,
+  pages: SamPage[]
+): string {
+  const focused = panes.find((p) => p.id === focusedPaneId) ?? panes[0];
+  const activeTab = focused?.tabs.find((t) => t.id === focused.activeTabId);
+  if (activeTab?.kind === "PAGE" && activeTab.pageId) {
+    return activeTab.pageId;
+  }
+  return (
+    pages.find((p) => !p.isInTrash && p.kind !== "FOLDER" && !p.parentDatabaseId)
+      ?.id ??
+    pages[0]?.id ??
+    ""
+  );
+}
+
+function hydrateVaultFields(snap: SamWorkspaceSnapshot) {
+  const defaultPage =
+    snap.pages.find(
+      (p) => !p.isInTrash && p.kind !== "FOLDER" && !p.parentDatabaseId
+    ) ?? snap.pages[0];
+
+  const defaultPanes: SamWorkspacePane[] =
+    snap.windowState?.panes && snap.windowState.panes.length > 0
+      ? snap.windowState.panes
+      : [
+          {
+            id: "pane_primary",
+            activeTabId: `tab_${defaultPage?.id ?? "init"}`,
+            tabs: defaultPage
+              ? [
+                  {
+                    id: `tab_${defaultPage.id}`,
+                    kind: "PAGE",
+                    pageId: defaultPage.id,
+                    title: defaultPage.title,
+                    icon: defaultPage.iconValue ?? "📝",
+                    pinned: true,
+                  },
+                ]
+              : [],
+          },
+        ];
+
+  const focusedPaneId =
+    snap.windowState?.focusedPaneId ?? defaultPanes[0]?.id ?? "pane_primary";
+
+  return {
+    ...snap,
+    canvases: snap.canvases ?? {},
+    splitDirection: snap.windowState?.splitDirection ?? ("NONE" as SplitDirection),
+    splitRatio: snap.windowState?.splitRatio ?? 0.5,
+    panes: defaultPanes,
+    focusedPaneId,
+    savedLayouts: snap.windowState?.savedLayouts ?? [],
+    activePageId: deriveActivePageFromPanes(
+      defaultPanes,
+      focusedPaneId,
+      snap.pages
+    ),
+    activeTagFilter: null,
+    selectedBlockIds: [],
+    sidePeekPageId: null,
+    activeAiConversationId: snap.aiConversations[0]?.id ?? "conv_default",
+  };
+}
+
+export const useWorkspaceStore = create<SamWorkspaceStore>((set, get) => ({
+  ...hydrateVaultFields(initialSnap),
+  hydrated: false,
+  savingState: "idle",
+  theme: "light",
+  activeVaultId: initialMulti.activeVaultId,
+  vaultsMeta: initialMulti.vaultsMeta,
+  vaultSnapshots: initialMulti.vaultSnapshots,
+  isLocalGraphOpen: false,
+  highlightedBlockId: null,
+  isSidebarOpen: true,
+  isSearchOpen: false,
+  isAiPanelOpen: true,
+  rightPanelTab: "AI",
+  isVaultSwitcherOpen: false,
+  isCommentsOpen: false,
+  isVersionHistoryOpen: false,
+
+  hydrateFromServer: async () => {
+    try {
+      const savedTheme =
+        typeof window !== "undefined"
+          ? (window.localStorage.getItem("sam_theme") as "light" | "dark" | null)
+          : null;
+      const chosenTheme = savedTheme ?? "light";
+      set({ theme: chosenTheme });
+      if (typeof document !== "undefined") {
+        document.documentElement.classList.toggle("dark", chosenTheme === "dark");
+      }
+
+      const res = await samFetch("/api/workspaces", { cache: "no-store" });
+      if (res.ok) {
+        const storage = (await res.json()) as SamMultiVaultStorage;
+        if (storage && storage.schemaVersion === 2 && storage.vaultSnapshots) {
+          const activeSnap =
+            storage.vaultSnapshots[storage.activeVaultId] ??
+            Object.values(storage.vaultSnapshots)[0];
+          if (activeSnap) {
+            set({
+              ...hydrateVaultFields(activeSnap),
+              activeVaultId: activeSnap.workspace.id,
+              vaultsMeta: storage.vaultsMeta,
+              vaultSnapshots: storage.vaultSnapshots,
+              hydrated: true,
+            });
+            return;
+          }
+        }
+      }
+    } catch {
+      // Usa cofres locais pré-carregados
+    }
+    set({ hydrated: true });
+  },
+
+  persistToServer: () => {
+    if (typeof window === "undefined") return;
+    set({ savingState: "saving" });
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = setTimeout(async () => {
+      const state = get();
+      const currentSnap = extractSnapshotFromStore(state);
+      const nextSnapshots = {
+        ...state.vaultSnapshots,
+        [state.activeVaultId]: currentSnap,
+      };
+      const payload: SamMultiVaultStorage = {
+        schemaVersion: 2,
+        activeVaultId: state.activeVaultId,
+        vaultsMeta: state.vaultsMeta,
+        vaultSnapshots: nextSnapshots,
+      };
+      set({ vaultSnapshots: nextSnapshots });
+      try {
+        await samFetch("/api/workspaces", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      } catch {
+        // Mantém estado local
+      } finally {
+        set({ savingState: "saved" });
+      }
+    }, 400);
+  },
+
+  // ==========================================================================
+  // COFRES (VAULTS) TOTALMENTE ISOLADOS
+  // ==========================================================================
+  switchVault: (vaultId) => {
+    const state = get();
+    if (vaultId === state.activeVaultId) return;
+    const savedCurrent = extractSnapshotFromStore(state);
+    const updatedMap = {
+      ...state.vaultSnapshots,
+      [state.activeVaultId]: savedCurrent,
+    };
+    const targetSnap = updatedMap[vaultId];
+    if (!targetSnap) return;
+
+    set({
+      ...hydrateVaultFields(targetSnap),
+      activeVaultId: vaultId,
+      vaultSnapshots: updatedMap,
+    });
+    get().persistToServer();
+  },
+
+  createVault: ({ name, icon = "📓", description = "Cofre pessoal isolado" }) => {
+    const state = get();
+    const savedCurrent = extractSnapshotFromStore(state);
+    const newId = generateId("vault");
+    const now = new Date().toISOString();
+
+    const meta: SamVaultMeta = {
+      id: newId,
+      name: name.trim() || "Novo Cofre",
+      icon,
+      description,
+      accentColor: "#5246FF",
+      createdAt: now,
+    };
+
+    const blankSnap = createBlankVaultSnapshot(newId, meta.name, icon);
+    const nextSnapshots = {
+      ...state.vaultSnapshots,
+      [state.activeVaultId]: savedCurrent,
+      [newId]: blankSnap,
+    };
+
+    set({
+      ...hydrateVaultFields(blankSnap),
+      activeVaultId: newId,
+      vaultsMeta: [...state.vaultsMeta, meta],
+      vaultSnapshots: nextSnapshots,
+    });
+    get().persistToServer();
+    return newId;
+  },
+
+  openExternalDiskFolderAsVault: async ({ folderPath, vaultName, icon }) => {
+    try {
+      const res = await samFetch("/api/vaults-fs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ folderPath, vaultName, icon }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        vaultId?: string;
+        notesCount?: number;
+        storage?: SamMultiVaultStorage;
+      };
+      if (!res.ok || !data.storage || !data.vaultId) {
+        return { ok: false, error: data.error || "Falha ao abrir pasta." };
+      }
+      const snap = data.storage.vaultSnapshots[data.vaultId];
+      set({
+        ...hydrateVaultFields(snap),
+        activeVaultId: data.vaultId,
+        vaultsMeta: data.storage.vaultsMeta,
+        vaultSnapshots: data.storage.vaultSnapshots,
+        isVaultSwitcherOpen: false,
+      });
+      return { ok: true, notesCount: data.notesCount };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Erro ao ler pasta.",
+      };
+    }
+  },
+
+  openTodayDailyNote: () => {
+    const state = get();
+    const todayISO = new Date().toISOString().slice(0, 10);
+    const existing = state.pages.find(
+      (p) => !p.isInTrash && p.kind === "NOTE" && p.title === todayISO
+    );
+    if (existing) {
+      get().openPageInTab(existing.id, { inNewTab: true });
+      return;
+    }
+
+    let diaryFolder = state.pages.find(
+      (p) =>
+        !p.isInTrash &&
+        p.kind === "FOLDER" &&
+        p.title.toLowerCase() === "diário"
+    );
+    if (!diaryFolder) {
+      diaryFolder = get().createFolder("Diário", null);
+    }
+
+    const daily = get().createPage({
+      title: todayISO,
+      parentPageId: diaryFolder.id,
+      tags: ["diario"],
+      aliases: [`Nota de ${todayISO}`],
+      navigate: true,
+    });
+    get().updatePage(daily.id, { iconValue: "📅" });
+    const firstBlk = get().blocks.find((b) => b.pageId === daily.id);
+    if (firstBlk) {
+      get().updateBlock(firstBlk.id, {
+        type: "HEADING_2",
+        html: "Anotações do Dia",
+        plainText: "Anotações do Dia",
+      });
+      get().addBlock(
+        daily.id,
+        firstBlk.id,
+        "TASK_ITEM",
+        { checked: false },
+        null,
+        "Prioridade principal de hoje"
+      );
+    }
+  },
+
+  setRightPanelTab: (tab) => {
+    set({ rightPanelTab: tab, isAiPanelOpen: true });
+  },
+
+  setVaultSwitcherOpen: (open) => set({ isVaultSwitcherOpen: open }),
+
+  deleteVault: (vaultId) => {
+    const state = get();
+    if (state.vaultsMeta.length <= 1) return;
+    const remainingMeta = state.vaultsMeta.filter((v) => v.id !== vaultId);
+    const nextSnapshots = { ...state.vaultSnapshots };
+    delete nextSnapshots[vaultId];
+
+    if (state.activeVaultId === vaultId) {
+      const nextActiveId = remainingMeta[0].id;
+      const nextSnap = nextSnapshots[nextActiveId];
+      set({
+        ...hydrateVaultFields(nextSnap),
+        activeVaultId: nextActiveId,
+        vaultsMeta: remainingMeta,
+        vaultSnapshots: nextSnapshots,
+      });
+    } else {
+      set({
+        vaultsMeta: remainingMeta,
+        vaultSnapshots: nextSnapshots,
+      });
+    }
+    get().persistToServer();
+  },
+
+  // ==========================================================================
+  // NAVEGAÇÃO EM ABAS, PAINÉIS DIVIDIDOS & SALVAMENTO DE LAYOUTS
+  // ==========================================================================
+  openPageInTab: (pageId, opts = {}) => {
+    const state = get();
+    const page = state.pages.find((p) => p.id === pageId);
+    if (!page || page.kind === "FOLDER") return;
+
+    const targetPaneId = opts.paneId ?? state.focusedPaneId;
+    const pane =
+      state.panes.find((p) => p.id === targetPaneId) ?? state.panes[0];
+    if (!pane) return;
+
+    const existingTab = pane.tabs.find(
+      (t) => t.kind === "PAGE" && t.pageId === pageId
+    );
+
+    let nextTabs = [...pane.tabs];
+    let nextActiveTabId = pane.activeTabId;
+
+    if (existingTab) {
+      nextActiveTabId = existingTab.id;
+    } else {
+      const currentActiveTab = pane.tabs.find(
+        (t) => t.id === pane.activeTabId
+      );
+      const shouldOpenNew =
+        opts.inNewTab ||
+        !currentActiveTab ||
+        currentActiveTab.pinned ||
+        pane.tabs.length === 0;
+
+      const newTab: SamOpenTab = {
+        id: generateId("tab"),
+        kind: "PAGE",
+        pageId: page.id,
+        title: page.title || "Sem título",
+        icon: page.iconValue ?? "📝",
+        pinned: false,
+      };
+
+      if (shouldOpenNew) {
+        nextTabs.push(newTab);
+        nextActiveTabId = newTab.id;
+      } else {
+        nextTabs = pane.tabs.map((t) =>
+          t.id === currentActiveTab.id ? { ...newTab, id: t.id } : t
+        );
+        nextActiveTabId = currentActiveTab.id;
+      }
+    }
+
+    const nextPanes = state.panes.map((p) =>
+      p.id === pane.id
+        ? { ...p, tabs: nextTabs, activeTabId: nextActiveTabId }
+        : p
+    );
+
+    set({
+      panes: nextPanes,
+      focusedPaneId: pane.id,
+      activePageId: page.id,
+      highlightedBlockId: opts.highlightBlockId ?? null,
+      selectedBlockIds: [],
+      sidePeekPageId: null,
+    });
+
+    if (opts.highlightBlockId && typeof window !== "undefined") {
+      setTimeout(() => {
+        document
+          .getElementById(`block-${opts.highlightBlockId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 140);
+      setTimeout(() => {
+        if (get().highlightedBlockId === opts.highlightBlockId) {
+          set({ highlightedBlockId: null });
+        }
+      }, 3200);
+    }
+
+    get().persistToServer();
+  },
+
+  openGlobalGraphInTab: (inNewTab = true) => {
+    const state = get();
+    const pane =
+      state.panes.find((p) => p.id === state.focusedPaneId) ?? state.panes[0];
+    if (!pane) return;
+
+    const existing = pane.tabs.find((t) => t.kind === "GRAPH_GLOBAL");
+    if (existing) {
+      set({
+        panes: state.panes.map((p) =>
+          p.id === pane.id ? { ...p, activeTabId: existing.id } : p
+        ),
+      });
+      get().persistToServer();
+      return;
+    }
+
+    const newTab: SamOpenTab = {
+      id: generateId("tab"),
+      kind: "GRAPH_GLOBAL",
+      title: "Mapa de Conexões (Grafo)",
+      icon: "🕸️",
+      pinned: false,
+    };
+
+    const nextTabs = inNewTab ? [...pane.tabs, newTab] : [...pane.tabs, newTab];
+    set({
+      panes: state.panes.map((p) =>
+        p.id === pane.id
+          ? { ...p, tabs: nextTabs, activeTabId: newTab.id }
+          : p
+      ),
+    });
+    get().persistToServer();
+  },
+
+  activateTab: (paneId, tabId) => {
+    const state = get();
+    const pane = state.panes.find((p) => p.id === paneId);
+    const tab = pane?.tabs.find((t) => t.id === tabId);
+    if (!pane || !tab) return;
+
+    set({
+      panes: state.panes.map((p) =>
+        p.id === paneId ? { ...p, activeTabId: tabId } : p
+      ),
+      focusedPaneId: paneId,
+      ...(tab.kind === "PAGE" && tab.pageId
+        ? { activePageId: tab.pageId }
+        : {}),
+    });
+    get().persistToServer();
+  },
+
+  closeTab: (paneId, tabId) => {
+    const state = get();
+    const pane = state.panes.find((p) => p.id === paneId);
+    if (!pane) return;
+
+    const targetTab = pane.tabs.find((t) => t.id === tabId);
+    if (targetTab?.pinned) return; // Abas fixadas não fecham sem desafixar
+
+    const remainingTabs = pane.tabs.filter((t) => t.id !== tabId);
+
+    // Se fechou a última aba do painel secundário, encerra a divisão de tela
+    if (remainingTabs.length === 0) {
+      if (state.panes.length > 1) {
+        const otherPanes = state.panes.filter((p) => p.id !== paneId);
+        const primary = otherPanes[0];
+        set({
+          panes: otherPanes,
+          splitDirection: "NONE",
+          focusedPaneId: primary.id,
+          activePageId: deriveActivePageFromPanes(
+            otherPanes,
+            primary.id,
+            state.pages
+          ),
+        });
+        get().persistToServer();
+      }
+      return;
+    }
+
+    const nextActiveId =
+      pane.activeTabId === tabId
+        ? remainingTabs[remainingTabs.length - 1].id
+        : pane.activeTabId;
+
+    const nextPanes = state.panes.map((p) =>
+      p.id === paneId
+        ? { ...p, tabs: remainingTabs, activeTabId: nextActiveId }
+        : p
+    );
+
+    set({
+      panes: nextPanes,
+      activePageId: deriveActivePageFromPanes(
+        nextPanes,
+        state.focusedPaneId,
+        state.pages
+      ),
+    });
+    get().persistToServer();
+  },
+
+  togglePinTab: (paneId, tabId) => {
+    set((state) => ({
+      panes: state.panes.map((p) => {
+        if (p.id !== paneId) return p;
+        const toggled = p.tabs.map((t) =>
+          t.id === tabId ? { ...t, pinned: !t.pinned } : t
+        );
+        // Mantém abas fixadas agrupadas à esquerda
+        const sorted = [
+          ...toggled.filter((t) => t.pinned),
+          ...toggled.filter((t) => !t.pinned),
+        ];
+        return { ...p, tabs: sorted };
+      }),
+    }));
+    get().persistToServer();
+  },
+
+  setFocusedPane: (paneId) => {
+    const state = get();
+    set({
+      focusedPaneId: paneId,
+      activePageId: deriveActivePageFromPanes(
+        state.panes,
+        paneId,
+        state.pages
+      ),
+    });
+  },
+
+  setSplitDirection: (dir) => {
+    const state = get();
+    if (dir === "NONE") {
+      const primary = state.panes[0];
+      set({
+        splitDirection: "NONE",
+        panes: primary ? [primary] : state.panes,
+        focusedPaneId: primary?.id ?? "pane_primary",
+      });
+      get().persistToServer();
+      return;
+    }
+
+    if (state.panes.length >= 2) {
+      set({ splitDirection: dir });
+      get().persistToServer();
+      return;
+    }
+
+    // Cria segundo painel com a nota atual ou com o Mapa de Grafo
+    const fallbackNote =
+      state.pages.find(
+        (p) =>
+          !p.isInTrash &&
+          p.kind !== "FOLDER" &&
+          !p.parentDatabaseId &&
+          p.id !== state.activePageId
+      ) ?? state.pages.find((p) => p.id === state.activePageId);
+
+    const secondTab: SamOpenTab = fallbackNote
+      ? {
+          id: generateId("tab"),
+          kind: "PAGE",
+          pageId: fallbackNote.id,
+          title: fallbackNote.title,
+          icon: fallbackNote.iconValue ?? "📝",
+          pinned: false,
+        }
+      : {
+          id: generateId("tab"),
+          kind: "GRAPH_GLOBAL",
+          title: "Mapa de Conexões",
+          icon: "🕸️",
+          pinned: false,
+        };
+
+    const secondPane: SamWorkspacePane = {
+      id: "pane_secondary",
+      activeTabId: secondTab.id,
+      tabs: [secondTab],
+    };
+
+    set({
+      splitDirection: dir,
+      splitRatio: 0.5,
+      panes: [...state.panes, secondPane],
+      focusedPaneId: "pane_secondary",
+    });
+    get().persistToServer();
+  },
+
+  setSplitRatio: (ratio) => {
+    set({ splitRatio: Math.max(0.22, Math.min(0.78, ratio)) });
+  },
+
+  saveCurrentWindowLayout: (name) => {
+    const state = get();
+    const layout: SamSavedWindowLayout = {
+      id: generateId("layout"),
+      name: name.trim() || `Layout ${state.savedLayouts.length + 1}`,
+      splitDirection: state.splitDirection,
+      splitRatio: state.splitRatio,
+      panes: structuredClone(state.panes),
+      createdAt: new Date().toISOString(),
+    };
+    set({ savedLayouts: [layout, ...state.savedLayouts] });
+    get().persistToServer();
+  },
+
+  loadSavedWindowLayout: (layoutId) => {
+    const state = get();
+    const found = state.savedLayouts.find((l) => l.id === layoutId);
+    if (!found) return;
+    const clonedPanes = structuredClone(found.panes);
+    const focusId = clonedPanes[0]?.id ?? "pane_primary";
+    set({
+      splitDirection: found.splitDirection,
+      splitRatio: found.splitRatio,
+      panes: clonedPanes,
+      focusedPaneId: focusId,
+      activePageId: deriveActivePageFromPanes(clonedPanes, focusId, state.pages),
+    });
+    get().persistToServer();
+  },
+
+  deleteSavedWindowLayout: (layoutId) => {
+    set((s) => ({
+      savedLayouts: s.savedLayouts.filter((l) => l.id !== layoutId),
+    }));
+    get().persistToServer();
+  },
+
+  // ==========================================================================
+  // UI GERAL
+  // ==========================================================================
+  setTheme: (theme) => {
+    set({ theme });
+    if (typeof window !== "undefined") {
+      window.localStorage.setItem("sam_theme", theme);
+      document.documentElement.classList.toggle("dark", theme === "dark");
+    }
+  },
+
+  toggleTheme: () => {
+    const next = get().theme === "dark" ? "light" : "dark";
+    get().setTheme(next);
+  },
+
+  navigateToPage: (pageId, highlightBlockId = null, inNewTab = false) => {
+    get().openPageInTab(pageId, {
+      inNewTab,
+      highlightBlockId,
+    });
+  },
+
+  setActiveTagFilter: (tag) => set({ activeTagFilter: tag }),
+  setLocalGraphOpen: (open) => set({ isLocalGraphOpen: open }),
+  setSidePeekPageId: (pageId) => set({ sidePeekPageId: pageId }),
+  setSelectedBlockIds: (ids) => set({ selectedBlockIds: ids }),
+  toggleBlockSelection: (blockId) => {
+    const curr = get().selectedBlockIds;
+    set({
+      selectedBlockIds: curr.includes(blockId)
+        ? curr.filter((x) => x !== blockId)
+        : [...curr, blockId],
+    });
+  },
+  setSidebarOpen: (open) => set({ isSidebarOpen: open }),
+  setSearchOpen: (open) => set({ isSearchOpen: open }),
+  setAiPanelOpen: (open) => set({ isAiPanelOpen: open }),
+  setActiveAiConversationId: (id) => set({ activeAiConversationId: id }),
+  setCommentsOpen: (open) => set({ isCommentsOpen: open }),
+  setVersionHistoryOpen: (open) => set({ isVersionHistoryOpen: open }),
+
+  // ==========================================================================
+  // PASTAS, NOTAS, QUADROS CANVAS, APELIDOS (ALIASES), TAGS & MENÇÕES
+  // ==========================================================================
+  createFolder: (title = "Nova Pasta", parentFolderId = null) => {
+    return get().createPage({
+      title,
+      kind: "FOLDER",
+      parentPageId: parentFolderId,
+      navigate: false,
+    });
+  },
+
+  createCanvasPage: (title = "Novo Quadro Branco", parentFolderId = null) => {
+    const page = get().createPage({
+      title,
+      kind: "CANVAS",
+      parentPageId: parentFolderId,
+      navigate: false,
+    });
+
+    const n1Id = generateId("cnode");
+    const n2Id = generateId("cnode");
+    const starterCanvas: SamCanvasBoardData = {
+      viewport: { x: 40, y: 40, zoom: 1 },
+      nodes: [
+        {
+          id: n1Id,
+          canvasPageId: page.id,
+          type: "TEXT_CARD",
+          x: 80,
+          y: 90,
+          width: 250,
+          height: 140,
+          color: "cobalt",
+          title: "💡 Ideia Central",
+          text: "Duplo clique ou digite aqui. Arraste cartões, notas, imagens ou PDFs livremente!",
+        },
+        {
+          id: n2Id,
+          canvasPageId: page.id,
+          type: "TEXT_CARD",
+          x: 420,
+          y: 90,
+          width: 250,
+          height: 140,
+          color: "teal",
+          title: "🎯 Próximo Passo",
+          text: "Clique em 'Conectar' em qualquer cartão para ligar ideias com setas coloridas.",
+        },
+      ],
+      edges: [
+        {
+          id: generateId("cedge"),
+          canvasPageId: page.id,
+          fromNodeId: n1Id,
+          toNodeId: n2Id,
+          color: "teal",
+          label: "conecta com",
+        },
+      ],
+    };
+
+    set((s) => ({
+      canvases: { ...(s.canvases ?? {}), [page.id]: starterCanvas },
+    }));
+
+    get().openPageInTab(page.id, { inNewTab: true });
+    get().reindexPageForRag(page.id);
+    get().persistToServer();
+    return page;
+  },
+
+  createPage: (opts = {}) => {
+    const state = get();
+    const now = new Date().toISOString();
+    const id = generateId("note");
+    const kind: VaultItemKind = opts.kind ?? "NOTE";
+
+    const parentPage = opts.parentPageId
+      ? state.pages.find((p) => p.id === opts.parentPageId)
+      : null;
+
+    let ancestryPath = "/";
+    if (opts.parentItemPageId) {
+      const parentItem = state.pages.find((p) => p.id === opts.parentItemPageId);
+      ancestryPath = parentItem
+        ? `${parentItem.ancestryPath}${parentItem.id}/`
+        : "/";
+    } else if (parentPage) {
+      ancestryPath = `${parentPage.ancestryPath}${parentPage.id}/`;
+    } else if (opts.parentDatabaseId) {
+      const db = state.databases.find((d) => d.id === opts.parentDatabaseId);
+      if (db) ancestryPath = `/${db.hostPageId}/`;
+    }
+
+    const siblings = state.pages
+      .filter(
+        (p) =>
+          p.parentPageId === (opts.parentPageId ?? null) &&
+          p.parentDatabaseId === (opts.parentDatabaseId ?? null)
+      )
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
+
+    let autoIdNumber: number | null = null;
+    let updatedDatabases = state.databases;
+    if (opts.parentDatabaseId) {
+      const db = state.databases.find((d) => d.id === opts.parentDatabaseId);
+      if (db) {
+        autoIdNumber = db.autoIdCounter + 1;
+        updatedDatabases = state.databases.map((d) =>
+          d.id === db.id
+            ? { ...d, autoIdCounter: autoIdNumber!, updatedAt: now }
+            : d
+        );
+      }
+    }
+
+    const tpl = opts.templatePageId
+      ? state.pages.find((p) => p.id === opts.templatePageId)
+      : null;
+
+    const defaultIcon =
+      kind === "FOLDER"
+        ? "📁"
+        : kind === "CANVAS"
+          ? "🎨"
+          : kind === "COLLECTION"
+            ? "🗓️"
+            : "📝";
+
+    const newPage: SamPage = {
+      id,
+      workspaceId: state.workspace.id,
+      kind,
+      aliases: opts.aliases ?? [],
+      tags: opts.tags ?? [],
+      teamspaceId:
+        opts.teamspaceId !== undefined
+          ? opts.teamspaceId
+          : parentPage?.teamspaceId ?? null,
+      parentPageId: opts.parentPageId ?? null,
+      parentDatabaseId: opts.parentDatabaseId ?? null,
+      parentItemPageId: opts.parentItemPageId ?? null,
+      ancestryPath,
+      sortOrder: rankBetween(lastRank, null),
+      title:
+        opts.title ??
+        (tpl
+          ? tpl.title.replace(/^Modelo:\s*/i, "")
+          : kind === "FOLDER"
+            ? "Nova Pasta"
+            : "Nova Nota"),
+      visibility: opts.visibility ?? "PRIVATE",
+      iconType: tpl?.iconType ?? "EMOJI",
+      iconValue: tpl?.iconValue ?? defaultIcon,
+      coverType: tpl?.coverType ?? "NONE",
+      coverValue: tpl?.coverValue ?? null,
+      coverPositionY: 50,
+      fontFamily: tpl?.fontFamily ?? "SANS",
+      smallText: tpl?.smallText ?? false,
+      fullWidth: kind === "CANVAS" || kind === "COLLECTION" ? true : (tpl?.fullWidth ?? false),
+      isLocked: false,
+      showBacklinks: kind === "NOTE",
+      showTableOfContents: tpl?.showTableOfContents ?? false,
+      isFavorite: false,
+      isTemplate: false,
+      autoIdNumber,
+      isInTrash: false,
+      ownerId: state.currentUserId,
+      createdById: state.currentUserId,
+      lastEditedById: state.currentUserId,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    let createdBlocks: SamBlock[] = [];
+    if (kind === "NOTE") {
+      if (tpl) {
+        const tplBlocks = state.blocks.filter(
+          (b) => b.pageId === tpl.id && !b.parentBlockId
+        );
+        createdBlocks = tplBlocks.map((tb) => ({
+          ...tb,
+          id: generateId("blk"),
+          pageId: id,
+          createdAt: now,
+          updatedAt: now,
+        }));
+      } else {
+        createdBlocks = [
+          {
+            id: generateId("blk"),
+            pageId: id,
+            parentBlockId: null,
+            type: "PARAGRAPH",
+            sortOrder: rankBetween(null, null),
+            html: "",
+            plainText: "",
+            props: {},
+            createdById: state.currentUserId,
+            lastEditedById: state.currentUserId,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ];
+      }
+    }
+
+    const nextCellValues = { ...state.cellValues };
+    if (opts.initialCells) {
+      nextCellValues[id] = opts.initialCells;
+    }
+
+    set({
+      databases: updatedDatabases,
+      pages: [...state.pages, newPage],
+      blocks: [...state.blocks, ...createdBlocks],
+      cellValues: nextCellValues,
+    });
+
+    if (opts.navigate && kind !== "FOLDER") {
+      get().openPageInTab(id, { inNewTab: true });
+    }
+
+    get().reindexPageForRag(id);
+    get().persistToServer();
+    return newPage;
+  },
+
+  updatePage: (pageId, patch) => {
+    const now = new Date().toISOString();
+    set((state) => ({
+      pages: state.pages.map((p) =>
+        p.id === pageId
+          ? {
+              ...p,
+              ...patch,
+              lastEditedById: state.currentUserId,
+              updatedAt: now,
+            }
+          : p
+      ),
+      // Sincroniza título e ícone nas abas abertas
+      panes: state.panes.map((pane) => ({
+        ...pane,
+        tabs: pane.tabs.map((tab) =>
+          tab.kind === "PAGE" && tab.pageId === pageId
+            ? {
+                ...tab,
+                title: patch.title !== undefined ? patch.title : tab.title,
+                icon:
+                  patch.iconValue !== undefined
+                    ? (patch.iconValue ?? "📝")
+                    : tab.icon,
+              }
+            : tab
+        ),
+      })),
+    }));
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+  },
+
+  moveSidebarItem: (itemId, newParentPageId, beforeSiblingId = null) => {
+    const state = get();
+    const item = state.pages.find((p) => p.id === itemId && !p.isInTrash);
+    if (!item) return false;
+    if (newParentPageId === item.id) return false;
+
+    let targetParent: SamPage | null = null;
+    if (newParentPageId !== null) {
+      targetParent =
+        state.pages.find((p) => p.id === newParentPageId && !p.isInTrash) ??
+        null;
+      if (!targetParent) return false;
+
+      // Impede ciclos (mover uma pasta para dentro de si mesma ou de qualquer subpasta filha)
+      if (targetParent.ancestryPath.includes(`/${item.id}/`)) {
+        return false;
+      }
+      let cursor: SamPage | undefined = targetParent;
+      const visited = new Set<string>();
+      while (cursor && !visited.has(cursor.id)) {
+        if (cursor.id === item.id) return false;
+        visited.add(cursor.id);
+        cursor = cursor.parentPageId
+          ? state.pages.find((x) => x.id === cursor!.parentPageId)
+          : undefined;
+      }
+    }
+
+    const siblings = state.pages
+      .filter(
+        (p) =>
+          !p.isInTrash &&
+          !p.parentDatabaseId &&
+          !p.isTemplate &&
+          p.parentPageId === newParentPageId &&
+          p.id !== item.id
+      )
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+    let newSortOrder: string;
+    if (beforeSiblingId) {
+      const bIdx = siblings.findIndex((s) => s.id === beforeSiblingId);
+      if (bIdx >= 0) {
+        const prevRank = bIdx > 0 ? siblings[bIdx - 1].sortOrder : null;
+        newSortOrder = rankBetween(prevRank, siblings[bIdx].sortOrder);
+      } else {
+        const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
+        newSortOrder = rankBetween(lastRank, null);
+      }
+    } else {
+      const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
+      newSortOrder = rankBetween(lastRank, null);
+    }
+
+    const newAncestryPath = targetParent
+      ? `${targetParent.ancestryPath}${targetParent.id}/`
+      : "/";
+    const oldSubtreePrefix = `${item.ancestryPath}${item.id}/`;
+    const newSubtreePrefix = `${newAncestryPath}${item.id}/`;
+    const now = new Date().toISOString();
+
+    const updatedPages = state.pages.map((p) => {
+      if (p.id === item.id) {
+        return {
+          ...p,
+          parentPageId: newParentPageId,
+          ancestryPath: newAncestryPath,
+          sortOrder: newSortOrder,
+          updatedAt: now,
+        };
+      }
+      if (p.ancestryPath.startsWith(oldSubtreePrefix)) {
+        return {
+          ...p,
+          ancestryPath:
+            newSubtreePrefix + p.ancestryPath.slice(oldSubtreePrefix.length),
+        };
+      }
+      return p;
+    });
+
+    const updatedChunks = state.ragChunks.map((c) => {
+      if (c.pageId === item.id) {
+        return { ...c, ancestryPath: newAncestryPath };
+      }
+      if (c.ancestryPath.startsWith(oldSubtreePrefix)) {
+        return {
+          ...c,
+          ancestryPath:
+            newSubtreePrefix + c.ancestryPath.slice(oldSubtreePrefix.length),
+        };
+      }
+      return c;
+    });
+
+    set({
+      pages: updatedPages,
+      ragChunks: updatedChunks,
+    });
+    get().persistToServer();
+    return true;
+  },
+
+  addPageAlias: (pageId, alias) => {
+    const clean = alias.trim();
+    if (!clean) return;
+    const page = get().pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const existing = page.aliases ?? [];
+    if (existing.some((a) => a.toLowerCase() === clean.toLowerCase())) return;
+    get().updatePage(pageId, { aliases: [...existing, clean] });
+  },
+
+  removePageAlias: (pageId, alias) => {
+    const page = get().pages.find((p) => p.id === pageId);
+    if (!page) return;
+    get().updatePage(pageId, {
+      aliases: (page.aliases ?? []).filter((a) => a !== alias),
+    });
+  },
+
+  addPageTag: (pageId, tag) => {
+    const clean = tag.replace(/^#+/, "").trim().toLowerCase();
+    if (!clean) return;
+    const page = get().pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const existing = page.tags ?? [];
+    if (existing.includes(clean)) return;
+    get().updatePage(pageId, { tags: [...existing, clean] });
+  },
+
+  removePageTag: (pageId, tag) => {
+    const page = get().pages.find((p) => p.id === pageId);
+    if (!page) return;
+    get().updatePage(pageId, {
+      tags: (page.tags ?? []).filter((t) => t !== tag),
+    });
+  },
+
+  linkUnlinkedMention: (sourceBlockId, targetPageId, matchedTerm) => {
+    const state = get();
+    const blk = state.blocks.find((b) => b.id === sourceBlockId);
+    const targetPage = state.pages.find((p) => p.id === targetPageId);
+    if (!blk || !targetPage || !matchedTerm) return;
+
+    const escaped = matchedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(escaped, "i");
+    const chipHtml = buildWikiHyperlinkHtml({
+      pageId: targetPage.id,
+      targetTitle: targetPage.title,
+      displayText: matchedTerm,
+      icon: targetPage.iconValue || "📝",
+    });
+
+    const baseHtml = blk.html || blk.plainText;
+    const nextHtml = baseHtml.replace(regex, chipHtml);
+    get().updateBlock(sourceBlockId, { html: nextHtml });
+  },
+
+  duplicatePage: (pageId) => {
+    const state = get();
+    const orig = state.pages.find((p) => p.id === pageId);
+    if (!orig) return null;
+    const now = new Date().toISOString();
+    const newPageId = generateId("note");
+
+    const copyPage: SamPage = {
+      ...orig,
+      id: newPageId,
+      title: `${orig.title} (Cópia)`,
+      sortOrder: rankBetween(orig.sortOrder, null),
+      isFavorite: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const origBlocks = state.blocks.filter((b) => b.pageId === pageId);
+    const idMap = new Map<string, string>();
+    origBlocks.forEach((b) => idMap.set(b.id, generateId("blk")));
+
+    const clonedBlocks = origBlocks.map((b) => ({
+      ...b,
+      id: idMap.get(b.id)!,
+      pageId: newPageId,
+      parentBlockId: b.parentBlockId
+        ? (idMap.get(b.parentBlockId) ?? null)
+        : null,
+      createdAt: now,
+      updatedAt: now,
+    }));
+
+    const nextCells = { ...state.cellValues };
+    if (state.cellValues[pageId]) {
+      nextCells[newPageId] = structuredClone(state.cellValues[pageId]);
+    }
+
+    const nextCanvases = { ...(state.canvases ?? {}) };
+    if (nextCanvases[pageId]) {
+      nextCanvases[newPageId] = structuredClone(nextCanvases[pageId]);
+    }
+
+    set({
+      pages: [...state.pages, copyPage],
+      blocks: [...state.blocks, ...clonedBlocks],
+      cellValues: nextCells,
+      canvases: nextCanvases,
+    });
+
+    if (copyPage.kind !== "FOLDER") {
+      get().openPageInTab(newPageId, { inNewTab: true });
+    }
+    get().reindexPageForRag(newPageId);
+    get().persistToServer();
+    return copyPage;
+  },
+
+  movePageToTrash: (pageId) => {
+    const state = get();
+    const target = state.pages.find((p) => p.id === pageId);
+    if (!target) return;
+    const now = new Date().toISOString();
+    const batchId = generateId("trash");
+    const subtreePrefix = `${target.ancestryPath}${target.id}/`;
+
+    const affectedIds = new Set(
+      state.pages
+        .filter(
+          (p) => p.id === pageId || p.ancestryPath.startsWith(subtreePrefix)
+        )
+        .map((p) => p.id)
+    );
+
+    const updatedPages = state.pages.map((p) =>
+      affectedIds.has(p.id)
+        ? {
+            ...p,
+            isInTrash: true,
+            trashedAt: now,
+            trashedById: state.currentUserId,
+            trashBatchId: p.isInTrash ? p.trashBatchId : batchId,
+          }
+        : p
+    );
+
+    const fallbackNote = updatedPages.find(
+      (p) => !p.isInTrash && p.kind !== "FOLDER" && !p.parentDatabaseId
+    );
+
+    const cleanedPanes = state.panes.map((pane) => {
+      const kept = pane.tabs.filter(
+        (t) => !(t.kind === "PAGE" && t.pageId && affectedIds.has(t.pageId))
+      );
+      if (kept.length === 0 && fallbackNote) {
+        const fbTab: SamOpenTab = {
+          id: generateId("tab"),
+          kind: "PAGE",
+          pageId: fallbackNote.id,
+          title: fallbackNote.title,
+          icon: fallbackNote.iconValue ?? "📝",
+          pinned: false,
+        };
+        return { ...pane, tabs: [fbTab], activeTabId: fbTab.id };
+      }
+      const nextActive = kept.some((t) => t.id === pane.activeTabId)
+        ? pane.activeTabId
+        : (kept[0]?.id ?? "");
+      return { ...pane, tabs: kept, activeTabId: nextActive };
+    });
+
+    set({
+      pages: updatedPages,
+      panes: cleanedPanes,
+      ragChunks: state.ragChunks.filter((c) => !affectedIds.has(c.pageId)),
+      activePageId: deriveActivePageFromPanes(
+        cleanedPanes,
+        state.focusedPaneId,
+        updatedPages
+      ),
+      sidePeekPageId:
+        state.sidePeekPageId && affectedIds.has(state.sidePeekPageId)
+          ? null
+          : state.sidePeekPageId,
+    });
+    get().persistToServer();
+  },
+
+  restorePageFromTrash: (pageId) => {
+    const state = get();
+    const target = state.pages.find((p) => p.id === pageId);
+    if (!target) return;
+
+    const batchId = target.trashBatchId;
+    const restoredIds: string[] = [];
+
+    const updatedPages = state.pages.map((p) => {
+      if (p.id === pageId || (batchId && p.trashBatchId === batchId)) {
+        restoredIds.push(p.id);
+        const parentExists =
+          !p.parentPageId ||
+          state.pages.some(
+            (x) =>
+              x.id === p.parentPageId &&
+              (!x.isInTrash || x.id === pageId || x.trashBatchId === batchId)
+          );
+        return {
+          ...p,
+          parentPageId: parentExists ? p.parentPageId : null,
+          ancestryPath: parentExists ? p.ancestryPath : "/",
+          isInTrash: false,
+          trashedAt: null,
+          trashedById: null,
+          trashBatchId: null,
+        };
+      }
+      return p;
+    });
+
+    set({ pages: updatedPages });
+    restoredIds.forEach((id) => get().reindexPageForRag(id));
+    get().persistToServer();
+  },
+
+  permanentlyDeletePage: (pageId) => {
+    const state = get();
+    const target = state.pages.find((p) => p.id === pageId);
+    if (!target) return;
+    const subtreePrefix = `${target.ancestryPath}${target.id}/`;
+    const purgeIds = new Set(
+      state.pages
+        .filter(
+          (p) => p.id === pageId || p.ancestryPath.startsWith(subtreePrefix)
+        )
+        .map((p) => p.id)
+    );
+
+    const nextCells = { ...state.cellValues };
+    const nextCanvases = { ...(state.canvases ?? {}) };
+    purgeIds.forEach((id) => {
+      delete nextCells[id];
+      delete nextCanvases[id];
+    });
+
+    set({
+      pages: state.pages.filter((p) => !purgeIds.has(p.id)),
+      blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
+      cellValues: nextCells,
+      canvases: nextCanvases,
+      comments: state.comments.filter((c) => !purgeIds.has(c.pageId)),
+      versions: state.versions.filter((v) => !purgeIds.has(v.pageId)),
+      ragChunks: state.ragChunks.filter((c) => !purgeIds.has(c.pageId)),
+    });
+    get().persistToServer();
+  },
+
+  emptyTrash: () => {
+    const trashedIds = get()
+      .pages.filter((p) => p.isInTrash)
+      .map((p) => p.id);
+    trashedIds.forEach((id) => get().permanentlyDeletePage(id));
+  },
+
+  createPageVersion: (pageId, reason = "MANUAL_CHECKPOINT") => {
+    const state = get();
+    const page = state.pages.find((p) => p.id === pageId);
+    if (!page) return;
+    const pageVersions = state.versions.filter((v) => v.pageId === pageId);
+    const nextNum =
+      pageVersions.reduce((m, v) => Math.max(m, v.versionNumber), 0) + 1;
+
+    const version: SamPageVersion = {
+      id: generateId("ver"),
+      pageId,
+      versionNumber: nextNum,
+      title: page.title,
+      blocksSnapshot: structuredClone(
+        state.blocks.filter((b) => b.pageId === pageId)
+      ),
+      reason,
+      authorId: state.currentUserId,
+      createdAt: new Date().toISOString(),
+    };
+
+    set({ versions: [version, ...state.versions] });
+    get().persistToServer();
+  },
+
+  restorePageVersion: (pageId, versionId) => {
+    const state = get();
+    const ver = state.versions.find(
+      (v) => v.id === versionId && v.pageId === pageId
+    );
+    if (!ver) return;
+
+    get().createPageVersion(pageId, "PRE_RESTORE");
+    const now = new Date().toISOString();
+    const otherBlocks = get().blocks.filter((b) => b.pageId !== pageId);
+    const restoredBlocks = structuredClone(ver.blocksSnapshot).map((b) => ({
+      ...b,
+      updatedAt: now,
+    }));
+
+    set((s) => ({
+      pages: s.pages.map((p) =>
+        p.id === pageId ? { ...p, title: ver.title, updatedAt: now } : p
+      ),
+      blocks: [...otherBlocks, ...restoredBlocks],
+    }));
+
+    samYjsCollab.syncBlocksToYjs(pageId, restoredBlocks);
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+  },
+
+  importBlocksIntoNewPage: (title, importedBlocks, parentPageId = null) => {
+    const page = get().createPage({
+      title,
+      parentPageId,
+      navigate: true,
+    });
+    const fixedBlocks = importedBlocks.map((b) => ({
+      ...b,
+      pageId: page.id,
+    }));
+    set((s) => ({
+      blocks: [
+        ...s.blocks.filter((b) => b.pageId !== page.id),
+        ...(fixedBlocks.length > 0
+          ? fixedBlocks
+          : s.blocks.filter((b) => b.pageId === page.id)),
+      ],
+    }));
+    get().reindexPageForRag(page.id);
+    get().persistToServer();
+    return page;
+  },
+
+  replacePageBlocksWithParsed: (pageId, newBlocks) => {
+    const state = get();
+    const fixed =
+      newBlocks.length > 0
+        ? newBlocks.map((b) => ({ ...b, pageId }))
+        : [
+            {
+              id: generateId("blk"),
+              pageId,
+              parentBlockId: null,
+              type: "PARAGRAPH" as const,
+              sortOrder: "a0",
+              html: "",
+              plainText: "",
+              props: {},
+              createdById: state.currentUserId,
+              lastEditedById: state.currentUserId,
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString(),
+            },
+          ];
+
+    set((s) => ({
+      blocks: [...s.blocks.filter((b) => b.pageId !== pageId), ...fixed],
+    }));
+    samYjsCollab.syncBlocksToYjs(pageId, fixed);
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+  },
+
+  // ==========================================================================
+  // CANVAS (QUADRO BRANCO INFINITO)
+  // ==========================================================================
+  addCanvasNode: (canvasPageId, partial) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId] ?? {
+      nodes: [],
+      edges: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    };
+
+    const newNode: SamCanvasNode = {
+      id: generateId("cnode"),
+      canvasPageId,
+      type: partial.type,
+      x: partial.x ?? 120 + (board.nodes.length % 4) * 55,
+      y: partial.y ?? 100 + (board.nodes.length % 4) * 45,
+      width: partial.type === "PDF_CARD" ? 300 : 255,
+      height: partial.type === "PDF_CARD" ? 230 : 150,
+      color: partial.color ?? "cobalt",
+      title:
+        partial.title ??
+        (partial.type === "TEXT_CARD"
+          ? "Novo Cartão"
+          : partial.type === "WEBSITE_CARD"
+            ? "Link Externo"
+            : partial.type === "PDF_CARD"
+              ? "Documento PDF"
+              : "Imagem"),
+      text: partial.text ?? "",
+      linkedPageId: partial.linkedPageId ?? null,
+      url: partial.url ?? "",
+    };
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          nodes: [...board.nodes, newNode],
+        },
+      },
+    });
+    get().reindexPageForRag(canvasPageId);
+    get().persistToServer();
+    return newNode;
+  },
+
+  updateCanvasNode: (canvasPageId, nodeId, patch) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          nodes: board.nodes.map((n) =>
+            n.id === nodeId ? { ...n, ...patch } : n
+          ),
+        },
+      },
+    });
+    get().reindexPageForRag(canvasPageId);
+    get().persistToServer();
+  },
+
+  deleteCanvasNode: (canvasPageId, nodeId) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          nodes: board.nodes.filter((n) => n.id !== nodeId),
+          edges: board.edges.filter(
+            (e) => e.fromNodeId !== nodeId && e.toNodeId !== nodeId
+          ),
+        },
+      },
+    });
+    get().reindexPageForRag(canvasPageId);
+    get().persistToServer();
+  },
+
+  addCanvasEdge: (
+    canvasPageId,
+    fromNodeId,
+    toNodeId,
+    color = "cobalt",
+    label = ""
+  ) => {
+    if (fromNodeId === toNodeId) return;
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+    if (
+      board.edges.some(
+        (e) => e.fromNodeId === fromNodeId && e.toNodeId === toNodeId
+      )
+    ) {
+      return;
+    }
+
+    const edge: SamCanvasEdge = {
+      id: generateId("cedge"),
+      canvasPageId,
+      fromNodeId,
+      toNodeId,
+      color,
+      label,
+    };
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          edges: [...board.edges, edge],
+        },
+      },
+    });
+    get().persistToServer();
+  },
+
+  updateCanvasEdge: (canvasPageId, edgeId, patch) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          edges: board.edges.map((e) =>
+            e.id === edgeId ? { ...e, ...patch } : e
+          ),
+        },
+      },
+    });
+    get().persistToServer();
+  },
+
+  deleteCanvasEdge: (canvasPageId, edgeId) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId];
+    if (!board) return;
+
+    set({
+      canvases: {
+        ...(state.canvases ?? {}),
+        [canvasPageId]: {
+          ...board,
+          edges: board.edges.filter((e) => e.id !== edgeId),
+        },
+      },
+    });
+    get().persistToServer();
+  },
+
+  // ==========================================================================
+  // EDITOR DE BLOCOS
+  // ==========================================================================
+  addBlock: (
+    pageId,
+    afterBlockId,
+    type = "PARAGRAPH",
+    initialProps = {},
+    parentBlockId = null,
+    initialHtml = ""
+  ) => {
+    const state = get();
+    const now = new Date().toISOString();
+    const afterBlk = afterBlockId
+      ? state.blocks.find((b) => b.id === afterBlockId)
+      : null;
+    const effectiveParent =
+      parentBlockId !== null
+        ? parentBlockId
+        : (afterBlk?.parentBlockId ?? null);
+
+    const siblings = state.blocks
+      .filter(
+        (b) => b.pageId === pageId && b.parentBlockId === effectiveParent
+      )
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+    let sortOrder: string;
+    if (afterBlk) {
+      const idx = siblings.findIndex((s) => s.id === afterBlk.id);
+      const nextSib = idx >= 0 ? siblings[idx + 1] : null;
+      sortOrder = rankBetween(afterBlk.sortOrder, nextSib?.sortOrder ?? null);
+    } else {
+      const last = siblings[siblings.length - 1];
+      sortOrder = rankBetween(last?.sortOrder ?? null, null);
+    }
+
+    const defaultProps: SamBlockPropsBag = { ...initialProps };
+    if (type === "CALLOUT" && !defaultProps.iconValue) {
+      defaultProps.iconType = "EMOJI";
+      defaultProps.iconValue = "💡";
+      defaultProps.accentColor = "cobalt";
+    } else if (type === "CODE_BLOCK" && !defaultProps.language) {
+      defaultProps.language = "plaintext";
+      defaultProps.wrapLines = true;
+    } else if (type === "SIMPLE_TABLE" && !defaultProps.tableRows) {
+      defaultProps.hasHeaderRow = true;
+      defaultProps.tableRows = [
+        ["Coluna 1", "Coluna 2", "Coluna 3"],
+        ["", "", ""],
+        ["", "", ""],
+      ];
+    } else if (type === "EQUATION_BLOCK" && !defaultProps.latex) {
+      defaultProps.latex = "a^2 + b^2 = c^2";
+    } else if (
+      (type === "TOGGLE" || type.startsWith("TOGGLE_HEADING_")) &&
+      defaultProps.open === undefined
+    ) {
+      defaultProps.open = true;
+    }
+
+    if (type === "COLUMN_LIST") {
+      const colListId = generateId("blk");
+      const col1Id = generateId("blk");
+      const col2Id = generateId("blk");
+      const cRanks = rankSequence(2);
+      const colListBlock: SamBlock = {
+        id: colListId,
+        pageId,
+        parentBlockId: effectiveParent,
+        type: "COLUMN_LIST",
+        sortOrder,
+        html: "",
+        plainText: "",
+        props: {},
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const col1: SamBlock = {
+        id: col1Id,
+        pageId,
+        parentBlockId: colListId,
+        type: "COLUMN",
+        sortOrder: cRanks[0],
+        html: "",
+        plainText: "",
+        props: { widthRatio: 0.5 },
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const col2: SamBlock = {
+        id: col2Id,
+        pageId,
+        parentBlockId: colListId,
+        type: "COLUMN",
+        sortOrder: cRanks[1],
+        html: "",
+        plainText: "",
+        props: { widthRatio: 0.5 },
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const inner1: SamBlock = {
+        id: generateId("blk"),
+        pageId,
+        parentBlockId: col1Id,
+        type: "PARAGRAPH",
+        sortOrder: rankBetween(null, null),
+        html: "Coluna da esquerda",
+        plainText: "Coluna da esquerda",
+        props: {},
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const inner2: SamBlock = {
+        id: generateId("blk"),
+        pageId,
+        parentBlockId: col2Id,
+        type: "PARAGRAPH",
+        sortOrder: rankBetween(null, null),
+        html: "Coluna da direita",
+        plainText: "Coluna da direita",
+        props: {},
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const nextBlocks = [
+        ...state.blocks,
+        colListBlock,
+        col1,
+        col2,
+        inner1,
+        inner2,
+      ];
+      set({ blocks: nextBlocks });
+      samYjsCollab.syncBlocksToYjs(
+        pageId,
+        nextBlocks.filter((b) => b.pageId === pageId)
+      );
+      get().persistToServer();
+      return inner1;
+    }
+
+    let targetPageId: string | null = null;
+    if (type === "SUBPAGE") {
+      const sub = get().createPage({
+        title: "Subnota",
+        parentPageId: pageId,
+        navigate: false,
+      });
+      targetPageId = sub.id;
+    }
+
+    let syncedContainerId: string | null = null;
+    let nextSyncedContainers = get().syncedContainers;
+    if (type === "SYNCED_BLOCK_SOURCE") {
+      syncedContainerId = generateId("sync");
+      nextSyncedContainers = [
+        ...nextSyncedContainers,
+        {
+          id: syncedContainerId,
+          workspaceId: state.workspace.id,
+          originPageId: pageId,
+          updatedAt: now,
+          items: [
+            {
+              id: generateId("sitem"),
+              type: "PARAGRAPH",
+              html: "Trecho sincronizado entre páginas...",
+              plainText: "Trecho sincronizado entre páginas...",
+              props: {},
+            },
+          ],
+        },
+      ];
+    }
+
+    const newBlock: SamBlock = {
+      id: generateId("blk"),
+      pageId,
+      parentBlockId: effectiveParent,
+      type,
+      sortOrder,
+      html: initialHtml,
+      plainText: stripHtmlToText(initialHtml),
+      props: defaultProps,
+      targetPageId,
+      syncedContainerId,
+      createdById: state.currentUserId,
+      lastEditedById: state.currentUserId,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const nextBlocks = [...get().blocks, newBlock];
+    set({
+      blocks: nextBlocks,
+      syncedContainers: nextSyncedContainers,
+    });
+
+    samYjsCollab.syncBlocksToYjs(
+      pageId,
+      nextBlocks.filter((b) => b.pageId === pageId)
+    );
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+    return newBlock;
+  },
+
+  updateBlock: (blockId, patch) => {
+    const state = get();
+    const target = state.blocks.find((b) => b.id === blockId);
+    if (!target) return;
+    const now = new Date().toISOString();
+
+    const updatedHtml = patch.html !== undefined ? patch.html : target.html;
+    const updatedPlain =
+      patch.plainText !== undefined
+        ? patch.plainText
+        : patch.html !== undefined
+          ? stripHtmlToText(patch.html)
+          : target.plainText;
+
+    // Auto-detecção de #tags digitadas no texto para organizar a nota automaticamente!
+    const tagMatches = updatedPlain.match(/(?:^|\s)#([a-zA-Z0-9À-ÿ_-]{2,24})/g);
+    if (tagMatches && tagMatches.length > 0) {
+      tagMatches.forEach((rawTag) => {
+        const clean = rawTag.trim().slice(1).toLowerCase();
+        get().addPageTag(target.pageId, clean);
+      });
+    }
+
+    const nextBlocks = state.blocks.map((b) =>
+      b.id === blockId
+        ? {
+            ...b,
+            ...patch,
+            html: updatedHtml,
+            plainText: updatedPlain,
+            props: patch.props ? { ...b.props, ...patch.props } : b.props,
+            lastEditedById: state.currentUserId,
+            updatedAt: now,
+          }
+        : b
+    );
+
+    set({ blocks: nextBlocks });
+    samYjsCollab.syncBlocksToYjs(
+      target.pageId,
+      nextBlocks.filter((b) => b.pageId === target.pageId)
+    );
+    get().reindexPageForRag(target.pageId);
+    get().persistToServer();
+  },
+
+  applyRemoteYjsBlocks: (pageId, remoteBlocks) => {
+    set((state) => ({
+      blocks: [
+        ...state.blocks.filter((b) => b.pageId !== pageId),
+        ...remoteBlocks,
+      ],
+    }));
+    get().reindexPageForRag(pageId);
+  },
+
+  deleteBlocks: (blockIds) => {
+    const state = get();
+    if (!blockIds.length) return;
+    const toRemove = new Set(blockIds);
+
+    let added = true;
+    while (added) {
+      added = false;
+      for (const b of state.blocks) {
+        if (
+          b.parentBlockId &&
+          toRemove.has(b.parentBlockId) &&
+          !toRemove.has(b.id)
+        ) {
+          toRemove.add(b.id);
+          added = true;
+        }
+      }
+    }
+
+    const affectedPages = new Set<string>();
+    state.blocks.forEach((b) => {
+      if (toRemove.has(b.id)) affectedPages.add(b.pageId);
+    });
+
+    let remaining = state.blocks.filter((b) => !toRemove.has(b.id));
+
+    const colLists = remaining.filter((b) => b.type === "COLUMN_LIST");
+    for (const cl of colLists) {
+      const cols = remaining
+        .filter((c) => c.parentBlockId === cl.id && c.type === "COLUMN")
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      const nonEmptyCols = cols.filter((col) =>
+        remaining.some((child) => child.parentBlockId === col.id)
+      );
+
+      if (nonEmptyCols.length === 0) {
+        const dropIds = new Set([cl.id, ...cols.map((c) => c.id)]);
+        remaining = remaining.filter((b) => !dropIds.has(b.id));
+      } else if (nonEmptyCols.length === 1) {
+        const soleCol = nonEmptyCols[0];
+        remaining = remaining
+          .filter((b) => b.id !== cl.id && !cols.some((c) => c.id === b.id))
+          .map((b) =>
+            b.parentBlockId === soleCol.id
+              ? {
+                  ...b,
+                  parentBlockId: cl.parentBlockId,
+                  sortOrder: cl.sortOrder,
+                }
+              : b
+          );
+      }
+    }
+
+    for (const pid of affectedPages) {
+      const pg = state.pages.find((p) => p.id === pid);
+      if (pg?.kind === "NOTE" && !remaining.some((b) => b.pageId === pid)) {
+        const now = new Date().toISOString();
+        remaining.push({
+          id: generateId("blk"),
+          pageId: pid,
+          parentBlockId: null,
+          type: "PARAGRAPH",
+          sortOrder: rankBetween(null, null),
+          html: "",
+          plainText: "",
+          props: {},
+          createdById: state.currentUserId,
+          lastEditedById: state.currentUserId,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+    }
+
+    set({ blocks: remaining, selectedBlockIds: [] });
+    affectedPages.forEach((pid) => {
+      samYjsCollab.syncBlocksToYjs(
+        pid,
+        remaining.filter((b) => b.pageId === pid)
+      );
+      get().reindexPageForRag(pid);
+    });
+    get().persistToServer();
+  },
+
+  duplicateBlock: (blockId) => {
+    const state = get();
+    const blk = state.blocks.find((b) => b.id === blockId);
+    if (!blk) return;
+    const now = new Date().toISOString();
+    const siblings = state.blocks
+      .filter(
+        (b) => b.pageId === blk.pageId && b.parentBlockId === blk.parentBlockId
+      )
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    const idx = siblings.findIndex((s) => s.id === blk.id);
+    const nextRank = siblings[idx + 1]?.sortOrder ?? null;
+
+    const clone: SamBlock = {
+      ...structuredClone(blk),
+      id: generateId("blk"),
+      sortOrder: rankBetween(blk.sortOrder, nextRank),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const nextBlocks = [...state.blocks, clone];
+    set({ blocks: nextBlocks });
+    samYjsCollab.syncBlocksToYjs(
+      blk.pageId,
+      nextBlocks.filter((b) => b.pageId === blk.pageId)
+    );
+    get().reindexPageForRag(blk.pageId);
+    get().persistToServer();
+  },
+
+  moveOrColumnizeBlock: (draggedId, targetId, zone) => {
+    if (draggedId === targetId) return;
+    const state = get();
+    const dragged = state.blocks.find((b) => b.id === draggedId);
+    const target = state.blocks.find((b) => b.id === targetId);
+    if (!dragged || !target || dragged.pageId !== target.pageId) return;
+    if (dragged.type === "COLUMN_LIST" || dragged.type === "COLUMN") return;
+
+    const now = new Date().toISOString();
+    const pageId = dragged.pageId;
+
+    if (zone === "before" || zone === "after") {
+      const siblings = state.blocks
+        .filter(
+          (b) =>
+            b.pageId === pageId &&
+            b.parentBlockId === target.parentBlockId &&
+            b.id !== dragged.id
+        )
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+      const tIdx = siblings.findIndex((s) => s.id === target.id);
+      let newSort: string;
+      if (zone === "before") {
+        const prev = tIdx > 0 ? siblings[tIdx - 1].sortOrder : null;
+        newSort = rankBetween(prev, target.sortOrder);
+      } else {
+        const next =
+          tIdx < siblings.length - 1 ? siblings[tIdx + 1].sortOrder : null;
+        newSort = rankBetween(target.sortOrder, next);
+      }
+
+      const nextBlocks = state.blocks.map((b) =>
+        b.id === dragged.id
+          ? {
+              ...b,
+              parentBlockId: target.parentBlockId,
+              sortOrder: newSort,
+              updatedAt: now,
+            }
+          : b
+      );
+      set({ blocks: nextBlocks });
+      samYjsCollab.syncBlocksToYjs(
+        pageId,
+        nextBlocks.filter((b) => b.pageId === pageId)
+      );
+      get().persistToServer();
+      return;
+    }
+
+    const targetParent = target.parentBlockId
+      ? state.blocks.find((b) => b.id === target.parentBlockId)
+      : null;
+
+    let nextBlocks = [...state.blocks];
+
+    if (
+      targetParent &&
+      targetParent.type === "COLUMN" &&
+      targetParent.parentBlockId
+    ) {
+      const colListId = targetParent.parentBlockId;
+      const existingCols = nextBlocks
+        .filter((b) => b.parentBlockId === colListId && b.type === "COLUMN")
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+
+      const pIdx = existingCols.findIndex((c) => c.id === targetParent.id);
+      let newColRank: string;
+      if (zone === "left") {
+        const prev = pIdx > 0 ? existingCols[pIdx - 1].sortOrder : null;
+        newColRank = rankBetween(prev, targetParent.sortOrder);
+      } else {
+        const next =
+          pIdx < existingCols.length - 1
+            ? existingCols[pIdx + 1].sortOrder
+            : null;
+        newColRank = rankBetween(targetParent.sortOrder, next);
+      }
+
+      const newColId = generateId("blk");
+      const totalCols = existingCols.length + 1;
+      const equalRatio = Number((1 / totalCols).toFixed(4));
+
+      const newCol: SamBlock = {
+        id: newColId,
+        pageId,
+        parentBlockId: colListId,
+        type: "COLUMN",
+        sortOrder: newColRank,
+        html: "",
+        plainText: "",
+        props: { widthRatio: equalRatio },
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      nextBlocks = [
+        ...nextBlocks.map((b) => {
+          if (b.id === dragged.id) {
+            return {
+              ...b,
+              parentBlockId: newColId,
+              sortOrder: rankBetween(null, null),
+              updatedAt: now,
+            };
+          }
+          if (b.parentBlockId === colListId && b.type === "COLUMN") {
+            return { ...b, props: { ...b.props, widthRatio: equalRatio } };
+          }
+          return b;
+        }),
+        newCol,
+      ];
+    } else {
+      const colListId = generateId("blk");
+      const leftColId = generateId("blk");
+      const rightColId = generateId("blk");
+      const cRanks = rankSequence(2);
+
+      const colList: SamBlock = {
+        id: colListId,
+        pageId,
+        parentBlockId: target.parentBlockId,
+        type: "COLUMN_LIST",
+        sortOrder: target.sortOrder,
+        html: "",
+        plainText: "",
+        props: {},
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const leftCol: SamBlock = {
+        id: leftColId,
+        pageId,
+        parentBlockId: colListId,
+        type: "COLUMN",
+        sortOrder: cRanks[0],
+        html: "",
+        plainText: "",
+        props: { widthRatio: 0.5 },
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const rightCol: SamBlock = {
+        id: rightColId,
+        pageId,
+        parentBlockId: colListId,
+        type: "COLUMN",
+        sortOrder: cRanks[1],
+        html: "",
+        plainText: "",
+        props: { widthRatio: 0.5 },
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      nextBlocks = [
+        ...nextBlocks.map((b) => {
+          if (b.id === target.id) {
+            return {
+              ...b,
+              parentBlockId: zone === "left" ? rightColId : leftColId,
+              sortOrder: rankBetween(null, null),
+              updatedAt: now,
+            };
+          }
+          if (b.id === dragged.id) {
+            return {
+              ...b,
+              parentBlockId: zone === "left" ? leftColId : rightColId,
+              sortOrder: rankBetween(null, null),
+              updatedAt: now,
+            };
+          }
+          return b;
+        }),
+        colList,
+        leftCol,
+        rightCol,
+      ];
+    }
+
+    set({ blocks: nextBlocks });
+    samYjsCollab.syncBlocksToYjs(
+      pageId,
+      nextBlocks.filter((b) => b.pageId === pageId)
+    );
+    get().persistToServer();
+  },
+
+  resizeAdjacentColumns: (leftColumnId, rightColumnId, leftRatio, rightRatio) => {
+    set((state) => ({
+      blocks: state.blocks.map((b) => {
+        if (b.id === leftColumnId)
+          return { ...b, props: { ...b.props, widthRatio: leftRatio } };
+        if (b.id === rightColumnId)
+          return { ...b, props: { ...b.props, widthRatio: rightRatio } };
+        return b;
+      }),
+    }));
+    get().persistToServer();
+  },
+
+  convertToSyncedBlock: (blockId) => {
+    const state = get();
+    const blk = state.blocks.find((b) => b.id === blockId);
+    if (!blk) return null;
+    const now = new Date().toISOString();
+    const containerId = generateId("sync");
+
+    const itemType =
+      blk.type === "COLUMN" ||
+      blk.type === "COLUMN_LIST" ||
+      blk.type === "SYNCED_BLOCK_SOURCE" ||
+      blk.type === "SYNCED_BLOCK_REFERENCE"
+        ? "PARAGRAPH"
+        : blk.type;
+
+    set({
+      syncedContainers: [
+        ...state.syncedContainers,
+        {
+          id: containerId,
+          workspaceId: state.workspace.id,
+          originPageId: blk.pageId,
+          updatedAt: now,
+          items: [
+            {
+              id: generateId("sitem"),
+              type: itemType,
+              html: blk.html,
+              plainText: blk.plainText,
+              props: blk.props,
+            },
+          ],
+        },
+      ],
+      blocks: state.blocks.map((b) =>
+        b.id === blockId
+          ? {
+              ...b,
+              type: "SYNCED_BLOCK_SOURCE",
+              syncedContainerId: containerId,
+              updatedAt: now,
+            }
+          : b
+      ),
+    });
+
+    get().persistToServer();
+    return containerId;
+  },
+
+  insertSyncedBlockReference: (pageId, containerId, afterBlockId = null) => {
+    const blk = get().addBlock(pageId, afterBlockId, "SYNCED_BLOCK_REFERENCE");
+    set((state) => ({
+      blocks: state.blocks.map((b) =>
+        b.id === blk.id ? { ...b, syncedContainerId: containerId } : b
+      ),
+    }));
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+  },
+
+  updateSyncedContainerItem: (containerId, itemId, html) => {
+    const now = new Date().toISOString();
+    const plainText = stripHtmlToText(html);
+
+    set((state) => ({
+      syncedContainers: state.syncedContainers.map((sc) =>
+        sc.id === containerId
+          ? {
+              ...sc,
+              updatedAt: now,
+              items: sc.items.map((item) =>
+                item.id === itemId ? { ...item, html, plainText } : item
+              ),
+            }
+          : sc
+      ),
+    }));
+
+    const referencingPageIds = new Set(
+      get()
+        .blocks.filter((b) => b.syncedContainerId === containerId)
+        .map((b) => b.pageId)
+    );
+    referencingPageIds.forEach((pid) => get().reindexPageForRag(pid));
+    get().persistToServer();
+  },
+
+  addSyncedContainerItem: (containerId) => {
+    const now = new Date().toISOString();
+    set((state) => ({
+      syncedContainers: state.syncedContainers.map((sc) =>
+        sc.id === containerId
+          ? {
+              ...sc,
+              updatedAt: now,
+              items: [
+                ...sc.items,
+                {
+                  id: generateId("sitem"),
+                  type: "PARAGRAPH",
+                  html: "",
+                  plainText: "",
+                  props: {},
+                },
+              ],
+            }
+          : sc
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  runAutomationButton: (blockId) => {
+    const state = get();
+    const btnBlock = state.blocks.find((b) => b.id === blockId);
+    if (!btnBlock || !btnBlock.props.automationSteps) return;
+
+    let cursorBlockId: string | null = btnBlock.id;
+    for (const step of btnBlock.props.automationSteps) {
+      if (step.action === "INSERT_BLOCKS") {
+        for (const tpl of step.blocksTemplate) {
+          const created = get().addBlock(
+            btnBlock.pageId,
+            step.target === "BELOW_BUTTON" ? cursorBlockId : null,
+            (tpl.type as BlockType) || "TASK_ITEM",
+            (tpl.props as SamBlockPropsBag) || {},
+            btnBlock.parentBlockId,
+            String(tpl.content ?? "")
+          );
+          cursorBlockId = created.id;
+        }
+      } else if (step.action === "CREATE_PAGE") {
+        get().createPage({
+          title: step.titleTemplate || "Nova Nota",
+          parentPageId: step.parentPageId ?? btnBlock.pageId,
+          parentDatabaseId: step.targetDatabaseId ?? null,
+          navigate: true,
+        });
+      }
+    }
+  },
+
+  // ==========================================================================
+  // COMENTÁRIOS & LEMBRETES
+  // ==========================================================================
+  addCommentThread: ({ pageId, blockId, quotedText, inlineAnchorId, text }) => {
+    const state = get();
+    const now = new Date().toISOString();
+    const id = generateId("cmt");
+    const thread: SamCommentThread = {
+      id,
+      pageId,
+      blockId: blockId ?? null,
+      inlineAnchorId: inlineAnchorId ?? null,
+      quotedText: quotedText ?? null,
+      isResolved: false,
+      createdAt: now,
+      messages: [
+        {
+          id: generateId("cmsg"),
+          authorId: state.currentUserId,
+          text,
+          reactions: {},
+          createdAt: now,
+        },
+      ],
+    };
+    set({ comments: [thread, ...state.comments], isCommentsOpen: true });
+    get().persistToServer();
+    return id;
+  },
+
+  replyToCommentThread: (threadId, text) => {
+    const now = new Date().toISOString();
+    set((state) => ({
+      comments: state.comments.map((t) =>
+        t.id === threadId
+          ? {
+              ...t,
+              messages: [
+                ...t.messages,
+                {
+                  id: generateId("cmsg"),
+                  authorId: state.currentUserId,
+                  text,
+                  reactions: {},
+                  createdAt: now,
+                },
+              ],
+            }
+          : t
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  toggleResolveCommentThread: (threadId) => {
+    set((state) => ({
+      comments: state.comments.map((t) =>
+        t.id === threadId ? { ...t, isResolved: !t.isResolved } : t
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  toggleCommentReaction: (threadId, messageId, emoji) => {
+    const userId = get().currentUserId;
+    set((state) => ({
+      comments: state.comments.map((t) =>
+        t.id === threadId
+          ? {
+              ...t,
+              messages: t.messages.map((m) => {
+                if (m.id !== messageId) return m;
+                const curr = m.reactions[emoji] ?? [];
+                const nextUsers = curr.includes(userId)
+                  ? curr.filter((u) => u !== userId)
+                  : [...curr, userId];
+                const nextReactions = { ...m.reactions };
+                if (nextUsers.length === 0) delete nextReactions[emoji];
+                else nextReactions[emoji] = nextUsers;
+                return { ...m, reactions: nextReactions };
+              }),
+            }
+          : t
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  addReminder: ({ pageId, blockId, remindAt, label }) => {
+    const state = get();
+    set({
+      reminders: [
+        ...state.reminders,
+        {
+          id: generateId("rem"),
+          userId: state.currentUserId,
+          pageId,
+          blockId: blockId ?? null,
+          remindAt,
+          label,
+          triggered: false,
+        },
+      ],
+    });
+    get().persistToServer();
+  },
+
+  // ==========================================================================
+  // COLEÇÕES & VISUALIZAÇÕES (TABELA, KANBAN, CALENDÁRIO, TIMELINE, LISTA, GALERIA, GRÁFICOS)
+  // ==========================================================================
+  createDatabase: ({
+    hostPageId,
+    displayMode,
+    name = "Nova Coleção Organizada",
+    afterBlockId = null,
+  }) => {
+    const state = get();
+    const now = new Date().toISOString();
+    const dbId = generateId("db");
+
+    let targetHostPageId = hostPageId;
+    if (!targetHostPageId || displayMode === "FULL_PAGE") {
+      const hostPage = get().createPage({
+        title: name,
+        kind: "COLLECTION",
+        navigate: displayMode === "FULL_PAGE",
+      });
+      targetHostPageId = hostPage.id;
+    }
+
+    const newDb: SamDatabase = {
+      id: dbId,
+      workspaceId: state.workspace.id,
+      hostPageId: targetHostPageId,
+      displayMode,
+      name,
+      description:
+        "Visualize os mesmos itens como Tabela, Quadro Kanban, Calendário, Linha do Tempo, Lista, Galeria ou Gráficos.",
+      iconValue: "Calendar",
+      autoIdPrefix: "ITEM",
+      autoIdCounter: 0,
+      isSubItemsEnabled: true,
+      isInTrash: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const pRanks = rankSequence(5);
+    const titlePropId = generateId("prop");
+    const statusPropId = generateId("prop");
+    const catPropId = generateId("prop");
+    const datePropId = generateId("prop");
+    const numPropId = generateId("prop");
+
+    const defaultProps: SamDatabaseProperty[] = [
+      {
+        id: titlePropId,
+        databaseId: dbId,
+        name: "Item",
+        type: "TITLE",
+        sortOrder: pRanks[0],
+        options: [],
+      },
+      {
+        id: statusPropId,
+        databaseId: dbId,
+        name: "Situação",
+        type: "STATUS",
+        sortOrder: pRanks[1],
+        options: [
+          { id: generateId("opt"), name: "Para Fazer", color: "slate", statusGroup: "TODO", sortOrder: "a0" },
+          { id: generateId("opt"), name: "Em Andamento", color: "cobalt", statusGroup: "IN_PROGRESS", sortOrder: "a1" },
+          { id: generateId("opt"), name: "Concluído", color: "emerald", statusGroup: "COMPLETE", sortOrder: "a2" },
+        ],
+      },
+      {
+        id: catPropId,
+        databaseId: dbId,
+        name: "Categoria",
+        type: "SELECT",
+        sortOrder: pRanks[2],
+        options: [
+          { id: generateId("opt"), name: "Pessoal", color: "teal", sortOrder: "a0" },
+          { id: generateId("opt"), name: "Importante", color: "amber", sortOrder: "a1" },
+        ],
+      },
+      {
+        id: datePropId,
+        databaseId: dbId,
+        name: "Data",
+        type: "DATE",
+        sortOrder: pRanks[3],
+        options: [],
+      },
+      {
+        id: numPropId,
+        databaseId: dbId,
+        name: "Valor",
+        type: "NUMBER",
+        sortOrder: pRanks[4],
+        options: [],
+        numberConfig: { format: "PLAIN", visual: "NUMBER" },
+      },
+    ];
+
+    const visible = defaultProps.map((p) => ({
+      propertyId: p.id,
+      visible: true,
+      widthPx: p.type === "TITLE" ? 260 : 160,
+    }));
+
+    const vRanks = rankSequence(4);
+    const defaultViews: SamDatabaseView[] = [
+      {
+        id: generateId("view"),
+        databaseId: dbId,
+        isLinkedView: false,
+        name: "Tabela",
+        type: "TABLE",
+        sortOrder: vRanks[0],
+        filterTree: createEmptyFilterGroup(),
+        sorts: [],
+        visibleProperties: visible,
+        calculations: { [titlePropId]: "COUNT_ALL", [numPropId]: "SUM" },
+        layoutOptions: {},
+      },
+      {
+        id: generateId("view"),
+        databaseId: dbId,
+        isLinkedView: false,
+        name: "Quadro (Kanban)",
+        type: "BOARD",
+        sortOrder: vRanks[1],
+        filterTree: createEmptyFilterGroup(),
+        sorts: [],
+        groupByPropertyId: statusPropId,
+        visibleProperties: visible,
+        calculations: {},
+        layoutOptions: { cardPreview: "NONE" },
+      },
+      {
+        id: generateId("view"),
+        databaseId: dbId,
+        isLinkedView: false,
+        name: "Gráficos",
+        type: "CHART",
+        sortOrder: vRanks[2],
+        filterTree: createEmptyFilterGroup(),
+        sorts: [],
+        groupByPropertyId: statusPropId,
+        visibleProperties: visible,
+        calculations: {},
+        layoutOptions: { chartType: "BAR", metricPropertyId: numPropId, metricMode: "COUNT" },
+      },
+      {
+        id: generateId("view"),
+        databaseId: dbId,
+        isLinkedView: false,
+        name: "Calendário",
+        type: "CALENDAR",
+        sortOrder: vRanks[3],
+        filterTree: createEmptyFilterGroup(),
+        sorts: [],
+        datePropertyId: datePropId,
+        visibleProperties: visible,
+        calculations: {},
+        layoutOptions: { mode: "MONTH" },
+      },
+    ];
+
+    set((s) => ({
+      databases: [...s.databases, newDb],
+      properties: [...s.properties, ...defaultProps],
+      views: [...s.views, ...defaultViews],
+    }));
+
+    get().createPage({
+      title: "Primeiro item",
+      parentPageId: targetHostPageId,
+      parentDatabaseId: dbId,
+      initialCells: {
+        [statusPropId]: { optionId: defaultProps[1].options[0].id },
+        [catPropId]: { optionId: defaultProps[2].options[0].id },
+        [datePropId]: { dateStart: now.slice(0, 10) },
+        [numPropId]: { number: 10 },
+      },
+    });
+
+    if (displayMode === "INLINE" && hostPageId) {
+      const blk = get().addBlock(hostPageId, afterBlockId, "INLINE_DATABASE");
+      set((s) => ({
+        blocks: s.blocks.map((b) =>
+          b.id === blk.id ? { ...b, inlineDatabaseId: dbId } : b
+        ),
+      }));
+    }
+
+    get().persistToServer();
+    return newDb;
+  },
+
+  createLinkedDatabaseBlock: ({
+    hostPageId,
+    sourceDatabaseId,
+    viewType = "TABLE",
+    afterBlockId = null,
+  }) => {
+    const state = get();
+    const dbProps = state.properties.filter(
+      (p) => p.databaseId === sourceDatabaseId
+    );
+    const statusOrSelect = dbProps.find(
+      (p) => p.type === "STATUS" || p.type === "SELECT"
+    );
+    const dateProp = dbProps.find((p) => p.type === "DATE");
+
+    const linkedViewId = generateId("view");
+    const newView: SamDatabaseView = {
+      id: linkedViewId,
+      databaseId: sourceDatabaseId,
+      hostPageId,
+      isLinkedView: true,
+      name: "Coleção Vinculada",
+      type: viewType,
+      sortOrder: rankBetween(null, null),
+      filterTree: createEmptyFilterGroup(),
+      sorts: [],
+      groupByPropertyId: statusOrSelect?.id ?? null,
+      datePropertyId: dateProp?.id ?? null,
+      visibleProperties: dbProps.map((p) => ({
+        propertyId: p.id,
+        visible: true,
+        widthPx: 165,
+      })),
+      calculations: {},
+      layoutOptions: {},
+    };
+
+    set((s) => ({ views: [...s.views, newView] }));
+    const blk = get().addBlock(hostPageId, afterBlockId, "LINKED_DATABASE_VIEW");
+    set((s) => ({
+      blocks: s.blocks.map((b) =>
+        b.id === blk.id
+          ? { ...b, linkedViewId, inlineDatabaseId: sourceDatabaseId }
+          : b
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  addDatabaseProperty: ({
+    databaseId,
+    name,
+    type,
+    relationTargetDatabaseId = null,
+    bidirectional = true,
+  }) => {
+    const state = get();
+    const dbProps = state.properties
+      .filter((p) => p.databaseId === databaseId)
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    const lastRank = dbProps[dbProps.length - 1]?.sortOrder ?? null;
+    const propId = generateId("prop");
+
+    let defaultOptions: SamDatabaseProperty["options"] = [];
+    if (type === "STATUS") {
+      defaultOptions = [
+        { id: generateId("opt"), name: "Para Fazer", color: "slate", statusGroup: "TODO", sortOrder: "a0" },
+        { id: generateId("opt"), name: "Em Andamento", color: "cobalt", statusGroup: "IN_PROGRESS", sortOrder: "a1" },
+        { id: generateId("opt"), name: "Concluído", color: "emerald", statusGroup: "COMPLETE", sortOrder: "a2" },
+      ];
+    } else if (type === "SELECT" || type === "MULTI_SELECT") {
+      defaultOptions = [
+        { id: generateId("opt"), name: "Opção 1", color: "cobalt", sortOrder: "a0" },
+        { id: generateId("opt"), name: "Opção 2", color: "teal", sortOrder: "a1" },
+      ];
+    }
+
+    const targetDbId =
+      type === "RELATION"
+        ? (relationTargetDatabaseId ?? state.databases[0]?.id ?? databaseId)
+        : null;
+
+    let pairedId: string | null = null;
+    const extraProps: SamDatabaseProperty[] = [];
+
+    if (
+      type === "RELATION" &&
+      bidirectional &&
+      targetDbId &&
+      targetDbId !== databaseId
+    ) {
+      const sourceDb = state.databases.find((d) => d.id === databaseId);
+      pairedId = generateId("prop");
+      const targetProps = state.properties
+        .filter((p) => p.databaseId === targetDbId)
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      const targetLast = targetProps[targetProps.length - 1]?.sortOrder ?? null;
+
+      extraProps.push({
+        id: pairedId,
+        databaseId: targetDbId,
+        name: `Vinculado a ${sourceDb?.name ?? "Coleção"}`,
+        type: "RELATION",
+        sortOrder: rankBetween(targetLast, null),
+        options: [],
+        relationTargetDatabaseId: databaseId,
+        pairedRelationPropertyId: propId,
+      });
+    }
+
+    const firstRelation = dbProps.find((p) => p.type === "RELATION");
+    const newProp: SamDatabaseProperty = {
+      id: propId,
+      databaseId,
+      name,
+      type,
+      sortOrder: rankBetween(lastRank, null),
+      options: defaultOptions,
+      relationTargetDatabaseId: targetDbId,
+      pairedRelationPropertyId: pairedId,
+      ...(type === "NUMBER"
+        ? { numberConfig: { format: "PLAIN", visual: "NUMBER" } }
+        : {}),
+      ...(type === "FORMULA"
+        ? {
+            formulaConfig: {
+              expression: 'concat("Item: ", prop("' + (dbProps[0]?.name ?? "Item") + '"))',
+              returnType: "TEXT",
+              referencedPropertyIds: [],
+            },
+          }
+        : {}),
+      ...(type === "ROLLUP"
+        ? {
+            rollupConfig: {
+              relationPropertyId: firstRelation?.id ?? "",
+              targetPropertyId: "",
+              aggregation: "COUNT_ALL",
+            },
+          }
+        : {}),
+      ...(type === "AI_SUMMARY" ||
+      type === "AI_KEYWORDS" ||
+      type === "AI_CUSTOM_PROMPT"
+        ? {
+            aiConfig: {
+              mode:
+                type === "AI_SUMMARY"
+                  ? "SUMMARY"
+                  : type === "AI_KEYWORDS"
+                    ? "KEYWORDS"
+                    : "CUSTOM_PROMPT",
+              autoUpdateOnPageEdit: true,
+              includePropertiesContext: true,
+            },
+          }
+        : {}),
+    };
+
+    set((s) => ({
+      properties: [...s.properties, newProp, ...extraProps],
+      views: s.views.map((v) => {
+        if (v.databaseId === databaseId) {
+          return {
+            ...v,
+            visibleProperties: [
+              ...v.visibleProperties,
+              { propertyId: propId, visible: true, widthPx: 165 },
+            ],
+          };
+        }
+        if (pairedId && v.databaseId === targetDbId) {
+          return {
+            ...v,
+            visibleProperties: [
+              ...v.visibleProperties,
+              { propertyId: pairedId, visible: true, widthPx: 175 },
+            ],
+          };
+        }
+        return v;
+      }),
+    }));
+
+    get().persistToServer();
+    return newProp;
+  },
+
+  updateDatabaseProperty: (propertyId, patch) => {
+    set((s) => ({
+      properties: s.properties.map((p) =>
+        p.id === propertyId ? { ...p, ...patch } : p
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  deleteDatabaseProperty: (propertyId) => {
+    const prop = get().properties.find((p) => p.id === propertyId);
+    if (!prop || prop.type === "TITLE") return;
+
+    set((s) => ({
+      properties: s.properties.filter((p) => p.id !== propertyId),
+      views: s.views.map((v) => ({
+        ...v,
+        visibleProperties: v.visibleProperties.filter(
+          (vp) => vp.propertyId !== propertyId
+        ),
+      })),
+    }));
+    get().persistToServer();
+  },
+
+  addPropertyOption: (propertyId, name, color = "cobalt", statusGroup) => {
+    const optId = generateId("opt");
+    set((s) => ({
+      properties: s.properties.map((p) => {
+        if (p.id !== propertyId) return p;
+        const last = p.options[p.options.length - 1]?.sortOrder ?? null;
+        return {
+          ...p,
+          options: [
+            ...p.options,
+            {
+              id: optId,
+              name,
+              color,
+              statusGroup:
+                statusGroup ?? (p.type === "STATUS" ? "TODO" : undefined),
+              sortOrder: rankBetween(last, null),
+            },
+          ],
+        };
+      }),
+    }));
+    get().persistToServer();
+    return optId;
+  },
+
+  updateCellValue: (pageId, propertyId, patch) => {
+    const state = get();
+    const prop = state.properties.find((p) => p.id === propertyId);
+    if (!prop) return;
+
+    if (prop.type === "TITLE" && patch.text !== undefined) {
+      get().updatePage(pageId, { title: patch.text });
+      return;
+    }
+
+    const nextCellValues = structuredClone(state.cellValues);
+    const prevCell = nextCellValues[pageId]?.[propertyId] ?? {};
+    nextCellValues[pageId] = {
+      ...(nextCellValues[pageId] ?? {}),
+      [propertyId]: { ...prevCell, ...patch },
+    };
+
+    if (
+      prop.type === "RELATION" &&
+      prop.pairedRelationPropertyId &&
+      patch.relationPageIds !== undefined
+    ) {
+      const pairedPropId = prop.pairedRelationPropertyId;
+      const oldTargets = new Set(prevCell.relationPageIds ?? []);
+      const newTargets = new Set(patch.relationPageIds);
+
+      for (const targetId of newTargets) {
+        const targetCurr =
+          nextCellValues[targetId]?.[pairedPropId]?.relationPageIds ?? [];
+        if (!targetCurr.includes(pageId)) {
+          nextCellValues[targetId] = {
+            ...(nextCellValues[targetId] ?? {}),
+            [pairedPropId]: {
+              ...(nextCellValues[targetId]?.[pairedPropId] ?? {}),
+              relationPageIds: [...targetCurr, pageId],
+            },
+          };
+        }
+      }
+
+      for (const oldId of oldTargets) {
+        if (!newTargets.has(oldId)) {
+          const targetCurr =
+            nextCellValues[oldId]?.[pairedPropId]?.relationPageIds ?? [];
+          nextCellValues[oldId] = {
+            ...(nextCellValues[oldId] ?? {}),
+            [pairedPropId]: {
+              ...(nextCellValues[oldId]?.[pairedPropId] ?? {}),
+              relationPageIds: targetCurr.filter((id) => id !== pageId),
+            },
+          };
+        }
+      }
+    }
+
+    const now = new Date().toISOString();
+    set({
+      cellValues: nextCellValues,
+      pages: state.pages.map((p) =>
+        p.id === pageId
+          ? { ...p, lastEditedById: state.currentUserId, updatedAt: now }
+          : p
+      ),
+    });
+
+    get().reindexPageForRag(pageId);
+    get().persistToServer();
+  },
+
+  addDatabaseView: (databaseId, type, name) => {
+    const state = get();
+    const dbViews = state.views
+      .filter((v) => v.databaseId === databaseId && !v.isLinkedView)
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    const last = dbViews[dbViews.length - 1]?.sortOrder ?? null;
+    const dbProps = state.properties.filter((p) => p.databaseId === databaseId);
+    const groupProp = dbProps.find(
+      (p) => p.type === "STATUS" || p.type === "SELECT"
+    );
+    const dateProp = dbProps.find((p) => p.type === "DATE");
+    const numProp = dbProps.find((p) => p.type === "NUMBER");
+
+    const defaultNames: Record<DatabaseViewType, string> = {
+      TABLE: "Tabela",
+      BOARD: "Quadro (Kanban)",
+      TIMELINE: "Linha do Tempo",
+      CALENDAR: "Calendário",
+      LIST: "Lista",
+      GALLERY: "Galeria",
+      CHART: "Gráficos",
+    };
+
+    const view: SamDatabaseView = {
+      id: generateId("view"),
+      databaseId,
+      isLinkedView: false,
+      name: name ?? defaultNames[type],
+      type,
+      sortOrder: rankBetween(last, null),
+      filterTree: createEmptyFilterGroup(),
+      sorts: [],
+      groupByPropertyId: groupProp?.id ?? null,
+      datePropertyId: dateProp?.id ?? null,
+      endDatePropertyId: dateProp?.id ?? null,
+      visibleProperties: dbProps.map((p) => ({
+        propertyId: p.id,
+        visible: true,
+        widthPx: p.type === "TITLE" ? 260 : 165,
+      })),
+      calculations: {},
+      layoutOptions:
+        type === "CALENDAR"
+          ? { mode: "MONTH" }
+          : type === "GALLERY"
+            ? { cardPreview: "PAGE_COVER", cardSize: "MEDIUM" }
+            : type === "CHART"
+              ? {
+                  chartType: "BAR",
+                  metricPropertyId: numProp?.id ?? null,
+                  metricMode: numProp ? "SUM" : "COUNT",
+                }
+              : {},
+    };
+
+    set({ views: [...state.views, view] });
+    get().persistToServer();
+    return view;
+  },
+
+  updateDatabaseView: (viewId, patch) => {
+    set((s) => ({
+      views: s.views.map((v) => (v.id === viewId ? { ...v, ...patch } : v)),
+    }));
+    get().persistToServer();
+  },
+
+  deleteDatabaseView: (viewId) => {
+    const state = get();
+    const view = state.views.find((v) => v.id === viewId);
+    if (!view) return;
+    const siblings = state.views.filter(
+      (v) => v.databaseId === view.databaseId && !v.isLinkedView
+    );
+    if (!view.isLinkedView && siblings.length <= 1) return;
+
+    set({ views: state.views.filter((v) => v.id !== viewId) });
+    get().persistToServer();
+  },
+
+  runAiAutofillProperty: async (databaseId, propertyId, onlyPageId) => {
+    const state = get();
+    const prop = state.properties.find((p) => p.id === propertyId);
+    if (!prop) return;
+
+    const targetPages = state.pages.filter(
+      (p) =>
+        p.parentDatabaseId === databaseId &&
+        !p.isInTrash &&
+        (!onlyPageId || p.id === onlyPageId)
+    );
+
+    for (const itemPage of targetPages) {
+      get().updateCellValue(itemPage.id, propertyId, {
+        aiStatus: "GENERATING",
+      });
+
+      const itemBlocksText = get()
+        .blocks.filter((b) => b.pageId === itemPage.id)
+        .map((b) => b.plainText)
+        .filter(Boolean)
+        .join("\n");
+
+      try {
+        const res = await samFetch("/api/ai/autofill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mode: prop.aiConfig?.mode ?? "SUMMARY",
+            customPrompt: prop.aiConfig?.customPrompt,
+            pageTitle: itemPage.title,
+            pageContent: itemBlocksText,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { result: string };
+          get().updateCellValue(itemPage.id, propertyId, {
+            text: data.result,
+            aiStatus: "COMPLETED",
+            aiGeneratedAt: new Date().toISOString(),
+          });
+        } else {
+          throw new Error("Erro ao preencher com IA");
+        }
+      } catch {
+        get().updateCellValue(itemPage.id, propertyId, {
+          aiStatus: "ERROR",
+        });
+      }
+    }
+  },
+
+  // ==========================================================================
+  // INDEXAÇÃO & ASSISTENTE DE IA CONVERSACIONAL
+  // ==========================================================================
+  reindexPageForRag: (pageId) => {
+    const state = get();
+    const page = state.pages.find((p) => p.id === pageId);
+    if (!page) return;
+
+    const otherChunks = state.ragChunks.filter((c) => c.pageId !== pageId);
+    if (page.isInTrash || page.kind === "FOLDER") {
+      set({ ragChunks: otherChunks });
+      return;
+    }
+
+    const existingPageChunks = state.ragChunks.filter(
+      (c) => c.pageId === pageId
+    );
+    const updatedPageChunks = buildSemanticChunksForPage({
+      page,
+      pageBlocks: state.blocks.filter((b) => b.pageId === pageId),
+      syncedContainers: state.syncedContainers,
+      databases: state.databases,
+      properties: state.properties,
+      rowCells: state.cellValues[pageId],
+      canvasData: state.canvases?.[pageId],
+      existingChunks: existingPageChunks,
+    });
+
+    set({ ragChunks: [...otherChunks, ...updatedPageChunks] });
+  },
+
+  createAiConversation: (
+    scopeType = "WORKSPACE",
+    scopePageId = null,
+    scopeDatabaseId = null
+  ) => {
+    const id = generateId("conv");
+    const now = new Date().toISOString();
+    const session: SamAiConversationSession = {
+      id,
+      title: "Nova conversa",
+      scopeType,
+      scopePageId,
+      scopeDatabaseId,
+      updatedAt: now,
+      messages: [
+        {
+          id: generateId("msg"),
+          role: "assistant",
+          content:
+            "Oi! Pode perguntar qualquer coisa sobre suas notas deste cofre ou tirar dúvidas sobre como usar o SAM.",
+          groundedFound: true,
+          createdAt: now,
+        },
+      ],
+    };
+    set((s) => ({
+      aiConversations: [session, ...s.aiConversations],
+      activeAiConversationId: id,
+    }));
+    get().persistToServer();
+    return id;
+  },
+
+  updateAiConversationScope: (
+    conversationId,
+    scopeType,
+    scopePageId = null,
+    scopeDatabaseId = null
+  ) => {
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              scopeType,
+              scopePageId,
+              scopeDatabaseId,
+              updatedAt: new Date().toISOString(),
+            }
+          : c
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  appendAiChatMessage: (conversationId, message) => {
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) => {
+        if (c.id !== conversationId) return c;
+        const shouldRename =
+          c.messages.filter((m) => m.role === "user").length === 0 &&
+          message.role === "user";
+        return {
+          ...c,
+          title: shouldRename ? message.content.slice(0, 42) : c.title,
+          updatedAt: new Date().toISOString(),
+          messages: [...c.messages, message],
+        };
+      }),
+    }));
+    get().persistToServer();
+  },
+
+  confirmAiToolProposal: (conversationId, messageId, proposalId) => {
+    const state = get();
+    const conv = state.aiConversations.find((c) => c.id === conversationId);
+    const msg = conv?.messages.find((m) => m.id === messageId);
+    const proposal = msg?.toolProposals?.find((tp) => tp.id === proposalId);
+    if (!proposal || proposal.status !== "AWAITING_CONFIRMATION") return;
+
+    let resultSummary = "Pronto! Aplicado com sucesso.";
+    let undoData: Record<string, unknown> = {};
+    const args = proposal.arguments;
+
+    const appendMarkdownLines = (pageId: string, lines: string[], replaceFirstEmpty: boolean) => {
+      const createdBlockIds: string[] = [];
+      const existingBlocks = get()
+        .blocks.filter((b) => b.pageId === pageId && !b.parentBlockId)
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      let lastId: string | null = existingBlocks[existingBlocks.length - 1]?.id ?? null;
+
+      lines.forEach((rawLine, idx) => {
+        const line = String(rawLine ?? "").trim();
+        if (!line) return;
+        const isH2 = line.startsWith("## ");
+        const isH3 = line.startsWith("### ");
+        const isQuote = line.startsWith("> ");
+        const isTask = /^- \[[ x]\]\s*/i.test(line);
+        const isChecked = /^- \[x\]\s*/i.test(line);
+        const isBullet = !isTask && line.startsWith("- ");
+
+        const text = isH3
+          ? line.slice(4)
+          : isH2
+            ? line.slice(3)
+            : isQuote
+              ? line.slice(2)
+              : isTask
+                ? line.replace(/^- \[[ x]\]\s*/i, "")
+                : isBullet
+                  ? line.slice(2)
+                  : line;
+
+        const type: BlockType = isH3
+          ? "HEADING_3"
+          : isH2
+            ? "HEADING_2"
+            : isQuote
+              ? "QUOTE"
+              : isTask
+                ? "TASK_ITEM"
+                : isBullet
+                  ? "BULLETED_LIST_ITEM"
+                  : "PARAGRAPH";
+
+        if (replaceFirstEmpty && idx === 0 && lastId) {
+          get().updateBlock(lastId, {
+            type,
+            html: text,
+            plainText: text,
+            props: isTask ? { checked: isChecked } : {},
+          });
+        } else {
+          const created = get().addBlock(
+            pageId,
+            lastId,
+            type,
+            isTask ? { checked: isChecked } : {},
+            null,
+            text
+          );
+          createdBlockIds.push(created.id);
+          lastId = created.id;
+        }
+      });
+      return createdBlockIds;
+    };
+
+    if (
+      proposal.toolName === "CREATE_PAGE" ||
+      proposal.toolName === "STRUCTURE_SUMMARY_PAGE"
+    ) {
+      const title = String(args.title || "Nova Nota");
+      const lines = Array.isArray(args.paragraphs)
+        ? (args.paragraphs as string[])
+        : String(args.content || "")
+            .split("\n")
+            .filter(Boolean);
+      const tags = Array.isArray(args.tags) ? (args.tags as string[]) : [];
+      const icon = typeof args.icon === "string" && args.icon ? args.icon : "📝";
+
+      let parentFolderId: string | null =
+        typeof args.folderId === "string" && args.folderId ? args.folderId : null;
+      let createdFolderId: string | null = null;
+      if (!parentFolderId && typeof args.folderName === "string" && args.folderName.trim()) {
+        const existingFolder = get().pages.find(
+          (p) =>
+            !p.isInTrash &&
+            p.kind === "FOLDER" &&
+            p.title.toLowerCase() === String(args.folderName).trim().toLowerCase()
+        );
+        if (existingFolder) {
+          parentFolderId = existingFolder.id;
+        } else {
+          const f = get().createFolder(String(args.folderName).trim(), null);
+          parentFolderId = f.id;
+          createdFolderId = f.id;
+        }
+      }
+
+      const page = get().createPage({
+        title,
+        parentPageId: parentFolderId,
+        tags,
+        navigate: true,
+      });
+      if (icon && icon !== "📝") {
+        get().updatePage(page.id, { iconValue: icon });
+      }
+      if (lines.length > 0) {
+        appendMarkdownLines(page.id, lines, true);
+      }
+      undoData = { createdPageId: page.id, createdFolderId };
+      resultSummary = `Nota "${page.title}" criada e aberta!`;
+    } else if (
+      proposal.toolName === "APPEND_TO_NOTE" ||
+      proposal.toolName === "APPEND_BLOCKS"
+    ) {
+      const pageId = String(args.pageId || "");
+      const target = get().pages.find((p) => p.id === pageId && !p.isInTrash);
+      const lines = Array.isArray(args.lines)
+        ? (args.lines as string[])
+        : Array.isArray(args.paragraphs)
+          ? (args.paragraphs as string[])
+          : [String(args.content || "")];
+      if (target) {
+        const createdBlockIds = appendMarkdownLines(target.id, lines, false);
+        get().openPageInTab(target.id);
+        undoData = { createdBlockIds };
+        resultSummary = `Anotado em "${target.title}"!`;
+      }
+    } else if (proposal.toolName === "CREATE_DATABASE_ITEM") {
+      const db =
+        state.databases.find((d) => d.id === args.databaseId) ??
+        state.databases[0];
+      if (db) {
+        const title = String(args.title || "Novo Item");
+        const statusProp = state.properties.find(
+          (p) => p.databaseId === db.id && p.type === "STATUS"
+        );
+        const dateProp = state.properties.find(
+          (p) => p.databaseId === db.id && p.type === "DATE"
+        );
+        const initialCells: Record<string, SamCellValue> = {};
+        if (statusProp && statusProp.options[0]) {
+          initialCells[statusProp.id] = { optionId: statusProp.options[0].id };
+        }
+        if (dateProp && typeof args.dueDate === "string" && args.dueDate) {
+          initialCells[dateProp.id] = { dateStart: args.dueDate };
+        }
+        const item = get().createPage({
+          title,
+          parentPageId: db.hostPageId,
+          parentDatabaseId: db.id,
+          initialCells,
+          navigate: false,
+        });
+        get().setSidePeekPageId(item.id);
+        undoData = { createdPageId: item.id };
+        resultSummary = `"${item.title}" adicionado em "${db.name}"!`;
+      }
+    } else if (proposal.toolName === "ADD_TAGS") {
+      const pageIds = Array.isArray(args.pageIds) ? (args.pageIds as string[]) : [];
+      const tags = Array.isArray(args.tags) ? (args.tags as string[]) : [];
+      const previousTagsByPage: Record<string, string[]> = {};
+      for (const pid of pageIds) {
+        const p = get().pages.find((x) => x.id === pid);
+        if (!p) continue;
+        previousTagsByPage[pid] = [...(p.tags ?? [])];
+        for (const t of tags) get().addPageTag(pid, t);
+      }
+      undoData = { previousTagsByPage };
+      resultSummary = `Tags ${tags.map((t) => `#${t}`).join(" ")} aplicadas em ${pageIds.length} nota(s)!`;
+    } else if (proposal.toolName === "MOVE_TO_FOLDER") {
+      const pageIds = Array.isArray(args.pageIds) ? (args.pageIds as string[]) : [];
+      let folderId = typeof args.folderId === "string" && args.folderId ? args.folderId : null;
+      let createdFolderId: string | null = null;
+      if (!folderId) {
+        const f = get().createFolder(String(args.folderName || "Nova Pasta"), null);
+        folderId = f.id;
+        createdFolderId = f.id;
+      }
+      const previousParents: Array<{ pageId: string; parentPageId: string | null }> = [];
+      for (const pid of pageIds) {
+        const p = get().pages.find((x) => x.id === pid);
+        if (!p) continue;
+        previousParents.push({ pageId: pid, parentPageId: p.parentPageId });
+        get().moveSidebarItem(pid, folderId);
+      }
+      undoData = { previousParents, createdFolderId };
+      resultSummary = `${pageIds.length} nota(s) movida(s) para "${String(args.folderName || "pasta")}"!`;
+    } else if (proposal.toolName === "CREATE_FOLDER") {
+      const folder = get().createFolder(String(args.folderName || "Nova Pasta"), null);
+      undoData = { createdPageId: folder.id };
+      resultSummary = `Pasta "${folder.title}" criada!`;
+    } else if (proposal.toolName === "SET_REMINDER") {
+      const beforeIds = new Set(get().reminders.map((r) => r.id));
+      get().addReminder({
+        pageId: String(args.pageId || state.activePageId || state.pages[0]?.id || ""),
+        remindAt: String(args.remindAt || new Date().toISOString()),
+        label: String(args.label || "Lembrete"),
+      });
+      const added = get().reminders.find((r) => !beforeIds.has(r.id));
+      undoData = { reminderId: added?.id ?? null };
+      resultSummary = `Lembrete "${String(args.label || "Lembrete")}" salvo!`;
+    } else if (proposal.toolName === "CREATE_CANVAS_MAP") {
+      const title = String(args.title || "Mapa Mental");
+      const rawNodes = Array.isArray(args.nodes)
+        ? (args.nodes as Array<{
+            key: string;
+            title: string;
+            text?: string;
+            linkedPageId?: string | null;
+            color?: CanvasColorKey;
+          }>)
+        : [];
+      const rawEdges = Array.isArray(args.edges)
+        ? (args.edges as Array<{ fromKey: string; toKey: string; label?: string }>)
+        : [];
+      const canvasPage = get().createCanvasPage(title, null);
+      const keyToNodeId = new Map<string, string>();
+      const centerX = 460;
+      const centerY = 260;
+      const radiusX = 340;
+      const radiusY = 210;
+
+      rawNodes.forEach((n, idx) => {
+        const isCenter = idx === 0;
+        const angle = rawNodes.length > 1 ? ((idx - 1) / Math.max(1, rawNodes.length - 1)) * Math.PI * 2 : 0;
+        const x = isCenter ? centerX : Math.round(centerX + Math.cos(angle) * radiusX);
+        const y = isCenter ? centerY : Math.round(centerY + Math.sin(angle) * radiusY);
+        const created = get().addCanvasNode(canvasPage.id, {
+          type: n.linkedPageId ? "NOTE_CARD" : "TEXT_CARD",
+          x,
+          y,
+          title: n.title,
+          text: n.text || "",
+          linkedPageId: n.linkedPageId ?? null,
+          color: n.color ?? "cobalt",
+        });
+        keyToNodeId.set(n.key, created.id);
+      });
+
+      rawEdges.forEach((e) => {
+        const fromId = keyToNodeId.get(e.fromKey);
+        const toId = keyToNodeId.get(e.toKey);
+        if (fromId && toId) {
+          get().addCanvasEdge(canvasPage.id, fromId, toId, "cobalt", e.label || "");
+        }
+      });
+
+      undoData = { createdPageId: canvasPage.id };
+      resultSummary = `Mapa Mental "${canvasPage.title}" criado e aberto!`;
+    } else if (proposal.toolName === "LINK_NOTES") {
+      const fromPage = get().pages.find((p) => p.id === args.fromPageId && !p.isInTrash);
+      const toPage = get().pages.find((p) => p.id === args.toPageId && !p.isInTrash);
+      if (fromPage && toPage) {
+        const linkHtml = buildWikiHyperlinkHtml({
+          pageId: toPage.id,
+          targetTitle: toPage.title,
+          displayText: toPage.title,
+          icon: toPage.iconValue || "📝",
+        });
+        const existingBlocks = get()
+          .blocks.filter((b) => b.pageId === fromPage.id && !b.parentBlockId)
+          .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        const lastId = existingBlocks[existingBlocks.length - 1]?.id ?? null;
+        const created = get().addBlock(
+          fromPage.id,
+          lastId,
+          "PARAGRAPH",
+          {},
+          null,
+          `Relacionado: ${linkHtml}`
+        );
+        undoData = { createdBlockIds: [created.id] };
+        resultSummary = `Conexão criada entre "${fromPage.title}" e "${toPage.title}"!`;
+      }
+    } else if (proposal.toolName === "ARCHIVE_NOTES") {
+      const pageIds = Array.isArray(args.pageIds) ? (args.pageIds as string[]) : [];
+      pageIds.forEach((pid) => get().movePageToTrash(pid));
+      undoData = { archivedPageIds: pageIds };
+      resultSummary = `${pageIds.length} nota(s) movida(s) para a Lixeira.`;
+    } else if (proposal.toolName === "COMPLETE_TASKS") {
+      const blockIds = Array.isArray(args.blockIds) ? (args.blockIds as string[]) : [];
+      blockIds.forEach((bid) =>
+        get().updateBlock(bid, { props: { checked: true } })
+      );
+      undoData = { completedBlockIds: blockIds };
+      resultSummary = `${blockIds.length} tarefa(s) marcada(s) como concluída(s)!`;
+    }
+
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      toolProposals: m.toolProposals?.map((tp) =>
+                        tp.id === proposalId
+                          ? ({
+                              ...tp,
+                              status: "EXECUTED",
+                              resultSummary,
+                              undoData,
+                            } as SamAiToolProposal)
+                          : tp
+                      ),
+                    }
+                  : m
+              ),
+            }
+          : c
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  undoAiToolProposal: (conversationId, messageId, proposalId) => {
+    const state = get();
+    const conv = state.aiConversations.find((c) => c.id === conversationId);
+    const msg = conv?.messages.find((m) => m.id === messageId);
+    const proposal = msg?.toolProposals?.find((tp) => tp.id === proposalId);
+    if (!proposal || proposal.status !== "EXECUTED") return;
+
+    const u = proposal.undoData ?? {};
+    if (typeof u.createdPageId === "string" && u.createdPageId) {
+      get().movePageToTrash(u.createdPageId);
+    }
+    if (typeof u.createdFolderId === "string" && u.createdFolderId) {
+      get().movePageToTrash(u.createdFolderId);
+    }
+    if (Array.isArray(u.createdBlockIds) && u.createdBlockIds.length > 0) {
+      get().deleteBlocks(u.createdBlockIds as string[]);
+    }
+    if (u.previousTagsByPage && typeof u.previousTagsByPage === "object") {
+      for (const [pid, prevTags] of Object.entries(
+        u.previousTagsByPage as Record<string, string[]>
+      )) {
+        get().updatePage(pid, { tags: prevTags });
+      }
+    }
+    if (Array.isArray(u.previousParents)) {
+      for (const item of u.previousParents as Array<{
+        pageId: string;
+        parentPageId: string | null;
+      }>) {
+        get().moveSidebarItem(item.pageId, item.parentPageId);
+      }
+    }
+    if (typeof u.reminderId === "string" && u.reminderId) {
+      set((s) => ({
+        reminders: s.reminders.filter((r) => r.id !== u.reminderId),
+      }));
+    }
+    if (Array.isArray(u.archivedPageIds)) {
+      (u.archivedPageIds as string[]).forEach((pid) =>
+        get().restorePageFromTrash(pid)
+      );
+    }
+    if (Array.isArray(u.completedBlockIds)) {
+      (u.completedBlockIds as string[]).forEach((bid) =>
+        get().updateBlock(bid, { props: { checked: false } })
+      );
+    }
+
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      toolProposals: m.toolProposals?.map((tp) =>
+                        tp.id === proposalId
+                          ? ({
+                              ...tp,
+                              status: "UNDONE",
+                              resultSummary: "Ação desfeita.",
+                            } as SamAiToolProposal)
+                          : tp
+                      ),
+                    }
+                  : m
+              ),
+            }
+          : c
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  rejectAiToolProposal: (conversationId, messageId, proposalId) => {
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === messageId
+                  ? {
+                      ...m,
+                      toolProposals: m.toolProposals?.map((tp) =>
+                        tp.id === proposalId
+                          ? {
+                              ...tp,
+                              status: "REJECTED",
+                              resultSummary: "Cancelado.",
+                            }
+                          : tp
+                      ),
+                    }
+                  : m
+              ),
+            }
+          : c
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  setAiMessageFeedback: (conversationId, messageId, feedback) => {
+    set((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === messageId ? { ...m, feedback } : m
+              ),
+            }
+          : c
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  deleteAiConversation: (conversationId) => {
+    set((s) => {
+      const remaining = s.aiConversations.filter((c) => c.id !== conversationId);
+      if (remaining.length === 0) return s;
+      return {
+        aiConversations: remaining,
+        activeAiConversationId:
+          s.activeAiConversationId === conversationId
+            ? remaining[0].id
+            : s.activeAiConversationId,
+      };
+    });
+    get().persistToServer();
+  },
+}));

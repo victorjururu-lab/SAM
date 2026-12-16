@@ -1,0 +1,70 @@
+# Configuração do Firebase App Hosting (Google Cloud Run) para o SAM
+# O servidor hiberna automaticamente quando ninguém está usando (minInstances: 0),
+# aproveitando ao máximo a camada gratuita e os créditos do Google Developer Program.
+
+runConfig:
+  cpu: 1
+  memoryMiB: 1024
+  concurrency: 40
+  minInstances: 0
+  maxInstances: 4
+
+env:
+  - variable: NEXT_TELEMETRY_DISABLED
+    value: "1"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: SAM_STORAGE_MODE
+    value: "firebase"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: AI_PROVIDER
+    value: "google"
+    availability:
+      - RUNTIME
+
+  # Identificação pública do app Web SAM no Firebase (projeto sam-4415d)
+  - variable: NEXT_PUBLIC_FIREBASE_API_KEY
+    value: "AIzaSyC1KcnZFSWRvaAayl90c0KBec3LBZcytrk"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
+    value: "sam-4415d.firebaseapp.com"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: NEXT_PUBLIC_FIREBASE_PROJECT_ID
+    value: "sam-4415d"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
+    value: "sam-4415d.firebasestorage.app"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  - variable: NEXT_PUBLIC_FIREBASE_APP_ID
+    value: "1:430689195600:web:0ed9703fae4dca28826355"
+    availability:
+      - BUILD
+      - RUNTIME
+
+  # Opcional: restrinja o acesso apenas ao seu e-mail (separe vários por vírgula).
+  # - variable: SAM_ALLOWED_EMAILS
+  #   value: "seu-email@gmail.com"
+  #   availability: [RUNTIME]
+
+  # Opcional: chave da API do Gemini armazenada com segurança no Secret Manager
+  # (crie rodando: firebase apphosting:secrets:set GOOGLE_GENERATIVE_AI_API_KEY)
+  # - variable: GOOGLE_GENERATIVE_AI_API_KEY
+  #   secret: GOOGLE_GENERATIVE_AI_API_KEY
+  #   availability: [RUNTIME]
