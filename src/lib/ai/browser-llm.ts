@@ -1,0 +1,502 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { MLCEngineInterface } from "@mlc-ai/web-llm";
+import {
+  activeFolders,
+  activeNotes,
+  buildSmartContextForLlm,
+  type SamAiHistoryTurn,
+  type SamAiPayload,
+} from "@/lib/ai/context/workspace-context";
+import type { ClientRetrievalOutput } from "@/lib/ai/rag/client-retrieval";
+
+export type BrowserLlmTier = "light" | "standard";
+
+export interface BrowserLlmTierMeta {
+  id: BrowserLlmTier;
+  label: string;
+  shortLabel: string;
+  sizeLabel: string;
+  description: string;
+  modelIdF16: string;
+  modelIdF32: string;
+  maxContextChars: number;
+  maxPerPageChars: number;
+  mobileWarning?: string;
+}
+
+export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
+  light: {
+    id: "light",
+    label: "Versão Leve (Celular / Rápida)",
+    shortLabel: "IA Local · Leve",
+    sizeLabel: "~390 MB",
+    description:
+      "Ideal para celulares e aparelhos com menos memória. Rápida e econômica, roda 100% no dispositivo.",
+    modelIdF16: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+    modelIdF32: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+    maxContextChars: 3800,
+    maxPerPageChars: 1600,
+  },
+  standard: {
+    id: "standard",
+    label: "Versão Padrão (Completa · Igual ao PC)",
+    shortLabel: "IA Local · Padrão",
+    sizeLabel: "~1,0 GB",
+    description:
+      "Mesmo motor completo do computador: português mais natural, respostas mais ricas e precisas.",
+    modelIdF16: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+    modelIdF32: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
+    maxContextChars: 7600,
+    maxPerPageChars: 2800,
+    mobileWarning:
+      "No celular, recomendamos usar no Wi-Fi e em aparelhos com 6–8 GB+ de RAM.",
+  },
+};
+
+export interface BrowserLlmPrefs {
+  selectedTier: BrowserLlmTier;
+  /** Quando true, usa IA Local do navegador mesmo que exista uma chave de nuvem salva */
+  preferLocalEngine: boolean;
+  /** Se o usuário já ativou o modelo local anteriormente */
+  hasActivatedBefore: boolean;
+}
+
+export type BrowserLlmStatus =
+  | "idle"
+  | "checking"
+  | "downloading"
+  | "ready"
+  | "error"
+  | "unsupported";
+
+export interface BrowserLlmRuntimeState {
+  status: BrowserLlmStatus;
+  hasWebGpu: boolean;
+  supportsF16: boolean;
+  isMobile: boolean;
+  loadedTier: BrowserLlmTier | null;
+  loadingTier: BrowserLlmTier | null;
+  cachedTiers: Record<BrowserLlmTier, boolean>;
+  progress: number;
+  progressText: string;
+  errorMessage: string | null;
+  prefs: BrowserLlmPrefs;
+}
+
+const PREFS_STORAGE_KEY = "sam_browser_ai_prefs_v1";
+
+function detectIsMobile(): boolean {
+  if (typeof window === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return (
+    window.innerWidth < 768 ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+  );
+}
+
+function loadPrefs(isMobile: boolean): BrowserLlmPrefs {
+  const fallback: BrowserLlmPrefs = {
+    selectedTier: isMobile ? "light" : "standard",
+    preferLocalEngine: false,
+    hasActivatedBefore: false,
+  };
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(PREFS_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<BrowserLlmPrefs>;
+    return {
+      selectedTier:
+        parsed.selectedTier === "light" || parsed.selectedTier === "standard"
+          ? parsed.selectedTier
+          : fallback.selectedTier,
+      preferLocalEngine: Boolean(parsed.preferLocalEngine),
+      hasActivatedBefore: Boolean(parsed.hasActivatedBefore),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+function savePrefs(prefs: BrowserLlmPrefs) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch {
+    // Ignora quota cheia
+  }
+}
+
+function translateWebLlmProgress(rawText: string, progress: number, tier: BrowserLlmTier): string {
+  const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
+  const tierName = tier === "light" ? "Versão Leve" : "Versão Padrão";
+  const lower = rawText.toLowerCase();
+  if (lower.includes("loading model from cache") || lower.includes("from cache")) {
+    return `Carregando IA Local (${tierName}) do aparelho... ${pct}%`;
+  }
+  if (lower.includes("fetching param cache") || lower.includes("download")) {
+    return `Baixando IA Local (${tierName})... ${pct}%`;
+  }
+  if (lower.includes("finish") || pct >= 100) {
+    return `Finalizando IA Local (${tierName})...`;
+  }
+  return `Preparando IA Local (${tierName})... ${pct}%`;
+}
+
+class SamBrowserLlmManager {
+  private engine: MLCEngineInterface | null = null;
+  private listeners = new Set<() => void>();
+  private initializedCapabilities = false;
+  private activeLoadToken = 0;
+
+  private state: BrowserLlmRuntimeState = {
+    status: "idle",
+    hasWebGpu: false,
+    supportsF16: true,
+    isMobile: false,
+    loadedTier: null,
+    loadingTier: null,
+    cachedTiers: { light: false, standard: false },
+    progress: 0,
+    progressText: "",
+    errorMessage: null,
+    prefs: {
+      selectedTier: "standard",
+      preferLocalEngine: false,
+      hasActivatedBefore: false,
+    },
+  };
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  getState(): BrowserLlmRuntimeState {
+    return this.state;
+  }
+
+  private setState(patch: Partial<BrowserLlmRuntimeState>) {
+    this.state = { ...this.state, ...patch };
+    this.listeners.forEach((fn) => fn());
+  }
+
+  private getModelIdForTier(tier: BrowserLlmTier): string {
+    const meta = BROWSER_LLM_TIERS[tier];
+    return this.state.supportsF16 ? meta.modelIdF16 : meta.modelIdF32;
+  }
+
+  async initCapabilities(): Promise<void> {
+    if (typeof window === "undefined") return;
+    const isMobile = detectIsMobile();
+    const prefs = loadPrefs(isMobile);
+
+    if (this.initializedCapabilities) {
+      this.setState({ isMobile, prefs });
+      return;
+    }
+    this.initializedCapabilities = true;
+
+    let hasWebGpu = false;
+    let supportsF16 = false;
+
+    try {
+      const navGpu = (navigator as Navigator & { gpu?: { requestAdapter: () => Promise<{ features?: Set<string> } | null> } }).gpu;
+      if (navGpu) {
+        const adapter = await navGpu.requestAdapter();
+        if (adapter) {
+          hasWebGpu = true;
+          supportsF16 = Boolean(adapter.features?.has("shader-f16"));
+        }
+      }
+    } catch {
+      hasWebGpu = false;
+    }
+
+    this.setState({
+      isMobile,
+      prefs,
+      hasWebGpu,
+      supportsF16,
+      status: hasWebGpu ? "idle" : "unsupported",
+    });
+
+    if (hasWebGpu) {
+      await this.refreshCacheStatus();
+    }
+  }
+
+  async refreshCacheStatus(): Promise<void> {
+    if (typeof window === "undefined" || !this.state.hasWebGpu) return;
+    try {
+      const webllm = await import("@mlc-ai/web-llm");
+      const [lightCached, standardCached] = await Promise.all([
+        webllm.hasModelInCache(this.getModelIdForTier("light")).catch(() => false),
+        webllm.hasModelInCache(this.getModelIdForTier("standard")).catch(() => false),
+      ]);
+      this.setState({
+        cachedTiers: {
+          light: Boolean(lightCached),
+          standard: Boolean(standardCached),
+        },
+      });
+    } catch {
+      // Ignora erro de inspeção de cache
+    }
+  }
+
+  setPrefs(patch: Partial<BrowserLlmPrefs>) {
+    const next: BrowserLlmPrefs = { ...this.state.prefs, ...patch };
+    savePrefs(next);
+    this.setState({ prefs: next });
+  }
+
+  async loadTier(tier: BrowserLlmTier): Promise<boolean> {
+    if (typeof window === "undefined") return false;
+    if (!this.initializedCapabilities) {
+      await this.initCapabilities();
+    }
+    if (!this.state.hasWebGpu) {
+      this.setState({
+        status: "unsupported",
+        errorMessage:
+          "Este navegador/aparelho ainda não suporta aceleração WebGPU para IA local. Você pode usar uma chave gratuita do Google Gemini nas configurações (⚙️).",
+      });
+      return false;
+    }
+
+    if (this.engine && this.state.loadedTier === tier && this.state.status === "ready") {
+      return true;
+    }
+
+    const myToken = ++this.activeLoadToken;
+    this.setPrefs({ selectedTier: tier, hasActivatedBefore: true });
+    this.setState({
+      status: "downloading",
+      loadingTier: tier,
+      progress: 0.02,
+      progressText: `Iniciando ${BROWSER_LLM_TIERS[tier].label}...`,
+      errorMessage: null,
+    });
+
+    try {
+      if (this.engine) {
+        await this.engine.unload().catch(() => {});
+        this.engine = null;
+      }
+
+      const webllm = await import("@mlc-ai/web-llm");
+      const modelId = this.getModelIdForTier(tier);
+
+      const engine = await webllm.CreateMLCEngine(modelId, {
+        initProgressCallback: (report) => {
+          if (myToken !== this.activeLoadToken) return;
+          this.setState({
+            progress: Math.max(0.02, Math.min(1, report.progress ?? 0)),
+            progressText: translateWebLlmProgress(
+              report.text ?? "",
+              report.progress ?? 0,
+              tier
+            ),
+          });
+        },
+      });
+
+      if (myToken !== this.activeLoadToken) {
+        await engine.unload().catch(() => {});
+        return false;
+      }
+
+      this.engine = engine;
+      this.setState({
+        status: "ready",
+        loadedTier: tier,
+        loadingTier: null,
+        progress: 1,
+        progressText: "IA Local pronta no seu aparelho!",
+        errorMessage: null,
+        cachedTiers: {
+          ...this.state.cachedTiers,
+          [tier]: true,
+        },
+      });
+      return true;
+    } catch (err) {
+      if (myToken !== this.activeLoadToken) return false;
+      const raw = err instanceof Error ? err.message : String(err);
+      const isOom = /memory|oom|allocation|buffer|device lost|gpu/i.test(raw);
+      const friendlyMsg =
+        tier === "standard" && (this.state.isMobile || isOom)
+          ? "A Versão Padrão precisou de mais memória do que este aparelho liberou. Experimente a Versão Leve (~390 MB) ou conecte uma chave gratuita do Gemini."
+          : `Não foi possível carregar a IA local agora (${raw.slice(0, 120)}).`;
+
+      this.setState({
+        status: "error",
+        loadedTier: null,
+        loadingTier: null,
+        progress: 0,
+        progressText: "",
+        errorMessage: friendlyMsg,
+      });
+      return false;
+    }
+  }
+
+  async cancelOrUnload(): Promise<void> {
+    this.activeLoadToken += 1;
+    if (this.engine) {
+      await this.engine.unload().catch(() => {});
+      this.engine = null;
+    }
+    this.setState({
+      status: this.state.hasWebGpu ? "idle" : "unsupported",
+      loadedTier: null,
+      loadingTier: null,
+      progress: 0,
+      progressText: "",
+    });
+  }
+
+  async clearCachedModels(tier?: BrowserLlmTier): Promise<void> {
+    await this.cancelOrUnload();
+    try {
+      const webllm = await import("@mlc-ai/web-llm");
+      const targets: BrowserLlmTier[] = tier ? [tier] : ["light", "standard"];
+      for (const t of targets) {
+        const meta = BROWSER_LLM_TIERS[t];
+        await webllm.deleteModelAllInfoInCache(meta.modelIdF16).catch(() => {});
+        await webllm.deleteModelAllInfoInCache(meta.modelIdF32).catch(() => {});
+      }
+      if (!tier && typeof caches !== "undefined") {
+        const names = await caches.keys();
+        await Promise.all(
+          names
+            .filter((n) => /webllm|mlc|tvm/i.test(n))
+            .map((n) => caches.delete(n))
+        );
+      }
+    } catch {
+      // Ignora
+    }
+    this.setPrefs({ hasActivatedBefore: false });
+    await this.refreshCacheStatus();
+  }
+
+  /**
+   * Gera resposta em streaming no navegador usando o Cérebro do SAM (notas + Canvas + histórico).
+   */
+  async generateGroundedReply(params: {
+    question: string;
+    payload: SamAiPayload;
+    retrieval: ClientRetrievalOutput;
+    answerLength: "SHORT" | "DETAILED";
+    memories: Array<{ text: string }>;
+    onToken: (partialText: string) => void;
+  }): Promise<{ text: string; engineLabel: string }> {
+    const tier = this.state.loadedTier ?? this.state.prefs.selectedTier;
+    if (!this.engine || this.state.status !== "ready") {
+      const ok = await this.loadTier(tier);
+      if (!ok || !this.engine) {
+        throw new Error(this.state.errorMessage || "IA Local indisponível.");
+      }
+    }
+
+    const meta = BROWSER_LLM_TIERS[this.state.loadedTier ?? tier];
+    const hitPageIds = [...new Set(params.retrieval.hits.map((h) => h.page.id))];
+
+    const notesContext = buildSmartContextForLlm({
+      payload: params.payload,
+      hitPageIds,
+      maxTotalChars: meta.maxContextChars,
+      maxPerPageChars: meta.maxPerPageChars,
+    });
+
+    const vaultNotesList = activeNotes(params.payload)
+      .slice(0, 25)
+      .map((p) => p.title)
+      .join(", ");
+    const foldersList = activeFolders(params.payload)
+      .map((f) => f.title)
+      .join(", ");
+
+    const memoryLine =
+      params.memories.length > 0
+        ? `\nPreferências do usuário: ${params.memories.map((m) => m.text).join("; ")}.`
+        : "";
+
+    const styleRule =
+      params.answerLength === "SHORT"
+        ? "Responda de forma curta, direta e natural em português do Brasil."
+        : "Responda de forma bem explicada e organizada em tópicos, em português do Brasil.";
+
+    const systemPrompt = `Você é o SAM, assistente pessoal do caderno de anotações do usuário.
+${styleRule}
+Regras obrigatórias:
+1. Baseie suas respostas EXCLUSIVAMENTE nas anotações e quadros abaixo quando o usuário perguntar sobre as notas dele.
+2. NUNCA invente datas, nomes, preços ou fatos que não estejam escritos abaixo. Se não encontrar nas anotações, diga com simpatia: "Não encontrei isso nas suas anotações."
+3. Cite o nome da nota em negrito quando responder (ex: **Viagem para Lisboa**).
+4. Nunca use jargões técnicos como RAG, embeddings ou JSON.${memoryLine}
+
+Cofre ativo: "${params.payload.vaultName}"
+Pastas: ${foldersList || "nenhuma"}
+Notas/Quadros no cofre: ${vaultNotesList || "nenhuma"}
+
+CONTEÚDO DAS ANOTAÇÕES E QUADROS BRANCOS:
+${notesContext}`;
+
+    const recentHistory: Array<{ role: "user" | "assistant"; content: string }> =
+      (params.payload.history ?? []).slice(-4).map((h: SamAiHistoryTurn) => ({
+        role: h.role,
+        content: h.content.slice(0, 500),
+      }));
+
+    const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [
+      { role: "system", content: systemPrompt },
+      ...recentHistory,
+      { role: "user", content: params.question },
+    ];
+
+    const stream = await this.engine.chat.completions.create({
+      messages,
+      temperature: 0.25,
+      max_tokens: params.answerLength === "SHORT" ? 420 : 820,
+      stream: true,
+    });
+
+    let fullText = "";
+    for await (const chunk of stream) {
+      const delta = chunk.choices?.[0]?.delta?.content ?? "";
+      if (delta) {
+        fullText += delta;
+        params.onToken(fullText);
+      }
+    }
+
+    return {
+      text: fullText.trim() || "Não encontrei essa informação nas suas anotações.",
+      engineLabel: meta.shortLabel,
+    };
+  }
+}
+
+export const samBrowserLlm = new SamBrowserLlmManager();
+
+export function useBrowserLlmState(): BrowserLlmRuntimeState {
+  const [state, setState] = useState<BrowserLlmRuntimeState>(() =>
+    samBrowserLlm.getState()
+  );
+
+  useEffect(() => {
+    const unsub = samBrowserLlm.subscribe(() => {
+      setState(samBrowserLlm.getState());
+    });
+    samBrowserLlm.initCapabilities();
+    return unsub;
+  }, []);
+
+  return state;
+}

@@ -1,9 +1,10 @@
-import { generateObject } from "ai";
-import { z } from "zod";
 import type { SamAiCitationItem, SamAiConfidence } from "@/types/workspace";
-import { hasConfiguredLlm, type EffectiveAiConfig } from "@/lib/ai/providers/ai-config";
-import { getSamLanguageModel } from "@/lib/ai/providers/registry";
-import type { SamAiHistoryTurn, SamAiPayload } from "@/lib/ai/context/workspace-context";
+import type { EffectiveAiConfig } from "@/lib/ai/providers/ai-config";
+import {
+  buildCanvasSearchChunks,
+  type SamAiHistoryTurn,
+  type SamAiPayload,
+} from "@/lib/ai/context/workspace-context";
 import { getRealEmbeddingsForSearch } from "@/lib/ai/rag/embedding-cache";
 import {
   hitsToCitations,
@@ -81,119 +82,7 @@ function localContextualize(
 }
 
 /**
- * Etapa 0 com LLM rápido: reescreve perguntas ambíguas usando o histórico
- * e cria até 3 reformulações com sinônimos naturais para ampliar a busca.
- */
-async function llmExpandQuery(
-  question: string,
-  history: SamAiHistoryTurn[],
-  activePageTitle?: string,
-  aiConfig?: EffectiveAiConfig
-): Promise<{ standalone: string; variants: string[] } | null> {
-  if (!hasConfiguredLlm(aiConfig)) return null;
-  try {
-    const { model } = getSamLanguageModel("fast", aiConfig);
-    const recentHistory = history
-      .slice(-6)
-      .map((m) => `${m.role === "user" ? "Usuário" : "Assistente"}: ${m.content.slice(0, 260)}`)
-      .join("\n");
-
-    const { object } = await generateObject({
-      model,
-      schema: z.object({
-        standaloneQuestion: z
-          .string()
-          .describe("A pergunta completa e autossuficiente em português, resolvendo pronomes pelo histórico."),
-        searchQueries: z
-          .array(z.string())
-          .max(3)
-          .describe(
-            "Até 3 variações curtas de busca em português usando sinônimos cotidianos (ex: 'hotel' -> 'hospedagem pousada diária reserva')."
-          ),
-      }),
-      prompt: `Você melhora buscas nas anotações pessoais de um usuário brasileiro.
-Nota aberta agora: "${activePageTitle ?? "nenhuma"}"
-${recentHistory ? `Conversa recente:\n${recentHistory}\n` : ""}
-Pergunta atual: "${question}"
-
-Reescreva a pergunta para ficar clara sozinha (se usar "isso", "dele", "e no ano passado?", complete com o assunto anterior) e sugira até 3 buscas alternativas curtas com palavras e sinônimos que podem estar escritos nas notas.`,
-    });
-
-    return {
-      standalone: object.standaloneQuestion || question,
-      variants: (object.searchQueries ?? []).filter((q) => q.trim().length > 2),
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Etapa 2 com LLM rápido (Reranker): recebe até 20 trechos candidatos e seleciona
- * os mais certeiros para responder exatamente à pergunta do usuário.
- */
-async function llmRerankHits(
-  standaloneQuestion: string,
-  candidates: RetrievalHit[],
-  topK: number,
-  aiConfig?: EffectiveAiConfig
-): Promise<{ hits: RetrievalHit[]; confidence: SamAiConfidence; note?: string } | null> {
-  if (!hasConfiguredLlm(aiConfig) || candidates.length <= 2) return null;
-  try {
-    const { model } = getSamLanguageModel("fast", aiConfig);
-    const list = candidates
-      .slice(0, 20)
-      .map(
-        (h, idx) =>
-          `[${idx}] Nota "${h.page.title}"${h.page.tags?.length ? ` (#${h.page.tags.join(" #")})` : ""}: ${h.contextText.slice(0, 420)}`
-      )
-      .join("\n\n");
-
-    const { object } = await generateObject({
-      model,
-      schema: z.object({
-        selectedIndices: z
-          .array(z.number().int())
-          .max(topK)
-          .describe("Índices dos trechos mais úteis, ordenados do mais certeiro para o menos certeiro."),
-        confidence: z
-          .enum(["HIGH", "MEDIUM", "LOW", "NONE"])
-          .describe(
-            "HIGH se a resposta exata está clara nos trechos; MEDIUM se há pistas boas mas parciais; LOW se só há menção distante; NONE se nenhum trecho responde à pergunta."
-          ),
-        reason: z
-          .string()
-          .describe("Frase bem curta em português explicando o que encontrou nos trechos escolhidos."),
-      }),
-      prompt: `Pergunta do usuário: "${standaloneQuestion}"
-
-Trechos candidatos encontrados nas anotações:
-${list}
-
-Escolha APENAS os índices que realmente ajudam a responder à pergunta (do melhor para o menos relevante). Se nenhum trecho responder ao que foi perguntado, retorne lista vazia e confidence="NONE".`,
-    });
-
-    const picked: RetrievalHit[] = [];
-    const seen = new Set<number>();
-    for (const idx of object.selectedIndices) {
-      if (idx >= 0 && idx < candidates.length && !seen.has(idx)) {
-        seen.add(idx);
-        picked.push(candidates[idx]);
-      }
-    }
-
-    return {
-      hits: picked,
-      confidence: picked.length === 0 ? "NONE" : object.confidence,
-      note: object.reason,
-    };
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Reordenação local de precisão (Etapa 2 quando sem LLM):
+ * Reordenação local de precisão:
  * avalia frase por frase dentro dos 20 candidatos para subir o trecho que tem a resposta exata
  * (ex: frase com valor em R$ para pergunta "quanto custa?", frase com data para "quando?").
  */
@@ -250,27 +139,23 @@ export async function runPrecisionRetrieval(params: {
   const activePage = payload.pages.find((p) => p.id === payload.activePageId);
   const now = payload.nowIso ? new Date(payload.nowIso) : new Date();
 
-  // Etapa 0 — Entendimento da pergunta e contexto da conversa
+  // Etapa 0 — Entendimento da pergunta e contexto da conversa (rápido e sem gastar chamadas extras de API)
   const localCtx = localContextualize(question, payload.history ?? [], activePage?.title);
   let standaloneQuestion = localCtx.standalone;
   let expandedQueries = [...localCtx.extra];
 
-  if (!skipLlmStages && hasConfiguredLlm(aiConfig)) {
-    const expanded = await llmExpandQuery(question, payload.history ?? [], activePage?.title, aiConfig);
-    if (expanded) {
-      standaloneQuestion = expanded.standalone;
-      expandedQueries = [...new Set([...expandedQueries, ...expanded.variants])];
-      if (expanded.variants.length > 0) {
-        reasoningSteps.push(
-          `Ampliei a busca também com termos parecidos: ${expanded.variants.slice(0, 3).map((v) => `"${v}"`).join(", ")}.`
-        );
-      }
-    }
-  } else if (localCtx.extra.length > 0) {
+  if (localCtx.extra.length > 0) {
     reasoningSteps.push("Considerei o assunto das mensagens anteriores da nossa conversa.");
   }
 
-  // Etapa 1 — Busca ampla (até 24 candidatos) combinando palavras + significado
+  // Inclui automaticamente todos os Quadros Brancos (Canvas) nos trechos pesquisáveis
+  const canvasChunks = buildCanvasSearchChunks(payload);
+  const allSearchChunks =
+    canvasChunks.length > 0
+      ? [...payload.ragChunks, ...canvasChunks]
+      : payload.ragChunks;
+
+  // Etapa 1 — Busca híbrida (palavras-chave BM25 + radicais PT-BR + sinônimos + Canvas + embeddings quando disponíveis)
   const allQueries = [standaloneQuestion, question, ...expandedQueries].filter(
     (q, i, arr) => q.trim().length > 1 && arr.indexOf(q) === i
   );
@@ -278,7 +163,7 @@ export async function runPrecisionRetrieval(params: {
     ? null
     : await getRealEmbeddingsForSearch({
         queries: allQueries,
-        chunks: payload.ragChunks,
+        chunks: allSearchChunks,
         aiConfig,
       });
 
@@ -289,7 +174,7 @@ export async function runPrecisionRetrieval(params: {
   const stage1 = retrieveRelevant({
     query: standaloneQuestion,
     extraQueries: [question, ...expandedQueries],
-    chunks: payload.ragChunks,
+    chunks: allSearchChunks,
     pages: payload.pages,
     scopeType: payload.scopeType,
     scopePageId: payload.scopePageId,
@@ -327,24 +212,9 @@ export async function runPrecisionRetrieval(params: {
     `Analisei ${stage1.hits.length} trecho${stage1.hits.length > 1 ? "s" : ""} candidato${stage1.hits.length > 1 ? "s" : ""} nas suas notas.`
   );
 
-  // Etapa 2 — Refinamento / Reordenação (Reranking)
-  let finalHits: RetrievalHit[] = [];
-  let confidence: SamAiConfidence = stage1.confidence;
-
-  if (!skipLlmStages && hasConfiguredLlm(aiConfig) && stage1.hits.length > 2) {
-    const reranked = await llmRerankHits(standaloneQuestion, stage1.hits, topK, aiConfig);
-    if (reranked) {
-      finalHits = reranked.hits;
-      confidence = reranked.confidence;
-      if (reranked.note) {
-        reasoningSteps.push(`Seleção final: ${reranked.note}`);
-      }
-    } else {
-      finalHits = localSentenceRerank(stage1.hits, stage1.analysis, topK);
-    }
-  } else {
-    finalHits = localSentenceRerank(stage1.hits, stage1.analysis, topK);
-  }
+  // Etapa 2 — Refinamento / Reordenação local ultrarrápida (economiza cota de API e mantém 1 chamada única)
+  const finalHits = localSentenceRerank(stage1.hits, stage1.analysis, topK);
+  const confidence: SamAiConfidence = stage1.confidence;
 
   const citations = hitsToCitations(finalHits, Math.min(topK, 6));
   if (citations.length > 0) {

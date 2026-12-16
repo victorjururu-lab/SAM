@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Cpu,
+  Download,
   Eye,
   FileText,
   GraduationCap,
@@ -49,7 +51,15 @@ import {
   htmlToLiteText,
   type SamAiAttachment,
   type SamAiBlockLite,
+  type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
+import { runClientPrecisionRetrieval } from "@/lib/ai/rag/client-retrieval";
+import {
+  BROWSER_LLM_TIERS,
+  samBrowserLlm,
+  useBrowserLlmState,
+  type BrowserLlmTier,
+} from "@/lib/ai/browser-llm";
 import { cn, generateId } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
 import { AiMarkdown } from "@/components/ai/chat-panel/ai-markdown";
@@ -141,6 +151,7 @@ export function AiAgentSidePanel({
     deleteAiConversation,
     updateAiConversationScope,
     appendAiChatMessage,
+    updateAiChatMessage,
     confirmAiToolProposal,
     undoAiToolProposal,
     rejectAiToolProposal,
@@ -158,6 +169,8 @@ export function AiAgentSidePanel({
   const [expandedReasonMsgIds, setExpandedReasonMsgIds] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
+  const [dismissedLocalCard, setDismissedLocalCard] = useState(false);
+  const browserLlm = useBrowserLlmState();
   const [aiConfig, setAiConfig] = useState<ClientAiConfigState>(DEFAULT_CLIENT_CONFIG);
   const [attachments, setAttachments] = useState<SamAiAttachment[]>([]);
   const chatBubbleStyle = useAppearanceStore(
@@ -357,39 +370,138 @@ export function AiAgentSidePanel({
         content: m.content.slice(0, 700),
       }));
 
+      const fullPayload: SamAiPayload = {
+        vaultId: activeVaultId,
+        vaultName: currentVault?.name ?? "Cofre Atual",
+        nowIso: now,
+        scopeType,
+        scopePageId: effectiveScopePageId,
+        activePageId,
+        pages,
+        blocks: liteBlocks,
+        databases: activeDatabases.map((d) => ({
+          id: d.id,
+          name: d.name,
+          hostPageId: d.hostPageId,
+          iconValue: d.iconValue,
+        })),
+        properties: properties.map((p) => ({
+          id: p.id,
+          databaseId: p.databaseId,
+          name: p.name,
+          type: p.type,
+          options: p.options,
+        })),
+        cellValues,
+        reminders,
+        canvases,
+        ragChunks: liteChunks,
+        history,
+        attachments: allAttachments,
+        mode: opts?.mode ?? "CHAT",
+      };
+
+      const useCloudLlm =
+        aiConfig.configured && !browserLlm.prefs.preferLocalEngine;
+      const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
+      const isExplicitAction =
+        (opts?.mode && opts.mode !== "CHAT") ||
+        /\b(crie|criar|anote|anota|mova|mover|coloque na pasta|adicione tag|lembre[- ]me|lembrete|faxina|limpar|mapa mental|quiz|cart[oõ]es de estudo)\b/i.test(
+          trimmed
+        );
+      const localTier = browserLlm.loadedTier ?? browserLlm.prefs.selectedTier;
+      const canUseBrowserLlm =
+        !useCloudLlm &&
+        !isVaultPrivate &&
+        !hasVisualAttachments &&
+        !isExplicitAction &&
+        browserLlm.hasWebGpu &&
+        (browserLlm.status === "ready" ||
+          (browserLlm.prefs.hasActivatedBefore &&
+            browserLlm.cachedTiers[localTier]));
+
+      if (canUseBrowserLlm) {
+        const effectiveQ =
+          trimmed || "Analise o conteúdo anexo e resuma os pontos principais.";
+        const retrieval = runClientPrecisionRetrieval({
+          question: effectiveQ,
+          payload: fullPayload,
+          topK: 6,
+        });
+
+        const replyMsgId = generateId("msg");
+        const tierLabel = BROWSER_LLM_TIERS[localTier].shortLabel;
+
+        appendAiChatMessage(activeConv.id, {
+          id: replyMsgId,
+          role: "assistant",
+          content: "",
+          citations: retrieval.citations,
+          toolProposals: [],
+          groundedFound: retrieval.hits.length > 0,
+          confidence: retrieval.confidence,
+          reasoningSteps: retrieval.reasoningSteps,
+          engineLabel: tierLabel,
+          pending: true,
+          createdAt: new Date().toISOString(),
+        });
+
+        const generated = await samBrowserLlm.generateGroundedReply({
+          question:
+            allAttachments.length > 0
+              ? `${effectiveQ}\n\n${allAttachments
+                  .filter((a) => a.text)
+                  .map((a) => `[${a.name}]: ${a.text?.slice(0, 3000)}`)
+                  .join("\n")}`
+              : effectiveQ,
+          payload: fullPayload,
+          retrieval,
+          answerLength: aiConfig.preferences.answerLength,
+          memories: aiConfig.memories,
+          onToken: (partial) => {
+            updateAiChatMessage(
+              activeConv.id,
+              replyMsgId,
+              { content: partial, pending: true },
+              false
+            );
+          },
+        });
+
+        const admitsNotFound =
+          /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
+            generated.text
+              .toLowerCase()
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+          );
+
+        updateAiChatMessage(
+          activeConv.id,
+          replyMsgId,
+          {
+            content: generated.text,
+            citations: admitsNotFound ? [] : retrieval.citations,
+            groundedFound: !admitsNotFound && retrieval.hits.length > 0,
+            confidence: admitsNotFound ? "NONE" : retrieval.confidence,
+            engineLabel: generated.engineLabel,
+            pending: false,
+          },
+          true
+        );
+
+        if (aiConfig.preferences.voiceReply) {
+          speakTextPt(generated.text);
+        }
+        return;
+      }
+
       const res = await samFetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           question: trimmed,
-          vaultId: activeVaultId,
-          vaultName: currentVault?.name ?? "Cofre Atual",
-          nowIso: now,
-          scopeType,
-          scopePageId: effectiveScopePageId,
-          activePageId,
-          pages,
-          blocks: liteBlocks,
-          databases: activeDatabases.map((d) => ({
-            id: d.id,
-            name: d.name,
-            hostPageId: d.hostPageId,
-            iconValue: d.iconValue,
-          })),
-          properties: properties.map((p) => ({
-            id: p.id,
-            databaseId: p.databaseId,
-            name: p.name,
-            type: p.type,
-            options: p.options,
-          })),
-          cellValues,
-          reminders,
-          canvases,
-          ragChunks: liteChunks,
-          history,
-          attachments: allAttachments,
-          mode: opts?.mode ?? "CHAT",
+          ...fullPayload,
         }),
       });
 
@@ -401,10 +513,25 @@ export function AiAgentSidePanel({
         confidence?: SamAiConfidence;
         reasoningSteps?: string[];
         savedMemories?: string[];
+        usedProvider?: string;
+        modelId?: string;
       };
 
       const answerText =
         data.answer || "Desculpe, não consegui processar sua pergunta agora.";
+
+      const resolvedEngineLabel =
+        data.usedProvider === "google"
+          ? data.modelId || "Gemini 2.5 Flash"
+          : data.usedProvider === "openai"
+            ? data.modelId || "ChatGPT"
+            : data.usedProvider === "anthropic"
+              ? data.modelId || "Claude"
+              : data.usedProvider === "ollama"
+                ? data.modelId || "Ollama Local"
+                : data.usedProvider === "privacy-guard"
+                  ? "Cofre Privado"
+                  : "Busca Rápida";
 
       appendAiChatMessage(activeConv.id, {
         id: generateId("msg"),
@@ -415,6 +542,7 @@ export function AiAgentSidePanel({
         groundedFound: data.groundedFound ?? true,
         confidence: data.confidence,
         reasoningSteps: data.reasoningSteps,
+        engineLabel: resolvedEngineLabel,
         createdAt: new Date().toISOString(),
       });
 
@@ -441,15 +569,22 @@ export function AiAgentSidePanel({
     }
   };
 
-  const providerBadgeLabel = !aiConfig.configured
-    ? "Modo Local"
-    : aiConfig.provider === "google"
+  const usingCloudEngine =
+    aiConfig.configured && !browserLlm.prefs.preferLocalEngine;
+
+  const providerBadgeLabel = usingCloudEngine
+    ? aiConfig.provider === "google"
       ? "Gemini"
       : aiConfig.provider === "openai"
         ? "ChatGPT"
         : aiConfig.provider === "anthropic"
           ? "Claude"
-          : "Ollama Local";
+          : "Ollama"
+    : browserLlm.status === "ready" && browserLlm.loadedTier
+      ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
+      : browserLlm.status === "downloading"
+        ? `Baixando ${Math.round(browserLlm.progress * 100)}%`
+        : "IA Local";
 
   const isVaultPrivate = aiConfig.preferences.blockedVaultIds.includes(activeVaultId);
 
@@ -778,6 +913,165 @@ export function AiAgentSidePanel({
             </div>
           )}
 
+          {/* Card Compacto de Ativação da IA Local no Aparelho (Versão Leve / Padrão) */}
+          {!usingCloudEngine &&
+            browserLlm.status !== "ready" &&
+            (browserLlm.status === "downloading" ||
+              browserLlm.status === "error" ||
+              !dismissedLocalCard) && (
+              <div className="mx-3 mt-2 p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-2 text-[11px] shrink-0">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-medium text-sam-ink-primary">
+                    <Cpu className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                    <span>
+                      {browserLlm.status === "downloading"
+                        ? "Preparando IA Local Gratuita"
+                        : browserLlm.hasWebGpu
+                          ? "Ative a IA Local Gratuita no aparelho"
+                          : "Conecte uma chave gratuita do Gemini"}
+                    </span>
+                  </div>
+                  {browserLlm.status !== "downloading" && (
+                    <button
+                      type="button"
+                      onClick={() => setDismissedLocalCard(true)}
+                      className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted"
+                      title="Ocultar aviso"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {browserLlm.status === "downloading" ? (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[10px] text-sam-ink-muted">
+                      <span className="truncate">{browserLlm.progressText}</span>
+                      <span className="font-semibold text-sam-ink-primary shrink-0 ml-2">
+                        {Math.round(browserLlm.progress * 100)}%
+                      </span>
+                    </div>
+                    <div className="w-full h-1.5 rounded-full bg-sam-subtle overflow-hidden">
+                      <div
+                        className="h-full bg-sam-accent transition-all duration-300"
+                        style={{
+                          width: `${Math.max(4, Math.round(browserLlm.progress * 100))}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => samBrowserLlm.cancelOrUnload()}
+                        className="text-[10px] text-sam-ink-muted hover:text-sam-ink-primary underline"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                ) : !browserLlm.hasWebGpu ? (
+                  <div className="space-y-1.5 text-[10px] text-sam-ink-muted">
+                    <p>
+                      Este navegador não suporta WebGPU para rodar IA local. Cole uma chave gratuita do Gemini para respostas completas sem baixar nada.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setSettingsOpen(true)}
+                      className="px-2.5 py-1 rounded-lg bg-sam-accent text-sam-accent-fg font-medium text-[11px]"
+                    >
+                      Configurar chave própria
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(["light", "standard"] as BrowserLlmTier[]).map((t) => {
+                        const meta = BROWSER_LLM_TIERS[t];
+                        const sel = browserLlm.prefs.selectedTier === t;
+                        const cached = browserLlm.cachedTiers[t];
+                        return (
+                          <button
+                            key={t}
+                            type="button"
+                            onClick={() =>
+                              samBrowserLlm.setPrefs({ selectedTier: t })
+                            }
+                            className={cn(
+                              "text-left px-2 py-1.5 rounded-lg border transition-colors",
+                              sel
+                                ? "border-sam-accent bg-sam-accent-soft/40 text-sam-ink-primary"
+                                : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:border-sam-accent/40"
+                            )}
+                          >
+                            <div className="font-medium text-[10px] flex items-center justify-between gap-1">
+                              <span>{t === "light" ? "Leve" : "Padrão (PC)"}</span>
+                              <span className="text-[9px] text-sam-ink-muted">
+                                {meta.sizeLabel}
+                              </span>
+                            </div>
+                            <div className="text-[9px] text-sam-ink-muted truncate mt-0.5">
+                              {cached
+                                ? "Já baixada no aparelho"
+                                : t === "light"
+                                  ? "Ideal para celular"
+                                  : "Mais inteligente"}
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {browserLlm.isMobile &&
+                      browserLlm.prefs.selectedTier === "standard" && (
+                        <p className="text-[10px] text-sam-ink-muted">
+                          No celular, a Versão Padrão funciona melhor no Wi-Fi e em aparelhos com 6–8 GB+ de RAM.
+                        </p>
+                      )}
+
+                    {browserLlm.status === "error" && browserLlm.errorMessage && (
+                      <div className="p-2 rounded-lg bg-sam-subtle text-[10px] text-sam-ink-secondary space-y-1">
+                        <p>{browserLlm.errorMessage}</p>
+                        {browserLlm.prefs.selectedTier === "standard" && (
+                          <button
+                            type="button"
+                            onClick={() => samBrowserLlm.loadTier("light")}
+                            className="text-sam-accent font-medium underline"
+                          >
+                            Tentar Versão Leve (~390 MB)
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          samBrowserLlm.loadTier(browserLlm.prefs.selectedTier)
+                        }
+                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-sam-accent text-sam-accent-fg font-medium hover:opacity-90 flex items-center justify-center gap-1.5 text-[11px]"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>
+                          {browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
+                            ? "Carregar IA Local"
+                            : "Ativar IA Local (1x só)"}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSettingsOpen(true)}
+                        className="px-2 py-1.5 rounded-lg bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary text-[10px] shrink-0"
+                        title="Conectar sua própria chave do Gemini, ChatGPT ou Claude"
+                      >
+                        Chave própria
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
           {/* Lista de Mensagens */}
           <div
             style={{ backgroundColor: "var(--sam-chat-panel-bg)" }}
@@ -876,6 +1170,12 @@ export function AiAgentSidePanel({
                       {msg.confidence === "NONE" && (
                         <span className="px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted">
                           Não encontrado nas notas
+                        </span>
+                      )}
+
+                      {msg.engineLabel && (
+                        <span className="px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted font-medium">
+                          {msg.engineLabel}
                         </span>
                       )}
 

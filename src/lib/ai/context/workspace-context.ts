@@ -8,7 +8,7 @@ import type {
   SamRagChunk,
   SamReminder,
 } from "@/types/workspace";
-import { stripHtmlToText } from "@/lib/utils/cn";
+import { simpleHash, stripHtmlToText } from "@/lib/utils/cn";
 import { normalizeText, stemTokens } from "@/lib/ai/rag/text-analysis";
 
 /**
@@ -173,19 +173,156 @@ export function getPageMarkdown(
     const fields = describeCollectionItem(payload, page.id);
     if (fields) lines.unshift(fields);
   }
-  // Quadro Branco
+  // Quadro Branco (Canvas): formata grupos, caixas de texto, notas vinculadas e setas
   const canvas = payload.canvases?.[page.id];
   if (canvas?.nodes.length) {
-    lines.push(
-      "Cartões do quadro: " +
-        canvas.nodes
-          .map((n) => [n.title, n.text, n.url].filter(Boolean).join(": "))
-          .filter(Boolean)
-          .join(" | ")
-    );
+    const nodeLabel = (nodeId: string) => {
+      const n = canvas.nodes.find((x) => x.id === nodeId);
+      if (!n) return "";
+      if (n.title?.trim()) return n.title.trim();
+      if (n.text?.trim()) return n.text.trim().slice(0, 48);
+      if (n.linkedPageId) {
+        return payload.pages.find((p) => p.id === n.linkedPageId)?.title ?? "Nota";
+      }
+      return "Cartão";
+    };
+
+    lines.push("## Cartões no Quadro Branco (Canvas)");
+    for (const n of canvas.nodes) {
+      if (n.type === "GROUP_CARD") {
+        if (n.title?.trim()) lines.push(`### Grupo: ${n.title.trim()}`);
+      } else if (n.type === "NOTE_CARD" && n.linkedPageId) {
+        const linked = payload.pages.find((p) => p.id === n.linkedPageId);
+        lines.push(`- Nota vinculada: **${linked?.title ?? n.title ?? "Nota"}**`);
+      } else {
+        const head = n.title?.trim() ? `**${n.title.trim()}**: ` : "";
+        const body = [n.text?.trim(), n.url?.trim()].filter(Boolean).join(" — ");
+        if (head || body) lines.push(`- ${head}${body}`);
+      }
+    }
+    if (canvas.edges?.length) {
+      const edgeLines = canvas.edges
+        .map((e) => {
+          const a = nodeLabel(e.fromNodeId);
+          const b = nodeLabel(e.toNodeId);
+          if (!a || !b) return "";
+          return e.label?.trim() ? `- ${a} --(${e.label.trim()})--> ${b}` : `- ${a} --> ${b}`;
+        })
+        .filter(Boolean);
+      if (edgeLines.length) {
+        lines.push("## Conexões (Setas) no Quadro");
+        lines.push(...edgeLines);
+      }
+    }
   }
   const text = lines.join("\n");
   return text.length > maxChars ? `${text.slice(0, maxChars)}\n…(continua)` : text;
+}
+
+/**
+ * Converte todas as caixas de texto, grupos e conexões de todos os Quadros Brancos (Canvas)
+ * em trechos pesquisáveis para o motor de busca do Assistente SAM.
+ */
+export function buildCanvasSearchChunks(
+  payload: SamAiPayload
+): Array<Omit<SamRagChunk, "embedding">> {
+  const out: Array<Omit<SamRagChunk, "embedding">> = [];
+  if (!payload.canvases) return out;
+
+  for (const page of payload.pages) {
+    if (page.isInTrash || page.kind !== "CANVAS") continue;
+    const board = payload.canvases[page.id];
+    if (!board?.nodes?.length) continue;
+
+    for (const node of board.nodes) {
+      const parts: string[] = [];
+      if (node.title?.trim()) parts.push(node.title.trim());
+      if (node.text?.trim()) parts.push(node.text.trim());
+      if (node.url?.trim()) parts.push(node.url.trim());
+      if (node.linkedPageId) {
+        const linked = payload.pages.find((p) => p.id === node.linkedPageId);
+        if (linked?.title) parts.push(`Nota vinculada: ${linked.title}`);
+      }
+      const content = parts.join(" — ").trim();
+      if (!content) continue;
+
+      out.push({
+        id: `canvas_chunk_${page.id}_${node.id}`,
+        workspaceId: payload.vaultId,
+        pageId: page.id,
+        blockId: null,
+        databaseId: page.parentDatabaseId ?? null,
+        ancestryPath: page.ancestryPath,
+        headingBreadcrumb: `${page.title} › ${node.type === "GROUP_CARD" ? "Grupo" : "Quadro Branco"}`,
+        content,
+        contentHash: simpleHash(content),
+        updatedAt: page.updatedAt,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Monta um pacote de contexto limpo e coerente (notas e quadros completos em vez de migalhas soltas)
+ * ajustado ao limite de tamanho do motor (Nuvem vs. IA Local no navegador).
+ */
+export function buildSmartContextForLlm(params: {
+  payload: SamAiPayload;
+  hitPageIds: string[];
+  maxTotalChars: number;
+  maxPerPageChars: number;
+}): string {
+  const { payload, hitPageIds, maxTotalChars, maxPerPageChars } = params;
+  const pages = activeNotes(payload);
+  if (pages.length === 0) return "O cofre atual ainda não tem anotações.";
+
+  const orderedIds: string[] = [];
+  const pushUnique = (id?: string | null) => {
+    if (!id || orderedIds.includes(id)) return;
+    if (pages.some((p) => p.id === id)) orderedIds.push(id);
+  };
+
+  // 1. Primeiro, as páginas mais relevantes encontradas na busca
+  for (const id of hitPageIds) pushUnique(id);
+  // 2. Depois, a nota/quadro aberto agora (se estiver no escopo)
+  if (payload.scopeType !== "DATABASE") {
+    pushUnique(payload.activePageId);
+  }
+  // 3. Por fim, as demais notas/quadros recentes do cofre (se couberem no orçamento de contexto)
+  const remaining = [...pages]
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .map((p) => p.id);
+  if (payload.scopeType === "WORKSPACE") {
+    for (const id of remaining) pushUnique(id);
+  }
+
+  const sections: string[] = [];
+  let usedChars = 0;
+
+  for (const pid of orderedIds) {
+    const p = pages.find((x) => x.id === pid);
+    if (!p) continue;
+    const isPriority = hitPageIds.includes(pid) || pid === payload.activePageId;
+    const budgetForPage = Math.min(
+      isPriority ? maxPerPageChars : Math.floor(maxPerPageChars * 0.6),
+      maxTotalChars - usedChars
+    );
+    if (budgetForPage < 180) break;
+
+    const md = getPageMarkdown(payload, pid, budgetForPage).trim();
+    if (!md) continue;
+
+    const kindLabel = p.kind === "CANVAS" ? "Quadro Branco" : "Nota";
+    const section = `=== ${kindLabel}: "${p.title || "Sem título"}" ===\n${md}`;
+    if (usedChars + section.length > maxTotalChars && sections.length > 0) {
+      break;
+    }
+    sections.push(section);
+    usedChars += section.length + 2;
+  }
+
+  return sections.join("\n\n");
 }
 
 export function describeCollectionItem(payload: SamAiPayload, pageId: string): string {

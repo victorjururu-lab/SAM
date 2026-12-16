@@ -516,6 +516,8 @@ export interface SamAiChatMessage {
   reasoningSteps?: string[];
   /** Ainda recebendo texto (streaming) */
   pending?: boolean;
+  /** Qual motor gerou a resposta (ex: "IA Local · Leve", "IA Local · Padrão", "Gemini 2.5 Flash") */
+  engineLabel?: string;
   createdAt: string;
 }
 

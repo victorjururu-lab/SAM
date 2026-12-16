@@ -12,6 +12,7 @@ import {
 import {
   activeFolders,
   activeNotes,
+  buildSmartContextForLlm,
   getPageMarkdown,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
@@ -168,18 +169,16 @@ export async function POST(request: Request) {
 
         const activePage = payload.pages.find((p) => p.id === payload.activePageId);
         const activeNotePreview = activePage
-          ? `NOTA ABERTA AGORA: "${activePage.title}"\n${getPageMarkdown(payload, activePage.id, 1800)}`
+          ? `NOTA/QUADRO ABERTO AGORA: "${activePage.title}"\n${getPageMarkdown(payload, activePage.id, 4000)}`
           : "Nenhuma nota aberta no momento.";
 
-        const notesContext =
-          retrieval.hits.length > 0
-            ? retrieval.hits
-                .map(
-                  (h, idx) =>
-                    `[Fonte ${idx + 1} — Nota "${h.page.title}"${h.page.tags?.length ? ` (${h.page.tags.map((t) => `#${t}`).join(" ")})` : ""}]\n${h.contextText}`
-                )
-                .join("\n\n")
-            : "Nenhum trecho correspondente foi encontrado na busca inicial.";
+        const hitPageIds = [...new Set(retrieval.hits.map((h) => h.page.id))];
+        const notesContext = buildSmartContextForLlm({
+          payload,
+          hitPageIds,
+          maxTotalChars: 28000,
+          maxPerPageChars: 4500,
+        });
 
         const memoriesBlock =
           config.memories.length > 0
@@ -315,14 +314,16 @@ ${notesContext}`;
           uid: user.uid,
         });
         const errHint =
-          llmErr instanceof Error ? llmErr.message.slice(0, 110) : "erro de conexão";
+          llmErr instanceof Error ? llmErr.message.slice(0, 140) : "erro de conexão";
         return NextResponse.json({
           ...local,
+          answer: `⚠️ **Não consegui conectar à sua IA externa (${config.provider})**: ${errHint}\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
           reasoningSteps: [
             ...local.reasoningSteps,
-            `Provedor externo indisponível no momento (${errHint}) — respondi com o motor local do SAM.`,
+            `Provedor externo indisponível no momento (${errHint}) — respondi com a busca local do SAM.`,
           ],
           usedProvider: "local-fallback",
+          providerError: errHint,
         });
       }
     }

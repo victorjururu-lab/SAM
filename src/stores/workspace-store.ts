@@ -378,6 +378,12 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     conversationId: string,
     message: SamAiChatMessage
   ) => void;
+  updateAiChatMessage: (
+    conversationId: string,
+    messageId: string,
+    patch: Partial<SamAiChatMessage>,
+    persist?: boolean
+  ) => void;
   confirmAiToolProposal: (
     conversationId: string,
     messageId: string,
@@ -4135,6 +4141,25 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       }),
     }));
     get().persistToServer();
+  },
+
+  updateAiChatMessage: (conversationId, messageId, patch, persist = false) => {
+    rawSet((s) => ({
+      aiConversations: s.aiConversations.map((c) =>
+        c.id === conversationId
+          ? {
+              ...c,
+              updatedAt: new Date().toISOString(),
+              messages: c.messages.map((m) =>
+                m.id === messageId ? { ...m, ...patch } : m
+              ),
+            }
+          : c
+      ),
+    }));
+    if (persist) {
+      get().persistToServer();
+    }
   },
 
   confirmAiToolProposal: (conversationId, messageId, proposalId) => {
