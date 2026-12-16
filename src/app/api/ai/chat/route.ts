@@ -7,8 +7,8 @@ import {
 import {
   buildCascadeCandidates,
   createModelForProvider,
-  discoverBestCerebrasModel,
   discoverBestGroqChatModel,
+  discoverBestNvidiaModel,
   markCandidateCooldown,
 } from "@/lib/ai/providers/registry";
 import {
@@ -320,15 +320,15 @@ ${notesContext}`;
               const firstMsg =
                 firstErr instanceof Error ? firstErr.message : String(firstErr);
 
-              // 1) Se modelo foi renomeado/aposentado na Groq ou Cerebras, auto-descobre o ativo na conta
+              // 1) Se modelo foi renomeado/aposentado na Groq ou NVIDIA, auto-descobre o ativo na conta
               if (
-                (cand.provider === "groq" || cand.provider === "cerebras") &&
+                (cand.provider === "groq" || cand.provider === "nvidia") &&
                 /does not exist|not found|decommissioned|do not have access/i.test(firstMsg)
               ) {
                 const discovered =
                   cand.provider === "groq"
                     ? await discoverBestGroqChatModel(cand.apiKey, false, [activeModelId])
-                    : await discoverBestCerebrasModel(cand.apiKey, [activeModelId]);
+                    : await discoverBestNvidiaModel(cand.apiKey, [activeModelId]);
                 if (discovered && discovered !== activeModelId) {
                   activeModelId = discovered;
                   activeModel = createModelForProvider(

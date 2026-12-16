@@ -78,10 +78,12 @@ const DEFAULT_CLIENT_CONFIG: ClientAiConfigState = {
   ollamaBaseUrl: "http://localhost:11434/v1",
   maskedKeys: {
     groq: null,
-    cerebras: null,
+    nvidia: null,
     google: null,
     mistral: null,
     openrouter: null,
+    cloudflare: null,
+    cohere: null,
     openai: null,
     anthropic: null,
   },
@@ -637,23 +639,27 @@ export function AiAgentSidePanel({
       const resolvedEngineLabel =
         data.usedProvider === "groq"
           ? `Groq · ${(data.modelId || "gpt-oss-120b").replace(/^openai\//i, "")}`
-          : data.usedProvider === "cerebras"
-            ? `Cerebras · ${data.modelId || "llama-3.3-70b"}`
+          : data.usedProvider === "nvidia"
+            ? `NVIDIA · ${(data.modelId || "llama-3.3-70b").replace(/^meta\//i, "")}`
             : data.usedProvider === "google"
               ? data.modelId || "Gemini 3.5 Flash Lite"
               : data.usedProvider === "mistral"
                 ? `Mistral · ${data.modelId || "small"}`
                 : data.usedProvider === "openrouter"
                   ? `OpenRouter · ${data.modelId || "free"}`
-                  : data.usedProvider === "openai"
-                    ? data.modelId || "ChatGPT"
-                    : data.usedProvider === "anthropic"
-                      ? data.modelId || "Claude"
-                      : data.usedProvider === "ollama"
-                        ? data.modelId || "Ollama Local"
-                        : data.usedProvider === "privacy-guard"
-                          ? "Cofre Privado"
-                          : "Busca Rápida";
+                  : data.usedProvider === "cloudflare"
+                    ? "Cloudflare · Llama 3.1"
+                    : data.usedProvider === "cohere"
+                      ? `Cohere · ${data.modelId || "command-a"}`
+                      : data.usedProvider === "openai"
+                        ? data.modelId || "ChatGPT"
+                        : data.usedProvider === "anthropic"
+                          ? data.modelId || "Claude"
+                          : data.usedProvider === "ollama"
+                            ? data.modelId || "Ollama Local"
+                            : data.usedProvider === "privacy-guard"
+                              ? "Cofre Privado"
+                              : "Busca Rápida";
 
       appendAiChatMessage(activeConv.id, {
         id: generateId("msg"),
@@ -703,19 +709,23 @@ export function AiAgentSidePanel({
       ? "Nuvem Auto"
       : aiConfig.provider === "groq"
         ? "Groq"
-        : aiConfig.provider === "cerebras"
-          ? "Cerebras"
+        : aiConfig.provider === "nvidia"
+          ? "NVIDIA"
           : aiConfig.provider === "google"
             ? "Gemini"
             : aiConfig.provider === "mistral"
               ? "Mistral"
               : aiConfig.provider === "openrouter"
                 ? "OpenRouter"
-                : aiConfig.provider === "openai"
-                  ? "ChatGPT"
-                  : aiConfig.provider === "anthropic"
-                    ? "Claude"
-                    : "Ollama"
+                : aiConfig.provider === "cloudflare"
+                  ? "Cloudflare"
+                  : aiConfig.provider === "cohere"
+                    ? "Cohere"
+                    : aiConfig.provider === "openai"
+                      ? "ChatGPT"
+                      : aiConfig.provider === "anthropic"
+                        ? "Claude"
+                        : "Ollama"
     : browserLlm.status === "ready" && browserLlm.loadedTier
       ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
       : browserLlm.status === "downloading"

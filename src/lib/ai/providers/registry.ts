@@ -143,23 +143,23 @@ export async function discoverBestGroqChatModel(
   });
 }
 
-export async function discoverBestCerebrasModel(
+export async function discoverBestNvidiaModel(
   apiKey: string,
   excludeIds: string[] = []
 ): Promise<string | null> {
   return discoverOpenAiCompatibleModel({
-    cacheKey: "cerebras:reasoning",
-    modelsUrl: "https://api.cerebras.ai/v1/models",
+    cacheKey: "nvidia:reasoning",
+    modelsUrl: "https://integrate.api.nvidia.com/v1/models",
     apiKey,
     excludeIds,
     preferredPatterns: [
-      /gpt-oss-120b/i,
-      /qwen-3.*235b/i,
-      /qwen-3.*32b/i,
-      /llama-3\.3-70b/i,
-      /llama-4/i,
-      /qwen/i,
-      /llama/i,
+      /^meta\/llama-3\.3-70b-instruct$/i,
+      /^meta\/llama-3\.1-70b-instruct$/i,
+      /^qwen\/qwen3/i,
+      /^qwen\/qwen2\.5-72b/i,
+      /llama-3\.3/i,
+      /llama-3\.1/i,
+      /mistral/i,
     ],
   });
 }
@@ -179,13 +179,13 @@ export function createModelForProvider(
     return groq(modelId);
   }
 
-  if (provider === "cerebras") {
-    const cerebras = createOpenAI({
-      baseURL: "https://api.cerebras.ai/v1",
+  if (provider === "nvidia") {
+    const nvidia = createOpenAI({
+      baseURL: "https://integrate.api.nvidia.com/v1",
       apiKey,
       compatibility: "compatible",
     });
-    return cerebras(modelId);
+    return nvidia(modelId);
   }
 
   if (provider === "mistral") {
@@ -208,6 +208,28 @@ export function createModelForProvider(
       },
     });
     return openrouter(modelId);
+  }
+
+  if (provider === "cloudflare") {
+    // Formato aceito: "ACCOUNT_ID:API_TOKEN"
+    const sep = apiKey.indexOf(":");
+    const accountId = sep > 0 ? apiKey.slice(0, sep).trim() : "";
+    const token = sep > 0 ? apiKey.slice(sep + 1).trim() : apiKey.trim();
+    const cf = createOpenAI({
+      baseURL: `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/v1`,
+      apiKey: token,
+      compatibility: "compatible",
+    });
+    return cf(modelId);
+  }
+
+  if (provider === "cohere") {
+    const cohere = createOpenAI({
+      baseURL: "https://api.cohere.ai/compatibility/v1",
+      apiKey,
+      compatibility: "compatible",
+    });
+    return cohere(modelId);
   }
 
   if (provider === "openai") {
@@ -270,15 +292,41 @@ function defaultModelsForCloudProvider(
     return list;
   }
 
-  if (provider === "cerebras") {
-    const id = customModel || "llama-3.3-70b";
+  if (provider === "nvidia") {
+    const id = customModel || "meta/llama-3.3-70b-instruct";
+    return [
+      {
+        modelId: id,
+        maxContextChars: 18000,
+        maxPerPageChars: 3800,
+        allowMultiStepTools: false,
+        label: `NVIDIA · ${id.replace(/^meta\//i, "")}`,
+      },
+    ];
+  }
+
+  if (provider === "cloudflare") {
+    const id = customModel || "@cf/meta/llama-3.1-8b-instruct";
+    return [
+      {
+        modelId: id,
+        maxContextChars: 10000,
+        maxPerPageChars: 2400,
+        allowMultiStepTools: false,
+        label: "Cloudflare · Llama 3.1",
+      },
+    ];
+  }
+
+  if (provider === "cohere") {
+    const id = customModel || "command-a-03-2025";
     return [
       {
         modelId: id,
         maxContextChars: 16000,
         maxPerPageChars: 3600,
         allowMultiStepTools: false,
-        label: `Cerebras · ${id}`,
+        label: `Cohere · ${id}`,
       },
     ];
   }

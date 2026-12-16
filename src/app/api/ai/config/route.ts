@@ -13,8 +13,8 @@ import {
 import {
   buildCascadeCandidates,
   createModelForProvider,
-  discoverBestCerebrasModel,
   discoverBestGroqChatModel,
+  discoverBestNvidiaModel,
 } from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
@@ -23,12 +23,20 @@ import {
 import { generateId } from "@/lib/utils/cn";
 
 function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
+  const cfEnv =
+    process.env.CLOUDFLARE_AI_KEY ||
+    (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN
+      ? `${process.env.CLOUDFLARE_ACCOUNT_ID}:${process.env.CLOUDFLARE_API_TOKEN}`
+      : undefined);
+
   return {
     groq: maskKey(rawKeys?.groq || process.env.GROQ_API_KEY),
-    cerebras: maskKey(rawKeys?.cerebras || process.env.CEREBRAS_API_KEY),
+    nvidia: maskKey(rawKeys?.nvidia || process.env.NVIDIA_API_KEY),
     google: maskKey(rawKeys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
     mistral: maskKey(rawKeys?.mistral || process.env.MISTRAL_API_KEY),
     openrouter: maskKey(rawKeys?.openrouter || process.env.OPENROUTER_API_KEY),
+    cloudflare: maskKey(rawKeys?.cloudflare || cfEnv),
+    cohere: maskKey(rawKeys?.cohere || process.env.COHERE_API_KEY),
     openai: maskKey(rawKeys?.openai || process.env.OPENAI_API_KEY),
     anthropic: maskKey(rawKeys?.anthropic || process.env.ANTHROPIC_API_KEY),
   };
@@ -36,13 +44,20 @@ function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
 
 function getActiveServerProviderIds(): string[] {
   const active: string[] = [];
-  if (process.env.GROQ_API_KEY) active.push("groq");
-  if (process.env.CEREBRAS_API_KEY) active.push("cerebras");
-  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) active.push("google");
-  if (process.env.MISTRAL_API_KEY) active.push("mistral");
-  if (process.env.OPENROUTER_API_KEY) active.push("openrouter");
-  if (process.env.OPENAI_API_KEY) active.push("openai");
-  if (process.env.ANTHROPIC_API_KEY) active.push("anthropic");
+  if (process.env.GROQ_API_KEY) active.push("Groq");
+  if (process.env.NVIDIA_API_KEY) active.push("NVIDIA");
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) active.push("Gemini");
+  if (process.env.MISTRAL_API_KEY) active.push("Mistral");
+  if (process.env.OPENROUTER_API_KEY) active.push("OpenRouter");
+  if (
+    process.env.CLOUDFLARE_AI_KEY ||
+    (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN)
+  ) {
+    active.push("Cloudflare");
+  }
+  if (process.env.COHERE_API_KEY) active.push("Cohere");
+  if (process.env.OPENAI_API_KEY) active.push("OpenAI");
+  if (process.env.ANTHROPIC_API_KEY) active.push("Claude");
   return active;
 }
 
@@ -214,13 +229,13 @@ export async function POST(request: Request) {
       } catch (testErr) {
         const msg = testErr instanceof Error ? testErr.message : String(testErr);
         if (
-          (cand.provider === "groq" || cand.provider === "cerebras") &&
+          (cand.provider === "groq" || cand.provider === "nvidia") &&
           /does not exist|not found|decommissioned/i.test(msg)
         ) {
           const discovered =
             cand.provider === "groq"
               ? await discoverBestGroqChatModel(cand.apiKey, true, [modelId])
-              : await discoverBestCerebrasModel(cand.apiKey, [modelId]);
+              : await discoverBestNvidiaModel(cand.apiKey, [modelId]);
           if (discovered) {
             modelId = discovered;
             model = createModelForProvider(cand.provider, cand.apiKey, discovered);

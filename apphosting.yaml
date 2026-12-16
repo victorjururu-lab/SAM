@@ -73,8 +73,8 @@ env:
     availability:
       - RUNTIME
 
-  # - variable: CEREBRAS_API_KEY
-  #   secret: CEREBRAS_API_KEY
+  # - variable: NVIDIA_API_KEY
+  #   secret: NVIDIA_API_KEY
   #   availability:
   #     - RUNTIME
 
@@ -90,5 +90,16 @@ env:
 
   # - variable: OPENROUTER_API_KEY
   #   secret: OPENROUTER_API_KEY
+  #   availability:
+  #     - RUNTIME
+
+  # Formato para Cloudflare: "SEU_ACCOUNT_ID:SEU_API_TOKEN"
+  # - variable: CLOUDFLARE_AI_KEY
+  #   secret: CLOUDFLARE_AI_KEY
+  #   availability:
+  #     - RUNTIME
+
+  # - variable: COHERE_API_KEY
+  #   secret: COHERE_API_KEY
   #   availability:
   #     - RUNTIME

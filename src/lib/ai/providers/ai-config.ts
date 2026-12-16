@@ -13,10 +13,12 @@ import {
 export type SamAiProvider =
   | "auto"
   | "groq"
-  | "cerebras"
+  | "nvidia"
   | "google"
   | "mistral"
   | "openrouter"
+  | "cloudflare"
+  | "cohere"
   | "openai"
   | "anthropic"
   | "ollama";
@@ -151,10 +153,12 @@ export async function updateUserAiConfigFile(
 
 export const CASCADE_PROVIDER_ORDER: SamCloudKeyProvider[] = [
   "groq",
-  "cerebras",
+  "nvidia",
   "google",
   "mistral",
   "openrouter",
+  "cloudflare",
+  "cohere",
   "openai",
   "anthropic",
 ];
@@ -162,12 +166,20 @@ export const CASCADE_PROVIDER_ORDER: SamCloudKeyProvider[] = [
 export function collectAvailableCloudKeys(
   file: SamAiConfigFile
 ): Partial<Record<SamCloudKeyProvider, string>> {
+  const cfCombined =
+    process.env.CLOUDFLARE_AI_KEY ||
+    (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN
+      ? `${process.env.CLOUDFLARE_ACCOUNT_ID}:${process.env.CLOUDFLARE_API_TOKEN}`
+      : undefined);
+
   const envMap: Record<SamCloudKeyProvider, string | undefined> = {
     groq: process.env.GROQ_API_KEY,
-    cerebras: process.env.CEREBRAS_API_KEY,
+    nvidia: process.env.NVIDIA_API_KEY,
     google: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
     mistral: process.env.MISTRAL_API_KEY,
     openrouter: process.env.OPENROUTER_API_KEY,
+    cloudflare: cfCombined,
+    cohere: process.env.COHERE_API_KEY,
     openai: process.env.OPENAI_API_KEY,
     anthropic: process.env.ANTHROPIC_API_KEY,
   };

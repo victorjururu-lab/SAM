@@ -37,10 +37,12 @@ export interface ClientAiConfigState {
   provider:
     | "auto"
     | "groq"
-    | "cerebras"
+    | "nvidia"
     | "google"
     | "mistral"
     | "openrouter"
+    | "cloudflare"
+    | "cohere"
     | "openai"
     | "anthropic"
     | "ollama";
@@ -51,10 +53,12 @@ export interface ClientAiConfigState {
   activeServerProviders?: string[];
   maskedKeys: {
     groq: string | null;
-    cerebras: string | null;
+    nvidia: string | null;
     google: string | null;
     mistral: string | null;
     openrouter: string | null;
+    cloudflare: string | null;
+    cohere: string | null;
     openai: string | null;
     anthropic: string | null;
   };
@@ -90,7 +94,7 @@ const PROVIDERS: Array<{
     id: "auto",
     label: "Automático (Cascata Gratuita)",
     shortLabel: "Automático",
-    hint: "Alterna sozinho entre Groq, Cerebras, Gemini, Mistral e OpenRouter",
+    hint: "Alterna sozinho entre Groq, NVIDIA, Gemini, Mistral, OpenRouter, Cloudflare e Cohere",
     defaultModel: "automático",
   },
   {
@@ -103,19 +107,19 @@ const PROVIDERS: Array<{
     keyLinkLabel: "Criar chave grátis (sem cartão)",
   },
   {
-    id: "cerebras",
-    label: "Cerebras (Llama 3.3 70B)",
-    shortLabel: "Cerebras",
-    hint: "Ultrarrápida · ~1 milhão de tokens/dia grátis",
-    defaultModel: "llama-3.3-70b",
-    keyUrl: "https://cloud.cerebras.ai/",
-    keyLinkLabel: "Criar chave grátis",
+    id: "nvidia",
+    label: "NVIDIA NIM (Llama 3.3 70B)",
+    shortLabel: "NVIDIA",
+    hint: "Gratuita contínua (~40 req/min) sem cartão",
+    defaultModel: "meta/llama-3.3-70b-instruct",
+    keyUrl: "https://build.nvidia.com/explore/discover",
+    keyLinkLabel: "Pegar chave gratuita (nvapi-...)",
   },
   {
     id: "google",
     label: "Google Gemini",
     shortLabel: "Gemini",
-    hint: "Rápido e lê fotos/PDFs",
+    hint: "Rápido e lê fotos/PDFs (projeto Free)",
     defaultModel: "gemini-3.5-flash-lite",
     keyUrl: "https://aistudio.google.com/apikey",
     keyLinkLabel: "Abrir Google AI Studio",
@@ -124,7 +128,7 @@ const PROVIDERS: Array<{
     id: "mistral",
     label: "Mistral AI",
     shortLabel: "Mistral",
-    hint: "Ótimo português · plano gratuito generoso",
+    hint: "Ótimo português · plano gratuito sem cartão",
     defaultModel: "mistral-small-latest",
     keyUrl: "https://console.mistral.ai/api-keys/",
     keyLinkLabel: "Criar chave grátis",
@@ -133,9 +137,27 @@ const PROVIDERS: Array<{
     id: "openrouter",
     label: "OpenRouter (Grátis)",
     shortLabel: "OpenRouter",
-    hint: "Roteia vários modelos abertos gratuitos",
+    hint: "50 perguntas/dia grátis (modelos abertos)",
     defaultModel: "openrouter/free",
     keyUrl: "https://openrouter.ai/settings/keys",
+    keyLinkLabel: "Criar chave grátis",
+  },
+  {
+    id: "cloudflare",
+    label: "Cloudflare Workers AI",
+    shortLabel: "Cloudflare",
+    hint: "10.000 Neurons/dia grátis (formato: ACCOUNT_ID:TOKEN)",
+    defaultModel: "@cf/meta/llama-3.1-8b-instruct",
+    keyUrl: "https://dash.cloudflare.com/",
+    keyLinkLabel: "Abrir Cloudflare Dashboard",
+  },
+  {
+    id: "cohere",
+    label: "Cohere (Command A)",
+    shortLabel: "Cohere",
+    hint: "1.000 chamadas/mês grátis sem cartão",
+    defaultModel: "command-a-03-2025",
+    keyUrl: "https://dashboard.cohere.com/api-keys",
     keyLinkLabel: "Criar chave grátis",
   },
   {
