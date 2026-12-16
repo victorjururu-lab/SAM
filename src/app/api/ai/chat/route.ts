@@ -5,9 +5,11 @@ import {
   hasConfiguredLlm,
 } from "@/lib/ai/providers/ai-config";
 import {
-  createGroqModelById,
+  buildCascadeCandidates,
+  createModelForProvider,
+  discoverBestCerebrasModel,
   discoverBestGroqChatModel,
-  getSamLanguageModel,
+  markCandidateCooldown,
 } from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
@@ -161,36 +163,22 @@ export async function POST(request: Request) {
       aiConfig: config,
     });
 
-    // 2. Modo LLM Completo (Gemini / OpenAI / Anthropic / Ollama Local)
+    // 2. Modo LLM Completo com Cascata Automática Multi-Provedor (Groq -> Cerebras -> Gemini -> Mistral -> OpenRouter -> ...)
     if (hasConfiguredLlm(config)) {
-      try {
-        const initial = getSamLanguageModel("reasoning", config);
-        let activeModel = initial.model;
-        const provider = initial.provider;
-        let modelId = initial.modelId;
+      const hasVisualAttachments = (payload.attachments ?? []).some(
+        (a) => Boolean(a.dataBase64)
+      );
+      const candidates = buildCascadeCandidates(config, { hasVisualAttachments });
+
+      if (candidates.length > 0) {
         const { tools, proposals, savedMemories, extraSteps } = buildSamAgentTools({
           payload,
           readOnly: config.preferences.readOnly,
           uid: user.uid,
         });
 
-        const isGroqProvider = provider === "groq";
         const activePage = payload.pages.find((p) => p.id === payload.activePageId);
-        const activeNotePreview = activePage
-          ? `NOTA/QUADRO ABERTO AGORA: "${activePage.title}"\n${getPageMarkdown(
-              payload,
-              activePage.id,
-              isGroqProvider ? 2200 : 4000
-            )}`
-          : "Nenhuma nota aberta no momento.";
-
         const hitPageIds = [...new Set(retrieval.hits.map((h) => h.page.id))];
-        const notesContext = buildSmartContextForLlm({
-          payload,
-          hitPageIds,
-          maxTotalChars: isGroqProvider ? 11500 : 28000,
-          maxPerPageChars: isGroqProvider ? 2800 : 4500,
-        });
 
         const memoriesBlock =
           config.memories.length > 0
@@ -216,7 +204,26 @@ export async function POST(request: Request) {
                   ? "MODO FAXINA DO COFRE: Chame analyzeVaultHealth, apresente um diagnóstico simples (notas soltas, sem tags, vazias, duplicadas, conexões sugeridas) e proponha ações seguras de organização."
                   : "";
 
-        const systemPrompt = `Você é o SAM, um assistente pessoal amigável, acolhedor, direto e extremamente confiável integrado ao caderno de anotações do usuário.
+        const buildSystemPromptForCandidate = (
+          maxTotalChars: number,
+          maxPerPageChars: number
+        ) => {
+          const activeNotePreview = activePage
+            ? `NOTA/QUADRO ABERTO AGORA: "${activePage.title}"\n${getPageMarkdown(
+                payload,
+                activePage.id,
+                Math.min(4000, maxPerPageChars)
+              )}`
+            : "Nenhuma nota aberta no momento.";
+
+          const notesContext = buildSmartContextForLlm({
+            payload,
+            hitPageIds,
+            maxTotalChars,
+            maxPerPageChars,
+          });
+
+          return `Você é o SAM, um assistente pessoal amigável, acolhedor, direto e extremamente confiável integrado ao caderno de anotações do usuário.
 DATA E HORA ATUAL: ${payload.nowIso}
 COFRE ATIVO: "${payload.vaultName}"
 PASTAS EXISTENTES: ${folderCatalog || "nenhuma"}
@@ -239,159 +246,194 @@ ${SAM_APP_HELP_GUIDE}
 
 ${activeNotePreview}
 
-TRECHOS ENCONTRADOS NA BUSCA NAS NOTAS (Confiança estimada: ${retrieval.confidence}):
+CONTEÚDO DAS ANOTAÇÕES E QUADROS BRANCOS (Confiança estimada: ${retrieval.confidence}):
 ${notesContext}`;
+        };
 
-        // Monta histórico + mensagem atual (com suporte multimodal para fotos/PDFs/áudio)
-        const messages: CoreMessage[] = payload.history.slice(-8).map((h) => ({
-          role: h.role,
-          content: h.content,
-        }));
+        const buildMessagesForCandidate = (supportsMultimodal: boolean): CoreMessage[] => {
+          const msgs: CoreMessage[] = payload.history.slice(-8).map((h) => ({
+            role: h.role,
+            content: h.content,
+          }));
 
-        const userParts: UserContent = [];
-        let extraAttachmentText = "";
-        for (const att of payload.attachments ?? []) {
-          if (att.dataBase64 && att.mimeType.startsWith("image/")) {
-            userParts.push({
-              type: "image",
-              image: `data:${att.mimeType};base64,${att.dataBase64}`,
-            });
-          } else if (att.dataBase64 && att.mimeType === "application/pdf") {
-            userParts.push({
-              type: "file",
-              data: Buffer.from(att.dataBase64, "base64"),
-              mimeType: "application/pdf",
-            });
-          } else if (att.text) {
-            extraAttachmentText += `\n\n[Conteúdo de "${att.name}"]:\n${att.text.slice(0, 12000)}`;
+          const userParts: UserContent = [];
+          let extraAttachmentText = "";
+          for (const att of payload.attachments ?? []) {
+            if (supportsMultimodal && att.dataBase64 && att.mimeType.startsWith("image/")) {
+              userParts.push({
+                type: "image",
+                image: `data:${att.mimeType};base64,${att.dataBase64}`,
+              });
+            } else if (supportsMultimodal && att.dataBase64 && att.mimeType === "application/pdf") {
+              userParts.push({
+                type: "file",
+                data: Buffer.from(att.dataBase64, "base64"),
+                mimeType: "application/pdf",
+              });
+            } else if (att.text) {
+              extraAttachmentText += `\n\n[Conteúdo de "${att.name}"]:\n${att.text.slice(0, 12000)}`;
+            }
           }
-        }
-        userParts.push({
-          type: "text",
-          text: `${effectiveQuestion}${extraAttachmentText}`,
-        });
-        messages.push({ role: "user", content: userParts });
+          userParts.push({
+            type: "text",
+            text: `${effectiveQuestion}${extraAttachmentText}`,
+          });
+          msgs.push({ role: "user", content: userParts });
+          return msgs;
+        };
 
-        const isGemini3 = provider === "google" && /^gemini-3/i.test(modelId);
-        const isGroq = provider === "groq";
         const wantsWorkspaceTools =
           payload.mode !== "CHAT" ||
           /\b(crie|criar|anote|anota|mova|mover|coloque na pasta|adicione tag|lembre[- ]me|lembrete|faxina|limpar|mapa mental|quiz|cart[oõ]es de estudo|tarefas? pendentes?|minhas tarefas|resumo do dia|revis[aã]o da semana|organize|organizar)\b/i.test(
             effectiveQuestion
           );
 
-        const useTools = (!isGemini3 && !isGroq) || wantsWorkspaceTools;
-        const stepLimit = isGemini3 ? 1 : isGroq ? 3 : 6;
+        const failedNotes: string[] = [];
 
-        let result;
-        try {
-          result = await generateText({
-            model: activeModel,
-            system: systemPrompt,
-            messages,
-            ...(useTools ? { tools, maxSteps: stepLimit } : {}),
-            temperature: 0.2,
-          });
-        } catch (toolErr) {
-          const toolMsg =
-            toolErr instanceof Error ? toolErr.message : String(toolErr);
+        for (const cand of candidates) {
+          let activeModel = cand.model;
+          let activeModelId = cand.modelId;
+          const isGemini3 = cand.provider === "google" && /^gemini-3/i.test(activeModelId);
+          const supportsMultimodal =
+            cand.provider === "google" ||
+            cand.provider === "openai" ||
+            cand.provider === "anthropic";
+          const useTools = cand.allowMultiStepTools || wantsWorkspaceTools;
+          const stepLimit = isGemini3 ? 1 : cand.allowMultiStepTools ? 6 : 2;
+          const systemPrompt = buildSystemPromptForCandidate(
+            cand.maxContextChars,
+            cand.maxPerPageChars
+          );
+          const messages = buildMessagesForCandidate(supportsMultimodal);
 
-          // Auto-recuperação + rodízio inteligente na Groq:
-          // 1) Se o modelo não existir, descobre o melhor ativo na conta.
-          // 2) Se atingir cota/limite (429 / TPM / RPD / 413), alterna automaticamente para outro modelo (ex: gpt-oss-120b -> gpt-oss-20b), dobrando a cota gratuita!
-          const isGroqModelMissing =
-            isGroq &&
-            /does not exist|not found|decommissioned|do not have access/i.test(
-              toolMsg
-            );
-          const isGroqQuotaOrSize =
-            isGroq &&
-            /429|rate.?limit|tokens per minute|requests per day|too large|413|quota|limit reached/i.test(
-              toolMsg
-            );
-
-          if (isGroq && config.apiKey && (isGroqModelMissing || isGroqQuotaOrSize)) {
-            const fallbackId =
-              isGroqQuotaOrSize && /^openai\/gpt-oss-120b$/i.test(modelId)
-                ? "openai/gpt-oss-20b"
-                : await discoverBestGroqChatModel(
-                    config.apiKey,
-                    isGroqQuotaOrSize,
-                    [modelId]
-                  );
-
-            if (fallbackId && fallbackId !== modelId) {
-              modelId = fallbackId;
-              activeModel = createGroqModelById(config.apiKey, fallbackId);
-              const compactSystem = isGroqQuotaOrSize
-                ? `${systemPrompt.slice(0, 7500)}\n\n(Contexto compactado automaticamente para economizar cota)`
-                : systemPrompt;
+          try {
+            let result;
+            try {
               result = await generateText({
                 model: activeModel,
-                system: compactSystem,
-                messages: isGroqQuotaOrSize ? messages.slice(-3) : messages,
+                system: systemPrompt,
+                messages,
+                ...(useTools ? { tools, maxSteps: stepLimit } : {}),
                 temperature: 0.2,
               });
-              extraSteps.push(
-                isGroqQuotaOrSize
-                  ? `Limite temporário no modelo principal — alternado automaticamente para ${fallbackId}.`
-                  : `Modelo atualizado automaticamente para ${fallbackId}.`
-              );
-            } else {
-              throw toolErr;
+            } catch (firstErr) {
+              const firstMsg =
+                firstErr instanceof Error ? firstErr.message : String(firstErr);
+
+              // 1) Se modelo foi renomeado/aposentado na Groq ou Cerebras, auto-descobre o ativo na conta
+              if (
+                (cand.provider === "groq" || cand.provider === "cerebras") &&
+                /does not exist|not found|decommissioned|do not have access/i.test(firstMsg)
+              ) {
+                const discovered =
+                  cand.provider === "groq"
+                    ? await discoverBestGroqChatModel(cand.apiKey, false, [activeModelId])
+                    : await discoverBestCerebrasModel(cand.apiKey, [activeModelId]);
+                if (discovered && discovered !== activeModelId) {
+                  activeModelId = discovered;
+                  activeModel = createModelForProvider(
+                    cand.provider,
+                    cand.apiKey,
+                    discovered,
+                    config.ollamaBaseUrl
+                  );
+                  result = await generateText({
+                    model: activeModel,
+                    system: systemPrompt,
+                    messages,
+                    temperature: 0.2,
+                  });
+                } else {
+                  throw firstErr;
+                }
+              } else if (
+                useTools &&
+                /thought_?signature|functionCall|tool_use_failed|tool/i.test(firstMsg)
+              ) {
+                // 2) Se o provedor rejeitou tools, responde direto sem tools usando o contexto completo
+                result = await generateText({
+                  model: activeModel,
+                  system: systemPrompt,
+                  messages,
+                  temperature: 0.2,
+                });
+              } else {
+                throw firstErr;
+              }
             }
-          } else if (
-            useTools &&
-            /thought_?signature|functionCall|tool_use_failed|tool/i.test(toolMsg)
-          ) {
-            // Fallback imediato sem tools caso o modelo rejeite o esquema de ferramenta
-            result = await generateText({
-              model: activeModel,
-              system: systemPrompt,
-              messages,
-              temperature: 0.2,
-            });
-          } else {
-            throw toolErr;
+
+            const finalAnswer =
+              result.text?.trim() ||
+              (proposals.length > 0
+                ? "Deixei tudo preparado na prévia aqui embaixo! É só clicar em **Aplicar** para confirmar (você pode desfazer depois se quiser)."
+                : "Não encontrei essa informação nas suas anotações.");
+
+            const admitsNotFound =
+              /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
+                finalAnswer
+                  .toLowerCase()
+                  .normalize("NFD")
+                  .replace(/[\u0300-\u036f]/g, "")
+              );
+
+            if (failedNotes.length > 0) {
+              extraSteps.push(
+                `Cascata automática: ${failedNotes.join("; ")} → respondido por ${cand.provider} (${activeModelId}).`
+              );
+            }
+
+            const responseData = {
+              answer: finalAnswer,
+              citations: admitsNotFound ? [] : retrieval.citations,
+              toolProposals: proposals,
+              groundedFound:
+                !admitsNotFound &&
+                (retrieval.hits.length > 0 || proposals.length > 0 || extraSteps.length > 0),
+              confidence: admitsNotFound
+                ? ("NONE" as SamAiConfidence)
+                : retrieval.confidence,
+              reasoningSteps: [...retrieval.reasoningSteps, ...extraSteps],
+              usedProvider: cand.provider,
+              modelId: activeModelId,
+              savedMemories,
+            };
+
+            if (cacheKey && proposals.length === 0 && savedMemories.length === 0) {
+              if (replyCache.size > 150) replyCache.clear();
+              replyCache.set(cacheKey, { ts: Date.now(), data: responseData });
+            }
+
+            return NextResponse.json(responseData);
+          } catch (candErr) {
+            const msg =
+              candErr instanceof Error ? candErr.message : String(candErr);
+            const isDailyOrDepleted =
+              /requests per day|tokens per day|depleted|billing|insufficient|credit|daily/i.test(
+                msg
+              );
+            const isRateLimit =
+              /429|rate.?limit|tokens per minute|quota|too many|overloaded|503|502/i.test(
+                msg
+              );
+
+            // Coloca este provedor/modelo em cooldown para a próxima pergunta já pular direto pro próximo!
+            if (isDailyOrDepleted) {
+              markCandidateCooldown(cand.provider, activeModelId, 15 * 60 * 1000);
+            } else if (isRateLimit) {
+              markCandidateCooldown(cand.provider, activeModelId, 90 * 1000);
+            } else {
+              markCandidateCooldown(cand.provider, activeModelId, 60 * 1000);
+            }
+
+            failedNotes.push(`${cand.provider}/${activeModelId} indisponível`);
+            console.warn(
+              `[SAM Cascade] Falha em ${cand.provider}/${activeModelId}, tentando próximo da fila:`,
+              msg.slice(0, 140)
+            );
           }
         }
 
-        const finalAnswer =
-          result.text?.trim() ||
-          (proposals.length > 0
-            ? "Deixei tudo preparado na prévia aqui embaixo! É só clicar em **Aplicar** para confirmar (você pode desfazer depois se quiser)."
-            : "Não encontrei essa informação nas suas anotações.");
-
-        const admitsNotFound =
-          /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
-            finalAnswer
-              .toLowerCase()
-              .normalize("NFD")
-              .replace(/[\u0300-\u036f]/g, "")
-          );
-
-        const responseData = {
-          answer: finalAnswer,
-          citations: admitsNotFound ? [] : retrieval.citations,
-          toolProposals: proposals,
-          groundedFound: !admitsNotFound && (retrieval.hits.length > 0 || proposals.length > 0 || extraSteps.length > 0),
-          confidence: admitsNotFound
-            ? ("NONE" as SamAiConfidence)
-            : retrieval.confidence,
-          reasoningSteps: [...retrieval.reasoningSteps, ...extraSteps],
-          usedProvider: provider,
-          modelId,
-          savedMemories,
-        };
-
-        if (cacheKey && proposals.length === 0 && savedMemories.length === 0) {
-          if (replyCache.size > 150) replyCache.clear();
-          replyCache.set(cacheKey, { ts: Date.now(), data: responseData });
-        }
-
-        return NextResponse.json(responseData);
-      } catch (llmErr) {
-        // Fallback gracioso para o motor local caso a API externa falhe (ex: cota, sem internet, Ollama desligado)
+        // Se TODOS os provedores configurados na cascata falharam/atingiram limite, cai no motor local com aviso claro
         const local = runLocalAssistantEngine({
           question: effectiveQuestion,
           payload,
@@ -400,17 +442,16 @@ ${notesContext}`;
           memories: config.memories,
           uid: user.uid,
         });
-        const errHint =
-          llmErr instanceof Error ? llmErr.message.slice(0, 140) : "erro de conexão";
+        const summaryErr = failedNotes.join(" · ");
         return NextResponse.json({
           ...local,
-          answer: `⚠️ **Não consegui conectar à sua IA externa (${config.provider})**: ${errHint}\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
+          answer: `⚠️ **Os provedores de IA na nuvem atingiram o limite momentâneo** (${summaryErr}).\n\nRespondendo temporariamente com a busca rápida local:\n\n${local.answer}`,
           reasoningSteps: [
             ...local.reasoningSteps,
-            `Provedor externo indisponível no momento (${errHint}) — respondi com a busca local do SAM.`,
+            `Todos os provedores na cascata falharam (${summaryErr}) — respondi com a busca local.`,
           ],
           usedProvider: "local-fallback",
-          providerError: errHint,
+          providerError: summaryErr,
         });
       }
     }

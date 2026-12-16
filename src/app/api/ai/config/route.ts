@@ -11,9 +11,10 @@ import {
   type SamAiProvider,
 } from "@/lib/ai/providers/ai-config";
 import {
-  createGroqModelById,
+  buildCascadeCandidates,
+  createModelForProvider,
+  discoverBestCerebrasModel,
   discoverBestGroqChatModel,
-  getSamLanguageModel,
 } from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
@@ -21,10 +22,35 @@ import {
 } from "@/lib/firebase/admin";
 import { generateId } from "@/lib/utils/cn";
 
+function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
+  return {
+    groq: maskKey(rawKeys?.groq || process.env.GROQ_API_KEY),
+    cerebras: maskKey(rawKeys?.cerebras || process.env.CEREBRAS_API_KEY),
+    google: maskKey(rawKeys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+    mistral: maskKey(rawKeys?.mistral || process.env.MISTRAL_API_KEY),
+    openrouter: maskKey(rawKeys?.openrouter || process.env.OPENROUTER_API_KEY),
+    openai: maskKey(rawKeys?.openai || process.env.OPENAI_API_KEY),
+    anthropic: maskKey(rawKeys?.anthropic || process.env.ANTHROPIC_API_KEY),
+  };
+}
+
+function getActiveServerProviderIds(): string[] {
+  const active: string[] = [];
+  if (process.env.GROQ_API_KEY) active.push("groq");
+  if (process.env.CEREBRAS_API_KEY) active.push("cerebras");
+  if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) active.push("google");
+  if (process.env.MISTRAL_API_KEY) active.push("mistral");
+  if (process.env.OPENROUTER_API_KEY) active.push("openrouter");
+  if (process.env.OPENAI_API_KEY) active.push("openai");
+  if (process.env.ANTHROPIC_API_KEY) active.push("anthropic");
+  return active;
+}
+
 export async function GET(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
     const { raw, effective } = await getEffectiveAiConfigForUser(user.uid);
+    const activeServerProviders = getActiveServerProviderIds();
 
     return NextResponse.json({
       configured: hasConfiguredLlm(effective),
@@ -33,15 +59,9 @@ export async function GET(request: Request) {
       fastModel: effective.fastModel ?? "",
       embeddingModel: effective.embeddingModel ?? "",
       ollamaBaseUrl: effective.ollamaBaseUrl,
-      maskedKeys: {
-        groq: maskKey(raw.keys?.groq || process.env.GROQ_API_KEY),
-        google: maskKey(raw.keys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-        openai: maskKey(raw.keys?.openai || process.env.OPENAI_API_KEY),
-        anthropic: maskKey(raw.keys?.anthropic || process.env.ANTHROPIC_API_KEY),
-      },
-      serverDefaultActive: Boolean(
-        process.env.GROQ_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
-      ),
+      maskedKeys: buildMaskedKeysMap(raw.keys),
+      serverDefaultActive: activeServerProviders.length > 0,
+      activeServerProviders,
       preferences: effective.preferences,
       memories: effective.memories,
     });
@@ -74,10 +94,15 @@ export async function PUT(request: Request) {
       const updated = { ...cur };
       if (body.provider) updated.provider = body.provider;
 
-      const targetProvider = body.provider ?? updated.provider ?? "google";
-      if (body.clearApiKey && targetProvider !== "ollama") {
+      const targetProvider = body.provider ?? updated.provider ?? "auto";
+      if (body.clearApiKey && targetProvider !== "ollama" && targetProvider !== "auto") {
         updated.keys = { ...(updated.keys ?? {}), [targetProvider]: "" };
-      } else if (body.apiKey && body.apiKey.trim() && targetProvider !== "ollama") {
+      } else if (
+        body.apiKey &&
+        body.apiKey.trim() &&
+        targetProvider !== "ollama" &&
+        targetProvider !== "auto"
+      ) {
         updated.keys = {
           ...(updated.keys ?? {}),
           [targetProvider]: body.apiKey.trim(),
@@ -130,21 +155,16 @@ export async function PUT(request: Request) {
     });
 
     const effective = resolveEffectiveAiConfig(next);
+    const activeServerProviders = getActiveServerProviderIds();
     return NextResponse.json({
       ok: true,
       configured: hasConfiguredLlm(effective),
       provider: effective.provider,
       preferences: effective.preferences,
       memories: next.memories ?? [],
-      maskedKeys: {
-        groq: maskKey(next.keys?.groq || process.env.GROQ_API_KEY),
-        google: maskKey(next.keys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-        openai: maskKey(next.keys?.openai || process.env.OPENAI_API_KEY),
-        anthropic: maskKey(next.keys?.anthropic || process.env.ANTHROPIC_API_KEY),
-      },
-      serverDefaultActive: Boolean(
-        process.env.GROQ_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY
-      ),
+      maskedKeys: buildMaskedKeysMap(next.keys),
+      serverDefaultActive: activeServerProviders.length > 0,
+      activeServerProviders,
     });
   } catch (err) {
     if (err instanceof SamAuthError) {
@@ -167,40 +187,64 @@ export async function POST(request: Request) {
         { status: 200 }
       );
     }
-    let { model, provider, modelId } = getSamLanguageModel("fast", effective);
-    let text = "";
-    try {
-      const r = await generateText({
-        model,
-        prompt: 'Responda apenas com "OK".',
-        maxTokens: 12,
-      });
-      text = r.text;
-    } catch (testErr) {
-      if (provider === "groq" && effective.apiKey) {
-        const discovered = await discoverBestGroqChatModel(effective.apiKey, true);
-        if (discovered) {
-          modelId = discovered;
-          model = createGroqModelById(effective.apiKey, discovered);
-          const r = await generateText({
-            model,
-            prompt: 'Responda apenas com "OK".',
-            maxTokens: 12,
-          });
-          text = r.text;
-        } else {
-          throw testErr;
+    const candidates = buildCascadeCandidates(effective);
+    if (candidates.length === 0) {
+      return NextResponse.json(
+        { ok: false, message: "Nenhum provedor com chave ativa encontrado." },
+        { status: 200 }
+      );
+    }
+
+    let lastErr = "";
+    for (const cand of candidates) {
+      let model = cand.model;
+      let modelId = cand.modelId;
+      try {
+        const r = await generateText({
+          model,
+          prompt: 'Responda apenas com "OK".',
+          maxTokens: 12,
+        });
+        return NextResponse.json({
+          ok: true,
+          provider: cand.provider,
+          modelId,
+          message: `Conectado com sucesso (${cand.provider} / ${modelId}): ${r.text.trim()}`,
+        });
+      } catch (testErr) {
+        const msg = testErr instanceof Error ? testErr.message : String(testErr);
+        if (
+          (cand.provider === "groq" || cand.provider === "cerebras") &&
+          /does not exist|not found|decommissioned/i.test(msg)
+        ) {
+          const discovered =
+            cand.provider === "groq"
+              ? await discoverBestGroqChatModel(cand.apiKey, true, [modelId])
+              : await discoverBestCerebrasModel(cand.apiKey, [modelId]);
+          if (discovered) {
+            modelId = discovered;
+            model = createModelForProvider(cand.provider, cand.apiKey, discovered);
+            const r = await generateText({
+              model,
+              prompt: 'Responda apenas com "OK".',
+              maxTokens: 12,
+            });
+            return NextResponse.json({
+              ok: true,
+              provider: cand.provider,
+              modelId,
+              message: `Conectado com sucesso (${cand.provider} / ${modelId}): ${r.text.trim()}`,
+            });
+          }
         }
-      } else {
-        throw testErr;
+        lastErr = `${cand.provider}: ${msg.slice(0, 100)}`;
       }
     }
-    return NextResponse.json({
-      ok: true,
-      provider,
-      modelId,
-      message: `Conectado com sucesso (${provider} / ${modelId}): ${text.trim()}`,
-    });
+
+    return NextResponse.json(
+      { ok: false, message: `Não foi possível conectar (${lastErr}).` },
+      { status: 200 }
+    );
   } catch (err) {
     if (err instanceof SamAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

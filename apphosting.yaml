@@ -23,7 +23,7 @@ env:
       - RUNTIME
 
   - variable: AI_PROVIDER
-    value: "groq"
+    value: "auto"
     availability:
       - RUNTIME
 
@@ -63,14 +63,32 @@ env:
   #   value: "seu-email@gmail.com"
   #   availability: [RUNTIME]
 
-  # Chave gratuita da Groq compartilhada para TODOS os usuários (armazenada no Secret Manager do Firebase).
+  # === CASCATA AUTOMÁTICA DE PROVEDORES GRATUITOS (Secret Manager do Firebase) ===
+  # Sempre que um atingir limite/cota (429), o SAM pula automaticamente para o próximo da fila!
+  # Para ativar qualquer reserva abaixo: crie o segredo no Secret Manager com o nome exato,
+  # rode `npx -y firebase-tools apphosting:secrets:grantaccess NOME_DO_SEGREDO --backend sam --project sam-4415d`
+  # no Cloud Shell e descomente as 4 linhas correspondentes.
   - variable: GROQ_API_KEY
     secret: GROQ_API_KEY
     availability:
       - RUNTIME
 
-  # Opcional: chave da API do Gemini armazenada com segurança no Secret Manager
-  # (crie rodando: firebase apphosting:secrets:set GOOGLE_GENERATIVE_AI_API_KEY)
+  # - variable: CEREBRAS_API_KEY
+  #   secret: CEREBRAS_API_KEY
+  #   availability:
+  #     - RUNTIME
+
   # - variable: GOOGLE_GENERATIVE_AI_API_KEY
   #   secret: GOOGLE_GENERATIVE_AI_API_KEY
-  #   availability: [RUNTIME]
+  #   availability:
+  #     - RUNTIME
+
+  # - variable: MISTRAL_API_KEY
+  #   secret: MISTRAL_API_KEY
+  #   availability:
+  #     - RUNTIME
+
+  # - variable: OPENROUTER_API_KEY
+  #   secret: OPENROUTER_API_KEY
+  #   availability:
+  #     - RUNTIME

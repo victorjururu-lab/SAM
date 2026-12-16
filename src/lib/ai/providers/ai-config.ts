@@ -10,7 +10,18 @@ import {
  * - Modo Local: gravada em `X:/sam/.data/ai-config.json` (nunca no Disco C:).
  * - Modo Nuvem (Firebase): gravada por usuário em `users/{uid}/sam/aiConfig` no Firestore.
  */
-export type SamAiProvider = "groq" | "google" | "openai" | "anthropic" | "ollama";
+export type SamAiProvider =
+  | "auto"
+  | "groq"
+  | "cerebras"
+  | "google"
+  | "mistral"
+  | "openrouter"
+  | "openai"
+  | "anthropic"
+  | "ollama";
+
+export type SamCloudKeyProvider = Exclude<SamAiProvider, "auto" | "ollama">;
 
 export interface SamAiMemoryItem {
   id: string;
@@ -31,7 +42,7 @@ export interface SamAiPreferences {
 
 export interface SamAiConfigFile {
   provider?: SamAiProvider;
-  keys?: Partial<Record<Exclude<SamAiProvider, "ollama">, string>>;
+  keys?: Partial<Record<SamCloudKeyProvider, string>>;
   chatModel?: string;
   fastModel?: string;
   embeddingModel?: string;
@@ -43,6 +54,8 @@ export interface SamAiConfigFile {
 export interface EffectiveAiConfig {
   provider: SamAiProvider;
   apiKey: string | null;
+  /** Todas as chaves disponíveis (pessoais do usuário + servidor) para o roteador em cascata */
+  availableKeys: Partial<Record<SamCloudKeyProvider, string>>;
   chatModel?: string;
   fastModel?: string;
   embeddingModel?: string;
@@ -136,38 +149,65 @@ export async function updateUserAiConfigFile(
   return next;
 }
 
-export function resolveEffectiveAiConfig(file: SamAiConfigFile): EffectiveAiConfig {
-  const defaultServerProvider: SamAiProvider = process.env.GROQ_API_KEY
-    ? "groq"
-    : ((process.env.AI_PROVIDER as SamAiProvider | undefined) ?? "groq");
+export const CASCADE_PROVIDER_ORDER: SamCloudKeyProvider[] = [
+  "groq",
+  "cerebras",
+  "google",
+  "mistral",
+  "openrouter",
+  "openai",
+  "anthropic",
+];
 
-  const getKeyFor = (p: SamAiProvider): string => {
-    if (p === "ollama") return "ollama";
-    const envKey =
-      p === "groq"
-        ? process.env.GROQ_API_KEY
-        : p === "openai"
-          ? process.env.OPENAI_API_KEY
-          : p === "anthropic"
-            ? process.env.ANTHROPIC_API_KEY
-            : process.env.GOOGLE_GENERATIVE_AI_API_KEY;
-    const fileKey = file.keys?.[p];
-    return (fileKey || envKey || "").trim();
+export function collectAvailableCloudKeys(
+  file: SamAiConfigFile
+): Partial<Record<SamCloudKeyProvider, string>> {
+  const envMap: Record<SamCloudKeyProvider, string | undefined> = {
+    groq: process.env.GROQ_API_KEY,
+    cerebras: process.env.CEREBRAS_API_KEY,
+    google: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    mistral: process.env.MISTRAL_API_KEY,
+    openrouter: process.env.OPENROUTER_API_KEY,
+    openai: process.env.OPENAI_API_KEY,
+    anthropic: process.env.ANTHROPIC_API_KEY,
   };
 
-  let provider = (file.provider ?? defaultServerProvider) as SamAiProvider;
-  let apiKey = getKeyFor(provider) || null;
+  const out: Partial<Record<SamCloudKeyProvider, string>> = {};
+  for (const p of CASCADE_PROVIDER_ORDER) {
+    const val = (file.keys?.[p] || envMap[p] || "").trim();
+    if (val) out[p] = val;
+  }
+  return out;
+}
 
-  // Se o provedor escolhido não tem chave, mas o servidor já tem Groq gratuita ativa,
-  // usa automaticamente a Groq do servidor para que qualquer usuário possa usar de imediato!
-  if (!apiKey && process.env.GROQ_API_KEY) {
-    provider = "groq";
-    apiKey = process.env.GROQ_API_KEY.trim();
+export function resolveEffectiveAiConfig(file: SamAiConfigFile): EffectiveAiConfig {
+  const availableKeys = collectAvailableCloudKeys(file);
+  const firstAvailable = CASCADE_PROVIDER_ORDER.find((p) => Boolean(availableKeys[p]));
+
+  const defaultServerProvider: SamAiProvider = firstAvailable
+    ? "auto"
+    : ((process.env.AI_PROVIDER as SamAiProvider | undefined) ?? "auto");
+
+  let provider = (file.provider ?? defaultServerProvider) as SamAiProvider;
+  let apiKey: string | null = null;
+
+  if (provider === "ollama") {
+    apiKey = "ollama";
+  } else if (provider === "auto") {
+    apiKey = firstAvailable ? (availableKeys[firstAvailable] ?? null) : null;
+  } else {
+    apiKey = availableKeys[provider] ?? null;
+    // Se o provedor escolhido não tem chave mas há provedores gratuitos ativos no servidor, ativa cascata automática!
+    if (!apiKey && firstAvailable) {
+      provider = "auto";
+      apiKey = availableKeys[firstAvailable] ?? null;
+    }
   }
 
   return {
     provider,
     apiKey,
+    availableKeys,
     chatModel: file.chatModel || process.env.AI_CHAT_MODEL || undefined,
     fastModel: file.fastModel || process.env.AI_FAST_MODEL || undefined,
     embeddingModel:

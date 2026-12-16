@@ -34,14 +34,27 @@ import {
 
 export interface ClientAiConfigState {
   configured: boolean;
-  provider: "groq" | "google" | "openai" | "anthropic" | "ollama";
+  provider:
+    | "auto"
+    | "groq"
+    | "cerebras"
+    | "google"
+    | "mistral"
+    | "openrouter"
+    | "openai"
+    | "anthropic"
+    | "ollama";
   chatModel: string;
   fastModel: string;
   ollamaBaseUrl: string;
   serverDefaultActive?: boolean;
+  activeServerProviders?: string[];
   maskedKeys: {
     groq: string | null;
+    cerebras: string | null;
     google: string | null;
+    mistral: string | null;
+    openrouter: string | null;
     openai: string | null;
     anthropic: string | null;
   };
@@ -74,6 +87,13 @@ const PROVIDERS: Array<{
   keyLinkLabel?: string;
 }> = [
   {
+    id: "auto",
+    label: "Automático (Cascata Gratuita)",
+    shortLabel: "Automático",
+    hint: "Alterna sozinho entre Groq, Cerebras, Gemini, Mistral e OpenRouter",
+    defaultModel: "automático",
+  },
+  {
     id: "groq",
     label: "Groq (GPT-OSS 120B)",
     shortLabel: "Groq",
@@ -83,6 +103,15 @@ const PROVIDERS: Array<{
     keyLinkLabel: "Criar chave grátis (sem cartão)",
   },
   {
+    id: "cerebras",
+    label: "Cerebras (Llama 3.3 70B)",
+    shortLabel: "Cerebras",
+    hint: "Ultrarrápida · ~1 milhão de tokens/dia grátis",
+    defaultModel: "llama-3.3-70b",
+    keyUrl: "https://cloud.cerebras.ai/",
+    keyLinkLabel: "Criar chave grátis",
+  },
+  {
     id: "google",
     label: "Google Gemini",
     shortLabel: "Gemini",
@@ -90,6 +119,24 @@ const PROVIDERS: Array<{
     defaultModel: "gemini-3.5-flash-lite",
     keyUrl: "https://aistudio.google.com/apikey",
     keyLinkLabel: "Abrir Google AI Studio",
+  },
+  {
+    id: "mistral",
+    label: "Mistral AI",
+    shortLabel: "Mistral",
+    hint: "Ótimo português · plano gratuito generoso",
+    defaultModel: "mistral-small-latest",
+    keyUrl: "https://console.mistral.ai/api-keys/",
+    keyLinkLabel: "Criar chave grátis",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter (Grátis)",
+    shortLabel: "OpenRouter",
+    hint: "Roteia vários modelos abertos gratuitos",
+    defaultModel: "openrouter/free",
+    keyUrl: "https://openrouter.ai/settings/keys",
+    keyLinkLabel: "Criar chave grátis",
   },
   {
     id: "openai",
@@ -257,7 +304,9 @@ export function AiSettingsDrawer({
   };
 
   const currentMasked =
-    provider === "ollama" ? null : config.maskedKeys[provider];
+    provider === "ollama" || provider === "auto"
+      ? null
+      : config.maskedKeys[provider];
 
   const subTitles: Record<SettingsView, string> = {
     HOME: "Configurações da IA",
@@ -435,7 +484,9 @@ export function AiSettingsDrawer({
               {PROVIDERS.map((p) => {
                 const active = provider === p.id;
                 const hasSaved =
-                  p.id === "ollama" || Boolean(config.maskedKeys[p.id]);
+                  p.id === "ollama" ||
+                  (p.id === "auto" && Boolean(config.serverDefaultActive || config.configured)) ||
+                  (p.id !== "auto" && Boolean(config.maskedKeys[p.id]));
                 return (
                   <button
                     key={p.id}
@@ -470,7 +521,24 @@ export function AiSettingsDrawer({
               })}
             </div>
 
-            {provider !== "ollama" ? (
+            {provider === "auto" ? (
+              <div className="p-3 rounded-xl bg-sam-elevated border border-sam-border text-[11px] text-sam-ink-secondary space-y-1">
+                <div className="font-medium text-sam-ink-primary">
+                  Cascata automática de provedores gratuitos
+                </div>
+                <p className="text-[10px] text-sam-ink-muted leading-relaxed">
+                  Quando um provedor atinge o limite do minuto ou do dia, o SAM pula automaticamente para o próximo da fila sem mostrar erro.
+                  {config.activeServerProviders && config.activeServerProviders.length > 0 && (
+                    <>
+                      {" "}Ativos no servidor agora:{" "}
+                      <strong className="text-sam-ink-primary">
+                        {config.activeServerProviders.join(" → ")}
+                      </strong>.
+                    </>
+                  )}
+                </p>
+              </div>
+            ) : provider !== "ollama" ? (
               <div className="space-y-1.5 pt-1">
                 <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-muted">
                   <span>
@@ -515,18 +583,20 @@ export function AiSettingsDrawer({
               </div>
             )}
 
-            <div className="space-y-1">
-              <label className="text-[11px] text-sam-ink-muted block">
-                Modelo (deixe vazio para o padrão recomendado)
-              </label>
-              <input
-                type="text"
-                value={chatModel}
-                onChange={(e) => setChatModel(e.target.value)}
-                placeholder={selectedProviderMeta.defaultModel}
-                className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
-              />
-            </div>
+            {provider !== "auto" && (
+              <div className="space-y-1">
+                <label className="text-[11px] text-sam-ink-muted block">
+                  Modelo (deixe vazio para o padrão recomendado)
+                </label>
+                <input
+                  type="text"
+                  value={chatModel}
+                  onChange={(e) => setChatModel(e.target.value)}
+                  placeholder={selectedProviderMeta.defaultModel}
+                  className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                />
+              </div>
+            )}
 
             <div className="flex items-center gap-2 pt-1">
               <button

@@ -72,11 +72,19 @@ import {
 
 const DEFAULT_CLIENT_CONFIG: ClientAiConfigState = {
   configured: false,
-  provider: "groq",
+  provider: "auto",
   chatModel: "",
   fastModel: "",
   ollamaBaseUrl: "http://localhost:11434/v1",
-  maskedKeys: { groq: null, google: null, openai: null, anthropic: null },
+  maskedKeys: {
+    groq: null,
+    cerebras: null,
+    google: null,
+    mistral: null,
+    openrouter: null,
+    openai: null,
+    anthropic: null,
+  },
   preferences: {
     readOnly: false,
     answerLength: "SHORT",
@@ -628,18 +636,24 @@ export function AiAgentSidePanel({
 
       const resolvedEngineLabel =
         data.usedProvider === "groq"
-          ? data.modelId || "Groq · GPT-OSS 120B"
-          : data.usedProvider === "google"
-            ? data.modelId || "Gemini 3.5 Flash Lite"
-            : data.usedProvider === "openai"
-              ? data.modelId || "ChatGPT"
-              : data.usedProvider === "anthropic"
-                ? data.modelId || "Claude"
-                : data.usedProvider === "ollama"
-                  ? data.modelId || "Ollama Local"
-                  : data.usedProvider === "privacy-guard"
-                    ? "Cofre Privado"
-                    : "Busca Rápida";
+          ? `Groq · ${(data.modelId || "gpt-oss-120b").replace(/^openai\//i, "")}`
+          : data.usedProvider === "cerebras"
+            ? `Cerebras · ${data.modelId || "llama-3.3-70b"}`
+            : data.usedProvider === "google"
+              ? data.modelId || "Gemini 3.5 Flash Lite"
+              : data.usedProvider === "mistral"
+                ? `Mistral · ${data.modelId || "small"}`
+                : data.usedProvider === "openrouter"
+                  ? `OpenRouter · ${data.modelId || "free"}`
+                  : data.usedProvider === "openai"
+                    ? data.modelId || "ChatGPT"
+                    : data.usedProvider === "anthropic"
+                      ? data.modelId || "Claude"
+                      : data.usedProvider === "ollama"
+                        ? data.modelId || "Ollama Local"
+                        : data.usedProvider === "privacy-guard"
+                          ? "Cofre Privado"
+                          : "Busca Rápida";
 
       appendAiChatMessage(activeConv.id, {
         id: generateId("msg"),
@@ -685,15 +699,23 @@ export function AiAgentSidePanel({
     (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
 
   const providerBadgeLabel = usingCloudEngine
-    ? aiConfig.provider === "groq"
-      ? "Groq"
-      : aiConfig.provider === "google"
-        ? "Gemini"
-        : aiConfig.provider === "openai"
-          ? "ChatGPT"
-          : aiConfig.provider === "anthropic"
-            ? "Claude"
-            : "Ollama"
+    ? aiConfig.provider === "auto"
+      ? "Nuvem Auto"
+      : aiConfig.provider === "groq"
+        ? "Groq"
+        : aiConfig.provider === "cerebras"
+          ? "Cerebras"
+          : aiConfig.provider === "google"
+            ? "Gemini"
+            : aiConfig.provider === "mistral"
+              ? "Mistral"
+              : aiConfig.provider === "openrouter"
+                ? "OpenRouter"
+                : aiConfig.provider === "openai"
+                  ? "ChatGPT"
+                  : aiConfig.provider === "anthropic"
+                    ? "Claude"
+                    : "Ollama"
     : browserLlm.status === "ready" && browserLlm.loadedTier
       ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
       : browserLlm.status === "downloading"
