@@ -22,8 +22,13 @@ export interface BrowserLlmTierMeta {
   description: string;
   modelIdF16: string;
   modelIdF32: string;
+  /** Modelo alternativo otimizado para GPUs mobile (quando o de PC exige buffer > 128MB) */
+  mobileModelIdF16?: string;
+  mobileModelIdF32?: string;
   maxContextChars: number;
   maxPerPageChars: number;
+  mobileMaxContextChars: number;
+  mobileMaxPerPageChars: number;
   mobileWarning?: string;
 }
 
@@ -35,11 +40,13 @@ export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
     modelName: "Gemma 3 1B",
     sizeLabel: "~650 MB",
     description:
-      "Ideal para celulares: gasta pouca memória (~711 MB VRAM), responde rápido e fala português natural.",
+      "Ideal para celulares: roda em segundo plano sem travar, gasta pouca memória (~711 MB VRAM) e fala português natural.",
     modelIdF16: "gemma3-1b-it-q4f16_1-MLC",
     modelIdF32: "Llama-3.2-1B-Instruct-q4f32_1-MLC",
     maxContextChars: 2500,
     maxPerPageChars: 1150,
+    mobileMaxContextChars: 1450,
+    mobileMaxPerPageChars: 750,
   },
   standard: {
     id: "standard",
@@ -53,23 +60,29 @@ export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
     modelIdF32: "Qwen2.5-3B-Instruct-q4f32_1-MLC",
     maxContextChars: 3800,
     maxPerPageChars: 1650,
+    mobileMaxContextChars: 2000,
+    mobileMaxPerPageChars: 1000,
     mobileWarning:
       "No celular, recomendamos usar no Wi-Fi e em aparelhos com 8 GB+ de RAM.",
   },
   advanced: {
     id: "advanced",
-    label: "Avançada · Gemma 4 E2B (PC Forte)",
-    shortLabel: "IA Local · Gemma 4 E2B",
-    modelName: "Gemma 4 E2B",
+    label: "Avançada · Gemma 4 / Qwen 3 4B",
+    shortLabel: "IA Local · Avançada",
+    modelName: "Gemma 4 / Qwen 3 4B",
     sizeLabel: "~2,5 GB",
     description:
-      "Geração mais recente do Google no navegador: máxima inteligência local para PCs com boa GPU/RAM.",
+      "Máxima inteligência local: usa Gemma 4 E2B no PC e Qwen 3 4B (compatível com GPU mobile) em celulares potentes.",
     modelIdF16: "gemma-4-E2B-it-q4f16_1-MLC",
     modelIdF32: "gemma-4-E2B-it-q4f32_1-MLC",
+    mobileModelIdF16: "Qwen3-4B-q4f16_1-MLC",
+    mobileModelIdF32: "Qwen3-4B-q4f32_1-MLC",
     maxContextChars: 4200,
     maxPerPageChars: 1900,
+    mobileMaxContextChars: 2200,
+    mobileMaxPerPageChars: 1100,
     mobileWarning:
-      "Pesada para a maioria dos celulares (exige ~3,4 GB de VRAM). Ideal para computador.",
+      "No celular usa Qwen 3 4B com janela otimizada (2048 tokens) para caber melhor em aparelhos de 12 GB RAM.",
   },
 };
 
@@ -174,6 +187,7 @@ function translateWebLlmProgress(rawText: string, progress: number, tier: Browse
 
 class SamBrowserLlmManager {
   private engine: MLCEngineInterface | null = null;
+  private worker: Worker | null = null;
   private listeners = new Set<() => void>();
   private initializedCapabilities = false;
   private activeLoadToken = 0;
@@ -214,7 +228,22 @@ class SamBrowserLlmManager {
 
   private getModelIdForTier(tier: BrowserLlmTier): string {
     const meta = BROWSER_LLM_TIERS[tier];
+    if (this.state.isMobile) {
+      if (this.state.supportsF16 && meta.mobileModelIdF16) return meta.mobileModelIdF16;
+      if (!this.state.supportsF16 && meta.mobileModelIdF32) return meta.mobileModelIdF32;
+    }
     return this.state.supportsF16 ? meta.modelIdF16 : meta.modelIdF32;
+  }
+
+  private terminateWorker() {
+    if (this.worker) {
+      try {
+        this.worker.terminate();
+      } catch {
+        // Ignora
+      }
+      this.worker = null;
+    }
   }
 
   async initCapabilities(): Promise<void> {
@@ -317,12 +346,16 @@ class SamBrowserLlmManager {
         await this.engine.unload().catch(() => {});
         this.engine = null;
       }
+      this.terminateWorker();
 
       const webllm = await import("@mlc-ai/web-llm");
       const modelId = this.getModelIdForTier(tier);
+      const chatOpts = this.state.isMobile
+        ? { context_window_size: 2048 }
+        : undefined;
 
-      const engine = await webllm.CreateMLCEngine(modelId, {
-        initProgressCallback: (report) => {
+      const engineConfig = {
+        initProgressCallback: (report: { progress?: number; text?: string }) => {
           if (myToken !== this.activeLoadToken) return;
           this.setState({
             progress: Math.max(0.02, Math.min(1, report.progress ?? 0)),
@@ -333,10 +366,31 @@ class SamBrowserLlmManager {
             ),
           });
         },
-      });
+      };
+
+      // Roda o motor em um Web Worker dedicado (segundo plano) para a tela do celular e do PC NUNCA congelar!
+      let engine: MLCEngineInterface;
+      try {
+        const worker = new Worker(
+          new URL("./webllm-worker.ts", import.meta.url),
+          { type: "module" }
+        );
+        this.worker = worker;
+        engine = await webllm.CreateWebWorkerMLCEngine(
+          worker,
+          modelId,
+          engineConfig,
+          chatOpts
+        );
+      } catch (workerErr) {
+        console.warn("[SAM BrowserLLM] Web Worker indisponível, usando fallback direto:", workerErr);
+        this.terminateWorker();
+        engine = await webllm.CreateMLCEngine(modelId, engineConfig, chatOpts);
+      }
 
       if (myToken !== this.activeLoadToken) {
         await engine.unload().catch(() => {});
+        this.terminateWorker();
         return false;
       }
 
@@ -383,6 +437,7 @@ class SamBrowserLlmManager {
       await this.engine.unload().catch(() => {});
       this.engine = null;
     }
+    this.terminateWorker();
     this.setState({
       status: this.state.hasWebGpu ? "idle" : "unsupported",
       loadedTier: null,
@@ -403,6 +458,12 @@ class SamBrowserLlmManager {
         const meta = BROWSER_LLM_TIERS[t];
         await webllm.deleteModelAllInfoInCache(meta.modelIdF16).catch(() => {});
         await webllm.deleteModelAllInfoInCache(meta.modelIdF32).catch(() => {});
+        if (meta.mobileModelIdF16) {
+          await webllm.deleteModelAllInfoInCache(meta.mobileModelIdF16).catch(() => {});
+        }
+        if (meta.mobileModelIdF32) {
+          await webllm.deleteModelAllInfoInCache(meta.mobileModelIdF32).catch(() => {});
+        }
       }
       if (!tier) {
         for (const oldId of LEGACY_MODEL_IDS) {
@@ -487,11 +548,25 @@ class SamBrowserLlmManager {
 
     const activeTier = this.state.loadedTier ?? tier;
     const meta = BROWSER_LLM_TIERS[activeTier];
+    const isMobile = this.state.isMobile;
+    const activeModelId = this.getModelIdForTier(activeTier);
+    const isQwen3 = /^Qwen3/i.test(activeModelId);
     const hitPageIds = [...new Set(params.retrieval.hits.map((h) => h.page.id))];
 
+    const stripThinkTags = (raw: string): string =>
+      raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<\/?think>/gi, "").trim();
+
     const buildMessages = (compact: boolean) => {
-      const maxChars = compact ? 1200 : meta.maxContextChars;
-      const maxPerPage = compact ? 700 : meta.maxPerPageChars;
+      const maxChars = compact
+        ? 950
+        : isMobile
+          ? meta.mobileMaxContextChars
+          : meta.maxContextChars;
+      const maxPerPage = compact
+        ? 550
+        : isMobile
+          ? meta.mobileMaxPerPageChars
+          : meta.maxPerPageChars;
 
       const notesContext = buildSmartContextForLlm({
         payload: params.payload,
@@ -501,11 +576,11 @@ class SamBrowserLlmManager {
       });
 
       const vaultNotesList = activeNotes(params.payload)
-        .slice(0, 18)
+        .slice(0, isMobile ? 12 : 18)
         .map((p) => p.title)
         .join(", ");
       const foldersList = activeFolders(params.payload)
-        .slice(0, 12)
+        .slice(0, 10)
         .map((f) => f.title)
         .join(", ");
 
@@ -538,16 +613,22 @@ ${notesContext}`;
 
       const safeHistory = compact
         ? []
-        : this.buildSafeAlternatingHistory(params.payload.history ?? [], 2);
+        : this.buildSafeAlternatingHistory(
+            params.payload.history ?? [],
+            isMobile ? 1 : 2
+          );
 
       const safeQuestion =
-        params.question.trim().slice(0, compact ? 500 : 1200) ||
+        params.question.trim().slice(0, compact ? 400 : 1000) ||
         "Resuma minhas anotações principais.";
 
       return [
         { role: "system" as const, content: systemPrompt },
         ...safeHistory,
-        { role: "user" as const, content: safeQuestion },
+        {
+          role: "user" as const,
+          content: isQwen3 ? `/no_think\n${safeQuestion}` : safeQuestion,
+        },
       ];
     };
 
@@ -558,16 +639,21 @@ ${notesContext}`;
 
       const messages = buildMessages(compact);
       const maxTokens = compact
-        ? 300
-        : params.answerLength === "SHORT"
-          ? 360
-          : 560;
+        ? 260
+        : isMobile
+          ? params.answerLength === "SHORT"
+            ? 280
+            : 440
+          : params.answerLength === "SHORT"
+            ? 360
+            : 560;
 
       const stream = await this.engine.chat.completions.create({
         messages,
         temperature: 0.25,
         max_tokens: maxTokens,
         stream: true,
+        ...(isQwen3 ? { extra_body: { enable_thinking: false } } : {}),
       });
 
       let fullText = "";
@@ -575,10 +661,11 @@ ${notesContext}`;
         const delta = chunk.choices?.[0]?.delta?.content ?? "";
         if (delta) {
           fullText += delta;
-          params.onToken(fullText);
+          const visible = isQwen3 ? stripThinkTags(fullText) : fullText;
+          if (visible) params.onToken(visible);
         }
       }
-      return fullText;
+      return isQwen3 ? stripThinkTags(fullText) : fullText;
     };
 
     let fullText = "";

@@ -448,6 +448,24 @@ export function AiAgentSidePanel({
         });
 
         try {
+          // Suaviza redesenhos da tela no celular (~12fps) em vez de redesenhar a cada token
+          let lastUiFlushAt = 0;
+          let pendingPartialText: string | null = null;
+          let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+          const flushUiToken = () => {
+            if (pendingPartialText === null) return;
+            const textToPaint = pendingPartialText;
+            pendingPartialText = null;
+            lastUiFlushAt = Date.now();
+            updateAiChatMessage(
+              activeConv.id,
+              replyMsgId,
+              { content: textToPaint, pending: true },
+              false
+            );
+          };
+
           const generated = await samBrowserLlm.generateGroundedReply({
             question:
               allAttachments.length > 0
@@ -461,14 +479,27 @@ export function AiAgentSidePanel({
             answerLength: aiConfig.preferences.answerLength,
             memories: aiConfig.memories,
             onToken: (partial) => {
-              updateAiChatMessage(
-                activeConv.id,
-                replyMsgId,
-                { content: partial, pending: true },
-                false
-              );
+              pendingPartialText = partial;
+              const elapsed = Date.now() - lastUiFlushAt;
+              if (elapsed >= 85) {
+                if (flushTimer) {
+                  clearTimeout(flushTimer);
+                  flushTimer = null;
+                }
+                flushUiToken();
+              } else if (!flushTimer) {
+                flushTimer = setTimeout(() => {
+                  flushTimer = null;
+                  flushUiToken();
+                }, 85 - elapsed);
+              }
             },
           });
+
+          if (flushTimer) {
+            clearTimeout(flushTimer);
+            flushTimer = null;
+          }
 
           const admitsNotFound =
             /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
