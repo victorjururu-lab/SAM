@@ -212,7 +212,7 @@ export function AiSettingsDrawer({
           </span>
           {browserLlm.status === "ready" && browserLlm.loadedTier && (
             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sam-accent-soft text-sam-accent font-medium">
-              Ativa ({browserLlm.loadedTier === "light" ? "Leve" : "Padrão"})
+              Ativa ({BROWSER_LLM_TIERS[browserLlm.loadedTier].modelName})
             </span>
           )}
         </div>
@@ -233,7 +233,7 @@ export function AiSettingsDrawer({
         ) : (
           <div className="space-y-2">
             <div className="grid grid-cols-1 gap-1.5">
-              {(["light", "standard"] as BrowserLlmTier[]).map((tierId) => {
+              {(["light", "standard", "advanced"] as BrowserLlmTier[]).map((tierId) => {
                 const meta = BROWSER_LLM_TIERS[tierId];
                 const isSelected = browserLlm.prefs.selectedTier === tierId;
                 const isLoaded = browserLlm.loadedTier === tierId && browserLlm.status === "ready";
@@ -312,14 +312,25 @@ export function AiSettingsDrawer({
             {browserLlm.status === "error" && browserLlm.errorMessage && (
               <div className="p-2 rounded-lg bg-sam-elevated border border-sam-accent/40 text-[10px] text-sam-ink-secondary space-y-1.5">
                 <p>{browserLlm.errorMessage}</p>
-                {browserLlm.prefs.selectedTier === "standard" && (
-                  <button
-                    type="button"
-                    onClick={() => samBrowserLlm.loadTier("light")}
-                    className="px-2 py-1 rounded bg-sam-accent text-sam-accent-fg text-[10px] font-medium"
-                  >
-                    Usar Versão Leve (~390 MB)
-                  </button>
+                {browserLlm.prefs.selectedTier !== "light" && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {browserLlm.prefs.selectedTier === "advanced" && (
+                      <button
+                        type="button"
+                        onClick={() => samBrowserLlm.loadTier("standard")}
+                        className="px-2 py-1 rounded bg-sam-subtle text-sam-ink-primary text-[10px] font-medium"
+                      >
+                        Usar Padrão (Qwen 2.5 3B)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => samBrowserLlm.loadTier("light")}
+                      className="px-2 py-1 rounded bg-sam-accent text-sam-accent-fg text-[10px] font-medium"
+                    >
+                      Usar Leve (Gemma 3 1B)
+                    </button>
+                  </div>
                 )}
               </div>
             )}
@@ -344,13 +355,14 @@ export function AiSettingsDrawer({
                   browserLlm.status === "ready"
                     ? "Recarregar IA Local"
                     : browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
-                      ? `Carregar ${browserLlm.prefs.selectedTier === "light" ? "Versão Leve" : "Versão Padrão"}`
+                      ? `Carregar ${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].modelName}`
                       : `Baixar e ativar (${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].sizeLabel})`}
                 </button>
               )}
 
               {(browserLlm.cachedTiers.light ||
                 browserLlm.cachedTiers.standard ||
+                browserLlm.cachedTiers.advanced ||
                 browserLlm.status === "ready") && (
                 <button
                   type="button"

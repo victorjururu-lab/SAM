@@ -1061,11 +1061,17 @@ export function AiAgentSidePanel({
                   </div>
                 ) : (
                   <>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(["light", "standard"] as BrowserLlmTier[]).map((t) => {
+                    <div className="grid grid-cols-3 gap-1">
+                      {(["light", "standard", "advanced"] as BrowserLlmTier[]).map((t) => {
                         const meta = BROWSER_LLM_TIERS[t];
                         const sel = browserLlm.prefs.selectedTier === t;
                         const cached = browserLlm.cachedTiers[t];
+                        const shortName =
+                          t === "light"
+                            ? "Leve"
+                            : t === "standard"
+                              ? "Padrão"
+                              : "Avançada";
                         return (
                           <button
                             key={t}
@@ -1080,18 +1086,14 @@ export function AiAgentSidePanel({
                                 : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:border-sam-accent/40"
                             )}
                           >
-                            <div className="font-medium text-[10px] flex items-center justify-between gap-1">
-                              <span>{t === "light" ? "Leve" : "Padrão (PC)"}</span>
-                              <span className="text-[9px] text-sam-ink-muted">
-                                {meta.sizeLabel}
-                              </span>
+                            <div className="font-medium text-[10px] flex items-center justify-between gap-0.5">
+                              <span className="truncate">{shortName}</span>
                             </div>
-                            <div className="text-[9px] text-sam-ink-muted truncate mt-0.5">
-                              {cached
-                                ? "Já baixada no aparelho"
-                                : t === "light"
-                                  ? "Ideal para celular"
-                                  : "Mais inteligente"}
+                            <div className="text-[9px] text-sam-ink-primary/80 truncate mt-0.5">
+                              {meta.modelName}
+                            </div>
+                            <div className="text-[9px] text-sam-ink-muted truncate">
+                              {cached ? "No aparelho" : meta.sizeLabel}
                             </div>
                           </button>
                         );
@@ -1099,22 +1101,26 @@ export function AiAgentSidePanel({
                     </div>
 
                     {browserLlm.isMobile &&
-                      browserLlm.prefs.selectedTier === "standard" && (
+                      BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier]
+                        .mobileWarning && (
                         <p className="text-[10px] text-sam-ink-muted">
-                          No celular, a Versão Padrão funciona melhor no Wi-Fi e em aparelhos com 6–8 GB+ de RAM.
+                          {
+                            BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier]
+                              .mobileWarning
+                          }
                         </p>
                       )}
 
                     {browserLlm.status === "error" && browserLlm.errorMessage && (
                       <div className="p-2 rounded-lg bg-sam-subtle text-[10px] text-sam-ink-secondary space-y-1">
                         <p>{browserLlm.errorMessage}</p>
-                        {browserLlm.prefs.selectedTier === "standard" && (
+                        {browserLlm.prefs.selectedTier !== "light" && (
                           <button
                             type="button"
                             onClick={() => samBrowserLlm.loadTier("light")}
                             className="text-sam-accent font-medium underline"
                           >
-                            Tentar Versão Leve (~390 MB)
+                            Tentar Versão Leve (Gemma 3 1B)
                           </button>
                         )}
                       </div>

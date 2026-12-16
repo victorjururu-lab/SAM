@@ -11,12 +11,13 @@ import {
 } from "@/lib/ai/context/workspace-context";
 import type { ClientRetrievalOutput } from "@/lib/ai/rag/client-retrieval";
 
-export type BrowserLlmTier = "light" | "standard";
+export type BrowserLlmTier = "light" | "standard" | "advanced";
 
 export interface BrowserLlmTierMeta {
   id: BrowserLlmTier;
   label: string;
   shortLabel: string;
+  modelName: string;
   sizeLabel: string;
   description: string;
   modelIdF16: string;
@@ -29,31 +30,55 @@ export interface BrowserLlmTierMeta {
 export const BROWSER_LLM_TIERS: Record<BrowserLlmTier, BrowserLlmTierMeta> = {
   light: {
     id: "light",
-    label: "Versão Leve (Celular / Rápida)",
-    shortLabel: "IA Local · Leve",
-    sizeLabel: "~390 MB",
+    label: "Leve · Gemma 3 1B (Celular / Rápida)",
+    shortLabel: "IA Local · Gemma 3 1B",
+    modelName: "Gemma 3 1B",
+    sizeLabel: "~650 MB",
     description:
-      "Ideal para celulares e aparelhos com menos memória. Rápida e econômica, roda 100% no dispositivo.",
-    modelIdF16: "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
-    modelIdF32: "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
-    maxContextChars: 2200,
-    maxPerPageChars: 1000,
+      "Ideal para celulares: gasta pouca memória (~711 MB VRAM), responde rápido e fala português natural.",
+    modelIdF16: "gemma3-1b-it-q4f16_1-MLC",
+    modelIdF32: "Llama-3.2-1B-Instruct-q4f32_1-MLC",
+    maxContextChars: 2500,
+    maxPerPageChars: 1150,
   },
   standard: {
     id: "standard",
-    label: "Versão Padrão (Completa · Igual ao PC)",
-    shortLabel: "IA Local · Padrão",
-    sizeLabel: "~1,0 GB",
+    label: "Padrão · Qwen 2.5 3B (PC / Equilibrada)",
+    shortLabel: "IA Local · Qwen 2.5 3B",
+    modelName: "Qwen 2.5 3B",
+    sizeLabel: "~1,8 GB",
     description:
-      "Mesmo motor completo do computador: português mais natural, respostas mais ricas e precisas.",
-    modelIdF16: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
-    modelIdF32: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
+      "Ótimo equilíbrio para computador e celulares fortes: resumos fiéis às notas e português preciso.",
+    modelIdF16: "Qwen2.5-3B-Instruct-q4f16_1-MLC",
+    modelIdF32: "Qwen2.5-3B-Instruct-q4f32_1-MLC",
     maxContextChars: 3800,
-    maxPerPageChars: 1600,
+    maxPerPageChars: 1650,
     mobileWarning:
-      "No celular, recomendamos usar no Wi-Fi e em aparelhos com 6–8 GB+ de RAM.",
+      "No celular, recomendamos usar no Wi-Fi e em aparelhos com 8 GB+ de RAM.",
+  },
+  advanced: {
+    id: "advanced",
+    label: "Avançada · Gemma 4 E2B (PC Forte)",
+    shortLabel: "IA Local · Gemma 4 E2B",
+    modelName: "Gemma 4 E2B",
+    sizeLabel: "~2,5 GB",
+    description:
+      "Geração mais recente do Google no navegador: máxima inteligência local para PCs com boa GPU/RAM.",
+    modelIdF16: "gemma-4-E2B-it-q4f16_1-MLC",
+    modelIdF32: "gemma-4-E2B-it-q4f32_1-MLC",
+    maxContextChars: 4200,
+    maxPerPageChars: 1900,
+    mobileWarning:
+      "Pesada para a maioria dos celulares (exige ~3,4 GB de VRAM). Ideal para computador.",
   },
 };
+
+const LEGACY_MODEL_IDS = [
+  "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-0.5B-Instruct-q4f32_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f32_1-MLC",
+];
 
 export interface BrowserLlmPrefs {
   selectedTier: BrowserLlmTier;
@@ -109,7 +134,9 @@ function loadPrefs(isMobile: boolean): BrowserLlmPrefs {
     const parsed = JSON.parse(raw) as Partial<BrowserLlmPrefs>;
     return {
       selectedTier:
-        parsed.selectedTier === "light" || parsed.selectedTier === "standard"
+        parsed.selectedTier === "light" ||
+        parsed.selectedTier === "standard" ||
+        parsed.selectedTier === "advanced"
           ? parsed.selectedTier
           : fallback.selectedTier,
       preferLocalEngine: Boolean(parsed.preferLocalEngine),
@@ -131,18 +158,18 @@ function savePrefs(prefs: BrowserLlmPrefs) {
 
 function translateWebLlmProgress(rawText: string, progress: number, tier: BrowserLlmTier): string {
   const pct = Math.round(Math.max(0, Math.min(1, progress)) * 100);
-  const tierName = tier === "light" ? "Versão Leve" : "Versão Padrão";
+  const tierName = BROWSER_LLM_TIERS[tier].modelName;
   const lower = rawText.toLowerCase();
   if (lower.includes("loading model from cache") || lower.includes("from cache")) {
-    return `Carregando IA Local (${tierName}) do aparelho... ${pct}%`;
+    return `Carregando ${tierName} do aparelho... ${pct}%`;
   }
   if (lower.includes("fetching param cache") || lower.includes("download")) {
-    return `Baixando IA Local (${tierName})... ${pct}%`;
+    return `Baixando ${tierName}... ${pct}%`;
   }
   if (lower.includes("finish") || pct >= 100) {
-    return `Finalizando IA Local (${tierName})...`;
+    return `Finalizando ${tierName}...`;
   }
-  return `Preparando IA Local (${tierName})... ${pct}%`;
+  return `Preparando ${tierName}... ${pct}%`;
 }
 
 class SamBrowserLlmManager {
@@ -158,7 +185,7 @@ class SamBrowserLlmManager {
     isMobile: false,
     loadedTier: null,
     loadingTier: null,
-    cachedTiers: { light: false, standard: false },
+    cachedTiers: { light: false, standard: false, advanced: false },
     progress: 0,
     progressText: "",
     errorMessage: null,
@@ -234,14 +261,16 @@ class SamBrowserLlmManager {
     if (typeof window === "undefined" || !this.state.hasWebGpu) return;
     try {
       const webllm = await import("@mlc-ai/web-llm");
-      const [lightCached, standardCached] = await Promise.all([
+      const [lightCached, standardCached, advancedCached] = await Promise.all([
         webllm.hasModelInCache(this.getModelIdForTier("light")).catch(() => false),
         webllm.hasModelInCache(this.getModelIdForTier("standard")).catch(() => false),
+        webllm.hasModelInCache(this.getModelIdForTier("advanced")).catch(() => false),
       ]);
       this.setState({
         cachedTiers: {
           light: Boolean(lightCached),
           standard: Boolean(standardCached),
+          advanced: Boolean(advancedCached),
         },
       });
     } catch {
@@ -330,9 +359,11 @@ class SamBrowserLlmManager {
       const raw = err instanceof Error ? err.message : String(err);
       const isOom = /memory|oom|allocation|buffer|device lost|gpu/i.test(raw);
       const friendlyMsg =
-        tier === "standard" && (this.state.isMobile || isOom)
-          ? "A Versão Padrão precisou de mais memória do que este aparelho liberou. Experimente a Versão Leve (~390 MB) ou conecte uma chave gratuita do Gemini."
-          : `Não foi possível carregar a IA local agora (${raw.slice(0, 120)}).`;
+        tier === "advanced" && (this.state.isMobile || isOom)
+          ? "A Versão Avançada (Gemma 4 E2B) precisou de mais memória GPU do que este aparelho liberou. Experimente a Versão Padrão (Qwen 2.5 3B) ou a Leve (Gemma 3 1B)."
+          : tier === "standard" && (this.state.isMobile || isOom)
+            ? "A Versão Padrão (Qwen 2.5 3B) precisou de mais memória do que este aparelho liberou. Experimente a Versão Leve (Gemma 3 1B) ou conecte uma chave gratuita do Gemini."
+            : `Não foi possível carregar a IA local agora (${raw.slice(0, 120)}).`;
 
       this.setState({
         status: "error",
@@ -365,11 +396,18 @@ class SamBrowserLlmManager {
     await this.cancelOrUnload();
     try {
       const webllm = await import("@mlc-ai/web-llm");
-      const targets: BrowserLlmTier[] = tier ? [tier] : ["light", "standard"];
+      const targets: BrowserLlmTier[] = tier
+        ? [tier]
+        : ["light", "standard", "advanced"];
       for (const t of targets) {
         const meta = BROWSER_LLM_TIERS[t];
         await webllm.deleteModelAllInfoInCache(meta.modelIdF16).catch(() => {});
         await webllm.deleteModelAllInfoInCache(meta.modelIdF32).catch(() => {});
+      }
+      if (!tier) {
+        for (const oldId of LEGACY_MODEL_IDS) {
+          await webllm.deleteModelAllInfoInCache(oldId).catch(() => {});
+        }
       }
       if (!tier && typeof caches !== "undefined") {
         const names = await caches.keys();
