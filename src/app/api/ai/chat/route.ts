@@ -4,7 +4,11 @@ import {
   getEffectiveAiConfigForUser,
   hasConfiguredLlm,
 } from "@/lib/ai/providers/ai-config";
-import { getSamLanguageModel } from "@/lib/ai/providers/registry";
+import {
+  createGroqModelById,
+  discoverBestGroqChatModel,
+  getSamLanguageModel,
+} from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
   SamAuthError,
@@ -160,7 +164,10 @@ export async function POST(request: Request) {
     // 2. Modo LLM Completo (Gemini / OpenAI / Anthropic / Ollama Local)
     if (hasConfiguredLlm(config)) {
       try {
-        const { model, provider, modelId } = getSamLanguageModel("reasoning", config);
+        const initial = getSamLanguageModel("reasoning", config);
+        let activeModel = initial.model;
+        const provider = initial.provider;
+        let modelId = initial.modelId;
         const { tools, proposals, savedMemories, extraSteps } = buildSamAgentTools({
           payload,
           readOnly: config.preferences.readOnly,
@@ -274,7 +281,7 @@ ${notesContext}`;
         let result;
         try {
           result = await generateText({
-            model,
+            model: activeModel,
             system: systemPrompt,
             messages,
             ...(useTools ? { tools, maxSteps: stepLimit } : {}),
@@ -283,13 +290,35 @@ ${notesContext}`;
         } catch (toolErr) {
           const toolMsg =
             toolErr instanceof Error ? toolErr.message : String(toolErr);
+
+          // Auto-recuperação para Groq caso um modelo seja renomeado/descontinuado: descobre o modelo ativo na conta!
           if (
+            isGroq &&
+            config.apiKey &&
+            /does not exist|not found|decommissioned|do not have access/i.test(
+              toolMsg
+            )
+          ) {
+            const discovered = await discoverBestGroqChatModel(config.apiKey, false);
+            if (discovered && discovered !== modelId) {
+              modelId = discovered;
+              activeModel = createGroqModelById(config.apiKey, discovered);
+              result = await generateText({
+                model: activeModel,
+                system: systemPrompt,
+                messages,
+                temperature: 0.2,
+              });
+            } else {
+              throw toolErr;
+            }
+          } else if (
             useTools &&
             /thought_?signature|functionCall|tool_use_failed|tool/i.test(toolMsg)
           ) {
             // Fallback imediato sem tools caso o modelo rejeite o esquema de ferramenta
             result = await generateText({
-              model,
+              model: activeModel,
               system: systemPrompt,
               messages,
               temperature: 0.2,

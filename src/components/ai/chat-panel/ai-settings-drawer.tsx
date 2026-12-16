@@ -75,10 +75,10 @@ const PROVIDERS: Array<{
 }> = [
   {
     id: "groq",
-    label: "Groq (Llama 3.3 70B)",
+    label: "Groq (GPT-OSS 120B)",
     shortLabel: "Groq",
     hint: "Ultra-rápida · padrão gratuito do SAM",
-    defaultModel: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-120b",
     keyUrl: "https://console.groq.com/keys",
     keyLinkLabel: "Criar chave grátis (sem cartão)",
   },

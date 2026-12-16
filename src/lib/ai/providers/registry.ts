@@ -11,6 +11,94 @@ import {
 export type SupportedChatProvider = SamAiProvider;
 export type SupportedEmbeddingProvider = "openai" | "google" | "ollama";
 
+let cachedGroqAutoModel: { id: string; ts: number } | null = null;
+const GROQ_CACHE_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * Descobre automaticamente o melhor modelo de texto ativo na conta Groq
+ * via endpoint `/openai/v1/models` caso o modelo padrão mude ou seja descontinuado.
+ */
+export async function discoverBestGroqChatModel(
+  apiKey: string,
+  preferFast = false
+): Promise<string | null> {
+  if (
+    !preferFast &&
+    cachedGroqAutoModel &&
+    Date.now() - cachedGroqAutoModel.ts < GROQ_CACHE_TTL_MS
+  ) {
+    return cachedGroqAutoModel.id;
+  }
+
+  try {
+    const res = await fetch("https://api.groq.com/openai/v1/models", {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      data?: Array<{ id: string; active?: boolean }>;
+    };
+    const allIds = (data.data ?? [])
+      .filter((m) => m.active !== false && m.id)
+      .map((m) => m.id)
+      .filter(
+        (id) =>
+          !/whisper|tts|orpheus|guard|safeguard|prompt-guard|embed|moderation|distil-whisper|playai/i.test(
+            id
+          )
+      );
+
+    if (allIds.length === 0) return null;
+
+    const preferredOrder = preferFast
+      ? [
+          /^openai\/gpt-oss-20b$/i,
+          /^llama-3\.1-8b-instant$/i,
+          /^openai\/gpt-oss-120b$/i,
+          /qwen/i,
+          /llama-4/i,
+          /llama/i,
+        ]
+      : [
+          /^openai\/gpt-oss-120b$/i,
+          /^openai\/gpt-oss-20b$/i,
+          /llama-4/i,
+          /qwen/i,
+          /llama-3\.3/i,
+          /llama-3\.1/i,
+          /llama/i,
+        ];
+
+    for (const pattern of preferredOrder) {
+      const hit = allIds.find((id) => pattern.test(id));
+      if (hit) {
+        if (!preferFast) {
+          cachedGroqAutoModel = { id: hit, ts: Date.now() };
+        }
+        return hit;
+      }
+    }
+
+    const fallback = allIds[0];
+    if (!preferFast) {
+      cachedGroqAutoModel = { id: fallback, ts: Date.now() };
+    }
+    return fallback;
+  } catch {
+    return null;
+  }
+}
+
+export function createGroqModelById(apiKey: string, modelId: string): LanguageModelV1 {
+  const groq = createOpenAI({
+    baseURL: "https://api.groq.com/openai/v1",
+    apiKey,
+    compatibility: "compatible",
+  });
+  return groq(modelId);
+}
+
 /**
  * Fábrica unificada do Motor de IA do SAM via Vercel AI SDK.
  * Alterna entre Google Gemini, OpenAI, Anthropic ou um modelo LOCAL (Ollama).
@@ -34,7 +122,15 @@ export function getSamLanguageModel(
       apiKey: cfg.apiKey ?? undefined,
       compatibility: "compatible",
     });
-    const modelId = pick("llama-3.3-70b-versatile", "llama-3.1-8b-instant");
+    const autoId =
+      tier === "reasoning" &&
+      !cfg.chatModel &&
+      cachedGroqAutoModel &&
+      Date.now() - cachedGroqAutoModel.ts < GROQ_CACHE_TTL_MS
+        ? cachedGroqAutoModel.id
+        : null;
+    const modelId =
+      autoId ?? pick("openai/gpt-oss-120b", "openai/gpt-oss-20b");
     return { provider: "groq", modelId, model: groq(modelId) };
   }
 

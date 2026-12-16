@@ -628,7 +628,7 @@ export function AiAgentSidePanel({
 
       const resolvedEngineLabel =
         data.usedProvider === "groq"
-          ? data.modelId || "Groq · Llama 3.3 70B"
+          ? data.modelId || "Groq · GPT-OSS 120B"
           : data.usedProvider === "google"
             ? data.modelId || "Gemini 3.5 Flash Lite"
             : data.usedProvider === "openai"

@@ -10,7 +10,11 @@ import {
   type SamAiPreferences,
   type SamAiProvider,
 } from "@/lib/ai/providers/ai-config";
-import { getSamLanguageModel } from "@/lib/ai/providers/registry";
+import {
+  createGroqModelById,
+  discoverBestGroqChatModel,
+  getSamLanguageModel,
+} from "@/lib/ai/providers/registry";
 import {
   resolveAuthenticatedUser,
   SamAuthError,
@@ -163,12 +167,34 @@ export async function POST(request: Request) {
         { status: 200 }
       );
     }
-    const { model, provider, modelId } = getSamLanguageModel("fast", effective);
-    const { text } = await generateText({
-      model,
-      prompt: 'Responda apenas com "OK".',
-      maxTokens: 12,
-    });
+    let { model, provider, modelId } = getSamLanguageModel("fast", effective);
+    let text = "";
+    try {
+      const r = await generateText({
+        model,
+        prompt: 'Responda apenas com "OK".',
+        maxTokens: 12,
+      });
+      text = r.text;
+    } catch (testErr) {
+      if (provider === "groq" && effective.apiKey) {
+        const discovered = await discoverBestGroqChatModel(effective.apiKey, true);
+        if (discovered) {
+          modelId = discovered;
+          model = createGroqModelById(effective.apiKey, discovered);
+          const r = await generateText({
+            model,
+            prompt: 'Responda apenas com "OK".',
+            maxTokens: 12,
+          });
+          text = r.text;
+        } else {
+          throw testErr;
+        }
+      } else {
+        throw testErr;
+      }
+    }
     return NextResponse.json({
       ok: true,
       provider,
