@@ -7,7 +7,9 @@ import {
   CalendarCheck,
   Check,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Cloud,
   Copy,
   Cpu,
   Download,
@@ -860,33 +862,52 @@ export function AiAgentSidePanel({
     aiConfig.configured &&
     (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
 
+  const activeModelShort = (fallback: string) =>
+    (aiConfig.chatModel?.trim() || fallback).replace(/^(?:openai|meta|nvidia|@cf\/meta)\//i, "");
+
   const providerBadgeLabel = usingCloudEngine
     ? aiConfig.provider === "auto"
-      ? "Nuvem Auto"
+      ? `Nuvem · Cascata Automática${
+          aiConfig.activeServerProviders && aiConfig.activeServerProviders.length > 0
+            ? ` (${aiConfig.activeServerProviders.length} IAs)`
+            : ""
+        }`
       : aiConfig.provider === "groq"
-        ? "Groq"
+        ? `Nuvem · Groq (${activeModelShort("gpt-oss-120b")})`
         : aiConfig.provider === "nvidia"
-          ? "NVIDIA"
+          ? `Nuvem · NVIDIA (${activeModelShort("nemotron-3.5-super-vl-120b")})`
           : aiConfig.provider === "google"
-            ? "Gemini"
+            ? `Nuvem · Gemini (${activeModelShort("gemini-3.5-flash-lite")})`
             : aiConfig.provider === "mistral"
-              ? "Mistral"
+              ? `Nuvem · Mistral (${activeModelShort("mistral-small")})`
               : aiConfig.provider === "openrouter"
-                ? "OpenRouter"
+                ? `Nuvem · OpenRouter (${activeModelShort("free")})`
                 : aiConfig.provider === "cloudflare"
-                  ? "Cloudflare"
+                  ? `Nuvem · Cloudflare (${activeModelShort("Llama 3.3 70B")})`
                   : aiConfig.provider === "cohere"
-                    ? "Cohere"
+                    ? `Nuvem · Cohere (${activeModelShort("command-a")})`
                     : aiConfig.provider === "openai"
-                      ? "ChatGPT"
+                      ? `Nuvem · ChatGPT (${activeModelShort("gpt-4o")})`
                       : aiConfig.provider === "anthropic"
-                        ? "Claude"
-                        : "Ollama"
-    : browserLlm.status === "ready" && browserLlm.loadedTier
-      ? BROWSER_LLM_TIERS[browserLlm.loadedTier].shortLabel
-      : browserLlm.status === "downloading"
-        ? `Baixando ${Math.round(browserLlm.progress * 100)}%`
-        : "IA Local";
+                        ? `Nuvem · Claude (${activeModelShort("claude-3.7-sonnet")})`
+                        : `Ollama Local · ${activeModelShort("llama3.1")}`
+    : browserLlm.status === "downloading"
+      ? `IA Local · Baixando ${Math.round(browserLlm.progress * 100)}%`
+      : browserLlm.status === "ready" && browserLlm.loadedTier
+        ? `IA Local · ${BROWSER_LLM_TIERS[browserLlm.loadedTier].modelName}`
+        : browserLlm.hasWebGpu
+          ? `IA Local · ${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].modelName}${
+              browserLlm.cachedTiers[browserLlm.prefs.selectedTier] ? "" : " (desativada)"
+            }`
+          : "Busca Local (Offline)";
+
+  const engineModeTag = usingCloudEngine
+    ? aiConfig.provider === "auto"
+      ? "Cascata"
+      : aiConfig.provider === "ollama"
+        ? "Local"
+        : "Manual"
+    : "Offline";
 
   const isVaultPrivate = aiConfig.preferences.blockedVaultIds.includes(activeVaultId);
 
@@ -1175,6 +1196,32 @@ export function AiAgentSidePanel({
         /* TELA 3: CHAT CLEAN (DESKTOP + MOBILE INTUITIVO)                 */
         /* =============================================================== */
         <>
+          {/* Faixa enxuta e sempre visível mostrando qual IA e modo estão ativos */}
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            className="w-full px-3 py-1.5 border-b border-sam-border/60 bg-sam-canvas/45 hover:bg-sam-subtle/60 flex items-center justify-between gap-2 text-[11px] transition-colors shrink-0 text-left"
+            title="Clique para trocar o provedor, modelo ou modo (Nuvem / Local / Cascata)"
+          >
+            <span className="flex items-center gap-1.5 min-w-0 text-sam-ink-secondary">
+              {usingCloudEngine && aiConfig.provider !== "ollama" ? (
+                <Cloud className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+              ) : (
+                <Cpu className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+              )}
+              <span className="font-medium text-sam-ink-primary truncate">
+                {providerBadgeLabel}
+              </span>
+              <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-accent-soft/60 text-sam-accent font-medium shrink-0">
+                {engineModeTag}
+              </span>
+            </span>
+            <span className="flex items-center gap-0.5 text-[10px] text-sam-ink-muted shrink-0">
+              <span>Trocar</span>
+              <ChevronRight className="w-3 h-3" />
+            </span>
+          </button>
+
           {/* Aviso de Cofre Privado (só aparece se bloqueado) */}
           {isVaultPrivate && (
             <div className="mx-3 mt-2.5 px-3 py-2 rounded-xl bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary flex items-center justify-between gap-2 shrink-0">
@@ -1244,15 +1291,6 @@ export function AiAgentSidePanel({
                   <h2 className="font-serif text-lg md:text-base font-semibold text-sam-ink-primary">
                     Como posso ajudar?
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(true)}
-                    className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-sam-elevated border border-sam-border text-sam-ink-muted hover:text-sam-ink-primary hover:border-sam-accent/40 transition-colors"
-                    title="Alterar motor de IA"
-                  >
-                    <span className="w-1.5 h-1.5 rounded-full bg-sam-accent" />
-                    <span>{providerBadgeLabel}</span>
-                  </button>
                 </div>
 
                 {/* Card discreto para ativar IA Offline quando não há nuvem ativa */}
