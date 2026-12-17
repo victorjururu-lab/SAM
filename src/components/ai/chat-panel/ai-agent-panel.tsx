@@ -53,7 +53,8 @@ import {
   type SamAiBlockLite,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
-import { runClientPrecisionRetrieval } from "@/lib/ai/rag/client-retrieval";
+import { runClientPrecisionRetrievalAsync } from "@/lib/ai/rag/client-retrieval";
+import { tryClientInstantResponse } from "@/lib/ai/agent/client-instant-actions";
 import {
   BROWSER_LLM_TIERS,
   samBrowserLlm,
@@ -193,6 +194,15 @@ export function AiAgentSidePanel({
   const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const cloudAbortRef = useRef<AbortController | null>(null);
+
+  const handleStopGeneration = () => {
+    samBrowserLlm.stopGeneration();
+    if (cloudAbortRef.current) {
+      cloudAbortRef.current.abort();
+      cloudAbortRef.current = null;
+    }
+  };
 
   const loadConfig = async () => {
     try {
@@ -410,206 +420,242 @@ export function AiAgentSidePanel({
         aiConfig.configured &&
         (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
       const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
-      const isExplicitAction =
-        (opts?.mode && opts.mode !== "CHAT") ||
-        /\b(crie|criar|anote|anota|mova|mover|coloque na pasta|adicione tag|lembre[- ]me|lembrete|faxina|limpar|mapa mental|quiz|cart[oõ]es de estudo)\b/i.test(
-          trimmed
-        );
       const localTier = browserLlm.loadedTier ?? browserLlm.prefs.selectedTier;
-      const canUseBrowserLlm =
-        !useCloudLlm &&
-        !isVaultPrivate &&
-        !hasVisualAttachments &&
-        !isExplicitAction &&
-        browserLlm.hasWebGpu &&
-        browserLlm.status !== "downloading" &&
-        (browserLlm.status === "ready" ||
-          (browserLlm.prefs.hasActivatedBefore &&
-            browserLlm.cachedTiers[localTier]));
 
-      if (canUseBrowserLlm) {
+      // Em modo Offline/Local (sem anexos visuais), executa busca híbrida local + atalho instantâneo 0-GPU
+      if (!useCloudLlm && !isVaultPrivate && !hasVisualAttachments) {
         const effectiveQ =
           trimmed || "Analise o conteúdo anexo e resuma os pontos principais.";
-        const retrieval = runClientPrecisionRetrieval({
+        const retrieval = await runClientPrecisionRetrievalAsync({
           question: effectiveQ,
           payload: fullPayload,
           topK: 6,
         });
 
-        const replyMsgId = generateId("msg");
-        const tierLabel = BROWSER_LLM_TIERS[localTier].shortLabel;
-
-        appendAiChatMessage(activeConv.id, {
-          id: replyMsgId,
-          role: "assistant",
-          content: "Pensando...",
-          citations: retrieval.citations,
-          toolProposals: [],
-          groundedFound: retrieval.hits.length > 0,
-          confidence: retrieval.confidence,
-          reasoningSteps: retrieval.reasoningSteps,
-          engineLabel: tierLabel,
-          pending: true,
-          createdAt: new Date().toISOString(),
+        // Otimização #4: Atalho instantâneo (0ms GPU) + Ações seguras do Cofre 100% offline!
+        const instant = tryClientInstantResponse({
+          question: effectiveQ,
+          payload: fullPayload,
+          retrieval,
+          readOnly: aiConfig.preferences.readOnly,
         });
-
-        try {
-          // Suaviza redesenhos da tela no celular (~12fps) em vez de redesenhar a cada token
-          let lastUiFlushAt = 0;
-          let pendingPartialText: string | null = null;
-          let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-          const flushUiToken = () => {
-            if (pendingPartialText === null) return;
-            const textToPaint = pendingPartialText;
-            pendingPartialText = null;
-            lastUiFlushAt = Date.now();
-            updateAiChatMessage(
-              activeConv.id,
-              replyMsgId,
-              { content: textToPaint, pending: true },
-              false
-            );
-          };
-
-          const generated = await samBrowserLlm.generateGroundedReply({
-            question:
-              allAttachments.length > 0
-                ? `${effectiveQ}\n\n${allAttachments
-                    .filter((a) => a.text)
-                    .map((a) => `[${a.name}]: ${a.text?.slice(0, 2000)}`)
-                    .join("\n")}`
-                : effectiveQ,
-            payload: fullPayload,
-            retrieval,
-            answerLength: aiConfig.preferences.answerLength,
-            memories: aiConfig.memories,
-            onToken: (partial) => {
-              pendingPartialText = partial;
-              const elapsed = Date.now() - lastUiFlushAt;
-              if (elapsed >= 85) {
-                if (flushTimer) {
-                  clearTimeout(flushTimer);
-                  flushTimer = null;
-                }
-                flushUiToken();
-              } else if (!flushTimer) {
-                flushTimer = setTimeout(() => {
-                  flushTimer = null;
-                  flushUiToken();
-                }, 85 - elapsed);
-              }
-            },
+        if (instant) {
+          appendAiChatMessage(activeConv.id, {
+            id: generateId("msg"),
+            role: "assistant",
+            content: instant.answer,
+            citations: instant.citations,
+            toolProposals: instant.toolProposals,
+            groundedFound: instant.groundedFound,
+            confidence: instant.confidence,
+            reasoningSteps: instant.reasoningSteps,
+            engineLabel: instant.engineLabel,
+            createdAt: new Date().toISOString(),
           });
-
-          if (flushTimer) {
-            clearTimeout(flushTimer);
-            flushTimer = null;
-          }
-
-          const admitsNotFound =
-            /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
-              generated.text
-                .toLowerCase()
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-            );
-
-          updateAiChatMessage(
-            activeConv.id,
-            replyMsgId,
-            {
-              content: generated.text,
-              citations: admitsNotFound ? [] : retrieval.citations,
-              groundedFound: !admitsNotFound && retrieval.hits.length > 0,
-              confidence: admitsNotFound ? "NONE" : retrieval.confidence,
-              engineLabel: generated.engineLabel,
-              pending: false,
-            },
-            true
-          );
-
           if (aiConfig.preferences.voiceReply) {
-            speakTextPt(generated.text);
+            speakTextPt(instant.answer);
           }
           return;
-        } catch (localErr) {
-          const reason =
-            localErr instanceof Error ? localErr.message : String(localErr);
-          console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
+        }
 
-          // Se a IA local falhar por memória/GPU, faz fallback automático para o servidor
-          // atualizando o mesmo balão (sem deixar balão vazio nem erro genérico de conexão!)
+        const canUseBrowserLlm =
+          browserLlm.hasWebGpu &&
+          browserLlm.status !== "downloading" &&
+          (browserLlm.status === "ready" ||
+            (browserLlm.prefs.hasActivatedBefore &&
+              browserLlm.cachedTiers[localTier]));
+
+        if (canUseBrowserLlm) {
+          const replyMsgId = generateId("msg");
+          const tierLabel = BROWSER_LLM_TIERS[localTier].shortLabel;
+
+          appendAiChatMessage(activeConv.id, {
+            id: replyMsgId,
+            role: "assistant",
+            content: "Pensando...",
+            citations: retrieval.citations,
+            toolProposals: [],
+            groundedFound: retrieval.hits.length > 0,
+            confidence: retrieval.confidence,
+            reasoningSteps: retrieval.reasoningSteps,
+            engineLabel: tierLabel,
+            pending: true,
+            createdAt: new Date().toISOString(),
+          });
+
           try {
-            const fallbackRes = await samFetch("/api/ai/chat", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                question: trimmed,
-                ...fullPayload,
-              }),
-            });
-            if (fallbackRes.ok) {
-              const fb = (await fallbackRes.json()) as {
-                answer?: string;
-                citations?: SamAiCitationItem[];
-                toolProposals?: SamAiToolProposal[];
-                groundedFound?: boolean;
-                confidence?: SamAiConfidence;
-                reasoningSteps?: string[];
-              };
-              const noteHint =
-                localTier === "standard"
-                  ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
-                  : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
+            // Suaviza redesenhos da tela no celular (~12fps) em vez de redesenhar a cada token
+            let lastUiFlushAt = 0;
+            let pendingPartialText: string | null = null;
+            let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+            const flushUiToken = () => {
+              if (pendingPartialText === null) return;
+              const textToPaint = pendingPartialText;
+              pendingPartialText = null;
+              lastUiFlushAt = Date.now();
               updateAiChatMessage(
                 activeConv.id,
                 replyMsgId,
-                {
-                  content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
-                  citations: fb.citations ?? retrieval.citations,
-                  toolProposals: fb.toolProposals ?? [],
-                  groundedFound: fb.groundedFound ?? false,
-                  confidence: fb.confidence ?? retrieval.confidence,
-                  reasoningSteps: [
-                    ...(fb.reasoningSteps ?? []),
-                    `IA Local indisponível (${reason.slice(0, 120)})`,
-                  ],
-                  engineLabel: "Busca Rápida",
-                  pending: false,
-                },
-                true
+                { content: textToPaint, pending: true },
+                false
               );
-              return;
-            }
-          } catch {
-            // Cai na mensagem de erro real abaixo
-          }
+            };
 
-          updateAiChatMessage(
-            activeConv.id,
-            replyMsgId,
-            {
-              content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Recarregar IA Local** nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
-              groundedFound: false,
-              confidence: "NONE",
-              engineLabel: "Erro IA Local",
-              pending: false,
-            },
-            true
-          );
-          return;
+            const generated = await samBrowserLlm.generateGroundedReply({
+              question:
+                allAttachments.length > 0
+                  ? `${effectiveQ}\n\n${allAttachments
+                      .filter((a) => a.text)
+                      .map((a) => `[${a.name}]: ${a.text?.slice(0, 2000)}`)
+                      .join("\n")}`
+                  : effectiveQ,
+              payload: fullPayload,
+              retrieval,
+              answerLength: aiConfig.preferences.answerLength,
+              memories: aiConfig.memories,
+              hasAttachments: allAttachments.length > 0,
+              onToken: (partial) => {
+                pendingPartialText = partial;
+                const elapsed = Date.now() - lastUiFlushAt;
+                if (elapsed >= 85) {
+                  if (flushTimer) {
+                    clearTimeout(flushTimer);
+                    flushTimer = null;
+                  }
+                  flushUiToken();
+                } else if (!flushTimer) {
+                  flushTimer = setTimeout(() => {
+                    flushTimer = null;
+                    flushUiToken();
+                  }, 85 - elapsed);
+                }
+              },
+            });
+
+            if (flushTimer) {
+              clearTimeout(flushTimer);
+              flushTimer = null;
+            }
+
+            const finalText = generated.interrupted
+              ? `${generated.text}\n\n_(Geração interrompida)_`
+              : generated.text;
+
+            const admitsNotFound =
+              /(nao encontrei|nao ha nenhuma anotacao|nao consta nas suas notas|nao esta anotado)/i.test(
+                generated.text
+                  .toLowerCase()
+                  .normalize("NFD")
+                  .replace(/[\u0300-\u036f]/g, "")
+              );
+
+            const extraSteps = [...retrieval.reasoningSteps];
+            if (generated.fromCache) {
+              extraSteps.push("Resposta instantânea do cache local (0 ms, sem usar a GPU).");
+            }
+
+            updateAiChatMessage(
+              activeConv.id,
+              replyMsgId,
+              {
+                content: finalText,
+                citations: admitsNotFound ? [] : retrieval.citations,
+                groundedFound: !admitsNotFound && retrieval.hits.length > 0,
+                confidence: admitsNotFound ? "NONE" : retrieval.confidence,
+                reasoningSteps: extraSteps,
+                engineLabel: generated.engineLabel,
+                pending: false,
+              },
+              true
+            );
+
+            if (aiConfig.preferences.voiceReply && !generated.interrupted) {
+              speakTextPt(generated.text);
+            }
+            return;
+          } catch (localErr) {
+            const reason =
+              localErr instanceof Error ? localErr.message : String(localErr);
+            console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
+
+            // Se a IA local falhar por memória/GPU, faz fallback automático para o servidor
+            // atualizando o mesmo balão (sem deixar balão vazio nem erro genérico de conexão!)
+            try {
+              const fallbackRes = await samFetch("/api/ai/chat", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  question: trimmed,
+                  ...fullPayload,
+                }),
+              });
+              if (fallbackRes.ok) {
+                const fb = (await fallbackRes.json()) as {
+                  answer?: string;
+                  citations?: SamAiCitationItem[];
+                  toolProposals?: SamAiToolProposal[];
+                  groundedFound?: boolean;
+                  confidence?: SamAiConfidence;
+                  reasoningSteps?: string[];
+                };
+                const noteHint =
+                  localTier === "standard"
+                    ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
+                    : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
+                updateAiChatMessage(
+                  activeConv.id,
+                  replyMsgId,
+                  {
+                    content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
+                    citations: fb.citations ?? retrieval.citations,
+                    toolProposals: fb.toolProposals ?? [],
+                    groundedFound: fb.groundedFound ?? false,
+                    confidence: fb.confidence ?? retrieval.confidence,
+                    reasoningSteps: [
+                      ...(fb.reasoningSteps ?? []),
+                      `IA Local indisponível (${reason.slice(0, 120)})`,
+                    ],
+                    engineLabel: "Busca Rápida",
+                    pending: false,
+                  },
+                  true
+                );
+                return;
+              }
+            } catch {
+              // Cai na mensagem de erro real abaixo
+            }
+
+            updateAiChatMessage(
+              activeConv.id,
+              replyMsgId,
+              {
+                content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Recarregar IA Local** nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
+                groundedFound: false,
+                confidence: "NONE",
+                engineLabel: "Erro IA Local",
+                pending: false,
+              },
+              true
+            );
+            return;
+          }
         }
       }
 
+      const abortController = new AbortController();
+      cloudAbortRef.current = abortController;
       const res = await samFetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: abortController.signal,
         body: JSON.stringify({
           question: trimmed,
           ...fullPayload,
         }),
       });
+      cloudAbortRef.current = null;
 
       const data = (await res.json()) as {
         answer?: string;
@@ -635,7 +681,7 @@ export function AiAgentSidePanel({
         data.usedProvider === "groq"
           ? `Groq · ${(data.modelId || "gpt-oss-120b").replace(/^openai\//i, "")}`
           : data.usedProvider === "nvidia"
-            ? `NVIDIA · ${(data.modelId || "llama-3.3-70b").replace(/^meta\//i, "")}`
+            ? `NVIDIA · ${(data.modelId || "nemotron-3.5-super").replace(/^[^/]+\//i, "")}`
             : data.usedProvider === "google"
               ? data.modelId || "Gemini 3.5 Flash Lite"
               : data.usedProvider === "mistral"
@@ -643,7 +689,7 @@ export function AiAgentSidePanel({
                 : data.usedProvider === "openrouter"
                   ? `OpenRouter · ${data.modelId || "free"}`
                   : data.usedProvider === "cloudflare"
-                    ? "Cloudflare · Llama 3.1"
+                    ? "Cloudflare · Llama 3.3 70B"
                     : data.usedProvider === "cohere"
                       ? `Cohere · ${data.modelId || "command-a"}`
                       : data.usedProvider === "openai"
@@ -676,18 +722,30 @@ export function AiAgentSidePanel({
         speakTextPt(answerText);
       }
     } catch (err) {
-      const detail = err instanceof Error ? err.message : "";
-      appendAiChatMessage(activeConv.id, {
-        id: generateId("msg"),
-        role: "assistant",
-        content: detail
-          ? `Não consegui concluir a resposta agora (${detail.slice(0, 140)}). Pode tentar novamente?`
-          : "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
-        groundedFound: false,
-        confidence: "NONE",
-        createdAt: new Date().toISOString(),
-      });
+      if (err instanceof DOMException && err.name === "AbortError") {
+        appendAiChatMessage(activeConv.id, {
+          id: generateId("msg"),
+          role: "assistant",
+          content: "_(Resposta interrompida.)_",
+          groundedFound: false,
+          confidence: "NONE",
+          createdAt: new Date().toISOString(),
+        });
+      } else {
+        const detail = err instanceof Error ? err.message : "";
+        appendAiChatMessage(activeConv.id, {
+          id: generateId("msg"),
+          role: "assistant",
+          content: detail
+            ? `Não consegui concluir a resposta agora (${detail.slice(0, 140)}). Pode tentar novamente?`
+            : "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
+          groundedFound: false,
+          confidence: "NONE",
+          createdAt: new Date().toISOString(),
+        });
+      }
     } finally {
+      cloudAbortRef.current = null;
       setLoading(false);
       setTimeout(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -1680,14 +1738,25 @@ export function AiAgentSidePanel({
                 )}
               </button>
 
-              <button
-                type="submit"
-                disabled={loading || (!input.trim() && attachments.length === 0)}
-                className="p-2 rounded-full bg-sam-ai text-white hover:opacity-90 disabled:opacity-40 transition-opacity shrink-0"
-                title="Enviar mensagem"
-              >
-                <Send className="w-3.5 h-3.5" />
-              </button>
+              {loading ? (
+                <button
+                  type="button"
+                  onClick={handleStopGeneration}
+                  className="p-2 rounded-full bg-rose-600 text-white hover:bg-rose-700 transition-colors shrink-0"
+                  title="Parar geração"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  disabled={!input.trim() && attachments.length === 0}
+                  className="p-2 rounded-full bg-sam-ai text-white hover:opacity-90 disabled:opacity-40 transition-opacity shrink-0"
+                  title="Enviar mensagem"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                </button>
+              )}
             </form>
           </div>
         </>

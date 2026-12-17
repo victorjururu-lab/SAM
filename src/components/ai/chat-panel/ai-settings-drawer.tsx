@@ -31,6 +31,10 @@ import {
   useBrowserLlmState,
   type BrowserLlmTier,
 } from "@/lib/ai/browser-llm";
+import {
+  samLocalEmbeddings,
+  useLocalEmbeddingsState,
+} from "@/lib/ai/rag/local-embeddings";
 
 export interface ClientAiConfigState {
   configured: boolean;
@@ -211,6 +215,7 @@ export function AiSettingsDrawer({
   >([]);
   const [clearingCache, setClearingCache] = useState(false);
   const browserLlm = useBrowserLlmState();
+  const localEmbed = useLocalEmbeddingsState();
 
   const activeProviderMeta =
     PROVIDERS.find((p) => p.id === config.provider) ?? PROVIDERS[0];
@@ -236,7 +241,11 @@ export function AiSettingsDrawer({
 
   const handleClearLocalCache = async () => {
     setClearingCache(true);
-    await samBrowserLlm.clearCachedModels();
+    await Promise.all([
+      samBrowserLlm.clearCachedModels(),
+      samLocalEmbeddings.clearCache(),
+    ]);
+    samBrowserLlm.clearReplyCache();
     setClearingCache(false);
   };
 
@@ -863,7 +872,8 @@ export function AiSettingsDrawer({
                   {(browserLlm.cachedTiers.light ||
                     browserLlm.cachedTiers.standard ||
                     browserLlm.cachedTiers.advanced ||
-                    browserLlm.status === "ready") && (
+                    browserLlm.status === "ready" ||
+                    localEmbed.enabled) && (
                     <button
                       type="button"
                       onClick={handleClearLocalCache}
@@ -879,6 +889,90 @@ export function AiSettingsDrawer({
                       <span>Limpar</span>
                     </button>
                   )}
+                </div>
+
+                {/* Otimizações da IA Local: Economia de GPU + Busca Semântica Offline */}
+                <div className="pt-2 border-t border-sam-border space-y-2">
+                  <div className="text-[11px] font-medium text-sam-ink-primary">
+                    Otimizações de desempenho
+                  </div>
+
+                  {/* Auto-Unload GPU após 5 min sem uso */}
+                  <div className="p-2.5 rounded-xl bg-sam-elevated border border-sam-border flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-xs text-sam-ink-primary">
+                        Liberar GPU após 5 min sem uso
+                      </div>
+                      <div className="text-[10px] text-sam-ink-muted leading-snug">
+                        Economiza bateria e deixa o Canvas mais fluido; recarrega do cache em ~1–2s.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={browserLlm.prefs.autoUnloadIdle}
+                      onChange={(e) =>
+                        samBrowserLlm.setPrefs({ autoUnloadIdle: e.target.checked })
+                      }
+                      className="accent-sam-accent w-4 h-4 shrink-0"
+                    />
+                  </div>
+
+                  {/* Busca Semântica Offline PT-BR (Embeddings na CPU/Web Worker) */}
+                  <div className="p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-xs text-sam-ink-primary flex items-center gap-1.5">
+                          <span>Busca Semântica Offline</span>
+                          {localEmbed.status === "ready" && (
+                            <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-accent text-sam-accent-fg font-medium">
+                              Ativa
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[10px] text-sam-ink-muted leading-snug">
+                          Encontra notas pelo significado em PT-BR mesmo com palavras diferentes (~115 MB, roda na CPU sem usar GPU).
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={localEmbed.enabled}
+                        disabled={localEmbed.status === "downloading"}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            samLocalEmbeddings.enableAndLoad();
+                          } else {
+                            samLocalEmbeddings.disable();
+                          }
+                        }}
+                        className="accent-sam-accent w-4 h-4 shrink-0"
+                      />
+                    </div>
+
+                    {localEmbed.status === "downloading" && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-sam-ink-secondary">
+                          <span className="truncate">{localEmbed.progressText}</span>
+                          <span className="font-semibold shrink-0 ml-2">
+                            {Math.round(localEmbed.progress * 100)}%
+                          </span>
+                        </div>
+                        <div className="w-full h-1.5 rounded-full bg-sam-subtle overflow-hidden">
+                          <div
+                            className="h-full bg-sam-accent transition-all duration-300"
+                            style={{
+                              width: `${Math.max(4, Math.round(localEmbed.progress * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {localEmbed.status === "error" && localEmbed.errorMessage && (
+                      <div className="text-[10px] text-sam-ink-secondary">
+                        {localEmbed.errorMessage}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </>
             )}

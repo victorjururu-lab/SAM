@@ -1,0 +1,473 @@
+"use client";
+
+import type {
+  SamAiCitationItem,
+  SamAiConfidence,
+  SamAiToolProposal,
+} from "@/types/workspace";
+import { generateId } from "@/lib/utils/cn";
+import {
+  activeNotes,
+  computeVaultHealth,
+  findPageByName,
+  getPageMarkdown,
+  listTasks,
+  suggestFolderForPage,
+  suggestTagsForPage,
+  type SamAiPayload,
+} from "@/lib/ai/context/workspace-context";
+import {
+  formatDatePt,
+  normalizeText,
+  parseDateTimePt,
+  splitSentences,
+} from "@/lib/ai/rag/text-analysis";
+import type { ClientRetrievalOutput } from "@/lib/ai/rag/client-retrieval";
+
+export interface ClientInstantResult {
+  answer: string;
+  citations: SamAiCitationItem[];
+  toolProposals: SamAiToolProposal[];
+  groundedFound: boolean;
+  confidence: SamAiConfidence;
+  reasoningSteps: string[];
+  engineLabel: string;
+}
+
+const HELP_TOPICS: Array<{ keywords: string[]; answer: string }> = [
+  {
+    keywords: ["quadro branco", "canvas", "mapa mental", "setas"],
+    answer:
+      "Usar o **Quadro Branco (Canvas)** é bem simples:\n\n- **Criar texto:** dê duplo clique em qualquer área vazia (ou use a barra inferior).\n- **Conectar com setas:** passe o mouse em cima da borda de uma nota e arraste a bolinha até outra nota.\n- **Selecionar várias:** clique e arraste com o botão esquerdo para apagar, colorir, agrupar ou alinhar de uma vez.\n- **Zoom e mover:** use `Ctrl + scroll` (ou pinça no celular) para zoom e clique com o scroll para arrastar o quadro.\n\n💡 Você também pode me pedir *\"Crie um mapa mental sobre...\"* que eu monto um quadro pronto para você!",
+  },
+  {
+    keywords: ["grafo", "mapa de conexoes", "grafo local"],
+    answer:
+      "O **Mapa de Conexões (Grafo)** mostra suas notas conectadas por linhas:\n\n- Clique em **Grafo** no topo para ver todas as notas do cofre.\n- Use `[[` dentro de qualquer texto para criar conexões clicáveis entre notas.",
+  },
+  {
+    keywords: ["cofre", "cofres", "vault", "separar"],
+    answer:
+      "Os **Cofres** são cadernos totalmente isolados:\n\nClique no nome do cofre no topo da barra lateral esquerda para criar novos cofres (ex.: *Estudos*, *Trabalho*, *Projetos*). Cada cofre tem suas próprias pastas, notas, quadros e conversas.",
+  },
+  {
+    keywords: ["como usar o sam", "o que o sam faz", "funcoes do sam", "ajuda do sam"],
+    answer:
+      "No **SAM**, você pode:\n\n- **Notas e Blocos:** digite `/` para inserir títulos, listas, tarefas ou tabelas, e `[[` para ligar notas.\n- **Pastas e Cofres:** organize tudo em pastas (renomeáveis) e cofres isolados.\n- **Quadros Brancos (Canvas):** mapas mentais infinitos com duplo clique, seleção múltipla e setas.\n- **Grafo:** mapa visual de conexões entre notas.\n- **Assistente de IA:** tira dúvidas sobre suas notas, cria tarefas/lembretes, faz faxina no cofre e funciona na nuvem ou 100% offline.\n- **Personalização & Desfazer:** altere todas as cores/fontes no pincel do topo e use `Ctrl + Z` / `Ctrl + Y` a qualquer momento.",
+  },
+];
+
+/**
+ * Atalho Instantâneo Offline (0 ms de GPU):
+ * Resolve pedidos objetivos e ações seguras no cofre (tarefas, lembretes, captura rápida,
+ * faxina, cartões de estudo, mapa mental, organização e ajuda) sem precisar acordar a GPU!
+ */
+export function tryClientInstantResponse(params: {
+  question: string;
+  payload: SamAiPayload;
+  retrieval: ClientRetrievalOutput;
+  readOnly: boolean;
+}): ClientInstantResult | null {
+  const { question, payload, retrieval, readOnly } = params;
+  const qNorm = normalizeText(question);
+  const now = payload.nowIso ? new Date(payload.nowIso) : new Date();
+
+  // 1) Tarefas pendentes / Resumo do Dia
+  if (
+    payload.mode === "DAILY_BRIEFING" ||
+    /\b(tarefas? pendentes?|minhas tarefas|lista de tarefas|o que tenho pra fazer|o que falta fazer|resumo do dia)\b/i.test(
+      qNorm
+    )
+  ) {
+    const open = listTasks(payload).filter((t) => !t.done);
+    const pendingReminders = payload.reminders.filter((r) => !r.triggered);
+    if (open.length === 0 && pendingReminders.length === 0) {
+      return {
+        answer:
+          "Você não tem nenhuma tarefa ou lembrete pendente neste cofre no momento! 🎉\n\nSe quiser, pode me pedir: *\"Lembre-me amanhã às 9h de...\"* ou criar caixas de tarefa dentro de qualquer nota.",
+        citations: [],
+        toolProposals: [],
+        groundedFound: true,
+        confidence: "HIGH",
+        reasoningSteps: ["Atalho instantâneo (sem GPU): verifiquei tarefas e lembretes do cofre."],
+        engineLabel: "Instantâneo · Offline",
+      };
+    }
+
+    const lines: string[] = ["Aqui está o que está pendente no seu cofre:\n"];
+    if (open.length > 0) {
+      lines.push(`**Tarefas abertas (${open.length}):**`);
+      for (const t of open.slice(0, 15)) {
+        lines.push(`- [ ] ${t.title} *(em **${t.pageTitle}**)*`);
+      }
+    }
+    if (pendingReminders.length > 0) {
+      lines.push(`\n**Lembretes (${pendingReminders.length}):**`);
+      for (const r of pendingReminders.slice(0, 8)) {
+        lines.push(`- **${r.label}** — ${formatDatePt(new Date(r.remindAt), true)}`);
+      }
+    }
+    return {
+      answer: lines.join("\n"),
+      citations: retrieval.citations,
+      toolProposals: [],
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Atalho instantâneo (sem GPU): listei tarefas e lembretes direto do cofre."],
+      engineLabel: "Instantâneo · Offline",
+    };
+  }
+
+  // 2) Faxina / Saúde do Cofre
+  if (
+    payload.mode === "VAULT_CLEANUP" ||
+    /\b(faxina|limpar o cofre|limpe meu cofre|saude do cofre|notas soltas|organizar cofre)\b/i.test(
+      qNorm
+    )
+  ) {
+    const health = computeVaultHealth(payload, now);
+    const openTasksCount = listTasks(payload).filter((t) => !t.done).length;
+    const looseNotes = activeNotes(payload).filter(
+      (p) => !p.isTemplate && !p.parentPageId && !p.parentDatabaseId && p.kind === "NOTE"
+    );
+    const proposals: SamAiToolProposal[] = [];
+
+    if (!readOnly) {
+      for (const page of health.untagged.slice(0, 3)) {
+        const tags = suggestTagsForPage(payload, page.id);
+        if (tags.length > 0) {
+          proposals.push({
+            id: generateId("tool"),
+            toolName: "ADD_TAGS",
+            previewSummary: `Adicionar ${tags.map((t) => `#${t}`).join(" ")} em "${page.title}"`,
+            arguments: { pageIds: [page.id], pageTitles: [page.title], tags },
+            status: "AWAITING_CONFIRMATION",
+          });
+        }
+      }
+      for (const page of looseNotes.slice(0, 2)) {
+        const suggestedFolder = suggestFolderForPage(payload, page.id);
+        if (suggestedFolder) {
+          proposals.push({
+            id: generateId("tool"),
+            toolName: "MOVE_TO_FOLDER",
+            previewSummary: `Mover "${page.title}" para a pasta "${suggestedFolder.title}"`,
+            arguments: {
+              pageIds: [page.id],
+              folderId: suggestedFolder.id,
+              folderName: suggestedFolder.title,
+            },
+            status: "AWAITING_CONFIRMATION",
+          });
+        }
+      }
+      if (health.empty.length > 0) {
+        proposals.push({
+          id: generateId("tool"),
+          toolName: "ARCHIVE_NOTES",
+          previewSummary: `Mover ${health.empty.length} nota${health.empty.length > 1 ? "s" : ""} vazia${health.empty.length > 1 ? "s" : ""} para a Lixeira`,
+          previewLines: health.empty.slice(0, 5).map((p) => `• ${p.title}`),
+          arguments: {
+            pageIds: health.empty.map((p) => p.id),
+            reason: "Notas sem conteúdo",
+          },
+          status: "AWAITING_CONFIRMATION",
+        });
+      }
+    }
+
+    const lines = [
+      `Fiz uma checagem rápida no cofre **${payload.vaultName}** (${health.totalNotes} notas):\n`,
+      `- **Notas sem pasta:** ${looseNotes.length}`,
+      `- **Notas sem tags:** ${health.untagged.length}`,
+      `- **Notas isoladas (sem links):** ${health.orphans.length}`,
+      `- **Notas vazias:** ${health.empty.length}`,
+      `- **Tarefas em aberto:** ${openTasksCount}`,
+    ];
+    if (proposals.length > 0) {
+      lines.push(
+        "\nDeixei sugestões seguras prontas abaixo — clique em **Aplicar** nas que quiser confirmar!"
+      );
+    }
+
+    return {
+      answer: lines.join("\n"),
+      citations: [],
+      toolProposals: proposals,
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Atalho instantâneo (sem GPU): diagnostiquei o cofre localmente."],
+      engineLabel: "Instantâneo · Offline",
+    };
+  }
+
+  // 3) Criar Lembrete
+  const remMatch = question.match(
+    /(?:lembre[- ]me|me lembre|crie um lembrete|criar lembrete|agende|agendar)\s+(?:de\s+)?(.+)/i
+  );
+  if (remMatch && !readOnly) {
+    const rawBody = remMatch[1].trim();
+    const parsed = parseDateTimePt(rawBody, now);
+    const dueDate = parsed?.date ?? new Date(now.getTime() + 60 * 60 * 1000);
+    const label =
+      rawBody
+        .replace(
+          /\b(hoje|amanh[aã]|depois de amanh[aã]|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|[àa]s?\s*\d{1,2}(?:h|:?\d{2})?|daqui a \d+\s*(?:minutos?|horas?|dias?))\b/gi,
+          ""
+        )
+        .replace(/\s{2,}/g, " ")
+        .trim() || rawBody;
+
+    const activePage = payload.pages.find((p) => p.id === payload.activePageId);
+
+    const proposal: SamAiToolProposal = {
+      id: generateId("tool"),
+      toolName: "SET_REMINDER",
+      previewSummary: `Criar lembrete: "${label.slice(0, 60)}"`,
+      previewLines: [
+        `Quando: ${formatDatePt(dueDate, true)}`,
+        ...(activePage ? [`Ligado à nota: ${activePage.title}`] : []),
+      ],
+      arguments: {
+        label: label.slice(0, 90),
+        remindAt: dueDate.toISOString(),
+        pageId: activePage?.id ?? payload.pages[0]?.id ?? "",
+      },
+      status: "AWAITING_CONFIRMATION",
+    };
+
+    return {
+      answer: `Preparei o lembrete **${label}** para **${formatDatePt(dueDate, true)}**. Clique em **Aplicar** abaixo para confirmar!`,
+      citations: [],
+      toolProposals: [proposal],
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Atalho instantâneo (sem GPU): extraí data e título do lembrete."],
+      engineLabel: "Instantâneo · Offline",
+    };
+  }
+
+  // 4) Criar Nota / Captura Rápida
+  const noteMatch = question.match(
+    /^(?:anote|anota|crie uma nota|criar nota|registre|salve uma nota)\s*(?:sobre|que|:)?\s*(.+)/i
+  );
+  if (noteMatch && !readOnly) {
+    const content = noteMatch[1].trim();
+    const title = content.slice(0, 48).replace(/[.!?]+$/, "").trim() || "Nova Nota";
+    const proposal: SamAiToolProposal = {
+      id: generateId("tool"),
+      toolName: "CREATE_PAGE",
+      previewSummary: `Criar nota "${title}"`,
+      previewLines: [content.slice(0, 120)],
+      arguments: {
+        title,
+        icon: "file",
+        paragraphs: [content],
+        tags: ["captura"],
+      },
+      status: "AWAITING_CONFIRMATION",
+    };
+    return {
+      answer: `Deixei a nova nota **${title}** pronta para salvar! Clique em **Aplicar** abaixo para criar no seu cofre.`,
+      citations: [],
+      toolProposals: [proposal],
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Atalho instantâneo (sem GPU): montei prévia de criação de nota."],
+      engineLabel: "Instantâneo · Offline",
+    };
+  }
+
+  // 5) Criar Mapa Mental (Canvas)
+  if (
+    /\b(mapa mental|crie um quadro|criar quadro|crie um canvas|criar canvas)\b/i.test(qNorm) &&
+    !readOnly
+  ) {
+    const centralTitle =
+      question
+        .replace(/.*?(?:mapa mental|quadro|canvas)\s*(?:sobre|de|do|da)?\s*/i, "")
+        .replace(/[?.!]+$/, "")
+        .trim() || payload.vaultName;
+    const relatedPages =
+      retrieval.hits.length >= 2
+        ? [...new Map(retrieval.hits.map((h) => [h.page.id, h.page])).values()].slice(0, 6)
+        : activeNotes(payload)
+            .filter((p) => !p.isTemplate && p.kind !== "CANVAS")
+            .slice(0, 6);
+
+    const colors = ["cobalt", "teal", "amber", "violet", "emerald", "rose"] as const;
+    const nodes = [
+      {
+        key: "center",
+        title: centralTitle,
+        text: `Mapa mental criado pelo Assistente SAM (${relatedPages.length} conexões).`,
+        linkedPageId: null as string | null,
+        color: "violet",
+      },
+      ...relatedPages.map((p, idx) => ({
+        key: `n_${idx}`,
+        title: p.title,
+        text: getPageMarkdown(payload, p.id, 180).replace(/\n/g, " "),
+        linkedPageId: p.id,
+        color: colors[idx % colors.length],
+      })),
+    ];
+
+    const edges = relatedPages.map((_, idx) => ({
+      fromKey: "center",
+      toKey: `n_${idx}`,
+      label: "",
+    }));
+
+    const proposal: SamAiToolProposal = {
+      id: generateId("tool"),
+      toolName: "CREATE_CANVAS_MAP",
+      previewSummary: `Criar Mapa Mental "${centralTitle}" (${nodes.length} cartões conectados)`,
+      previewLines: nodes.slice(1, 6).map((n) => `• ${n.title}`),
+      arguments: {
+        title: `Mapa Mental: ${centralTitle}`,
+        nodes,
+        edges,
+      },
+      status: "AWAITING_CONFIRMATION",
+    };
+
+    return {
+      answer: `Montei um **Quadro Branco (Mapa Mental)** sobre **${centralTitle}** ligando ${relatedPages.length} nota(s) do seu cofre. Clique em **Aplicar** abaixo para criar!`,
+      citations: retrieval.citations,
+      toolProposals: [proposal],
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Atalho instantâneo (sem GPU): gerei a estrutura do Mapa Mental."],
+      engineLabel: "Instantâneo · Offline",
+    };
+  }
+
+  // 6) Cartões de estudo / Flashcards
+  if (/\b(cart[oõ]es de estudo|flashcards?|criar quiz|crie um quiz)\b/i.test(qNorm)) {
+    const activePage =
+      payload.pages.find((p) => p.id === payload.activePageId && !p.isInTrash) ??
+      retrieval.hits[0]?.page ??
+      findPageByName(payload, question);
+
+    if (activePage) {
+      const md = getPageMarkdown(payload, activePage.id, 2600);
+      const sentences = splitSentences(md)
+        .filter((s) => s.length >= 25)
+        .slice(0, 5);
+      if (sentences.length > 0) {
+        const paragraphs = sentences.flatMap((s, i) => [
+          `## Cartão ${i + 1}`,
+          `Pergunta: O que sua nota "${activePage.title}" diz sobre: ${s.slice(0, 55)}...?`,
+          `Resposta: ${s}`,
+        ]);
+        const cardsMd = sentences
+          .map(
+            (s, i) =>
+              `**Cartão ${i + 1}**\n- **Pergunta:** O que sua nota **${activePage.title}** diz sobre: *${s.slice(0, 55)}...*?\n- **Resposta:** ${s}`
+          )
+          .join("\n\n");
+
+        const proposals: SamAiToolProposal[] = readOnly
+          ? []
+          : [
+              {
+                id: generateId("tool"),
+                toolName: "CREATE_PAGE",
+                previewSummary: `Salvar ${sentences.length} cartões de estudo de "${activePage.title}"`,
+                previewLines: sentences.slice(0, 3).map((s) => `• ${s.slice(0, 80)}`),
+                arguments: {
+                  title: `Estudo: ${activePage.title}`,
+                  icon: "book",
+                  paragraphs,
+                  tags: ["estudo", "flashcards"],
+                },
+                status: "AWAITING_CONFIRMATION",
+              },
+            ];
+
+        return {
+          answer: `Preparei **${sentences.length} cartões de estudo** a partir de **${activePage.title}**:\n\n${cardsMd}`,
+          citations: retrieval.citations,
+          toolProposals: proposals,
+          groundedFound: true,
+          confidence: "HIGH",
+          reasoningSteps: ["Atalho instantâneo (sem GPU): extraí pontos-chave da nota em cartões."],
+          engineLabel: "Instantâneo · Offline",
+        };
+      }
+    }
+  }
+
+  // 7) Sugerir pasta e tags para a nota aberta
+  if (/\b(sugira pasta|sugerir pasta|pasta e tags|sugira tags)\b/i.test(qNorm) && payload.activePageId) {
+    const activePage = payload.pages.find((p) => p.id === payload.activePageId && !p.isInTrash);
+    if (activePage && activePage.kind !== "FOLDER") {
+      const folder = suggestFolderForPage(payload, activePage.id);
+      const tags = suggestTagsForPage(payload, activePage.id);
+      const proposals: SamAiToolProposal[] = [];
+
+      if (!readOnly && folder && activePage.parentPageId !== folder.id) {
+        proposals.push({
+          id: generateId("tool"),
+          toolName: "MOVE_TO_FOLDER",
+          previewSummary: `Mover "${activePage.title}" para a pasta "${folder.title}"`,
+          arguments: {
+            pageIds: [activePage.id],
+            folderId: folder.id,
+            folderName: folder.title,
+          },
+          status: "AWAITING_CONFIRMATION",
+        });
+      }
+      if (!readOnly && tags.length > 0) {
+        proposals.push({
+          id: generateId("tool"),
+          toolName: "ADD_TAGS",
+          previewSummary: `Adicionar ${tags.map((t) => `#${t}`).join(" ")} em "${activePage.title}"`,
+          arguments: { pageIds: [activePage.id], pageTitles: [activePage.title], tags },
+          status: "AWAITING_CONFIRMATION",
+        });
+      }
+
+      const summaryParts = [
+        folder
+          ? `- **Pasta sugerida:** ${folder.title}`
+          : "- **Pasta:** pode continuar na raiz (ou crie uma nova pasta temática).",
+        tags.length > 0
+          ? `- **Tags sugeridas:** #${tags.join(" #")}`
+          : "- **Tags:** esta nota já está bem organizada.",
+      ];
+
+      return {
+        answer: `Analisei **${activePage.title}**:\n\n${summaryParts.join("\n")}`,
+        citations: [],
+        toolProposals: proposals,
+        groundedFound: true,
+        confidence: "HIGH",
+        reasoningSteps: ["Atalho instantâneo (sem GPU): calculei pasta e tags localmente."],
+        engineLabel: "Instantâneo · Offline",
+      };
+    }
+  }
+
+  // 8) Ajuda direta do aplicativo SAM
+  for (const topic of HELP_TOPICS) {
+    if (
+      topic.keywords.some((kw) => qNorm.includes(kw)) &&
+      /\b(como|usar|ajuda|funciona|o que|onde|qual|funcoes)\b/i.test(qNorm)
+    ) {
+      return {
+        answer: topic.answer,
+        citations: [],
+        toolProposals: [],
+        groundedFound: true,
+        confidence: "HIGH",
+        reasoningSteps: ["Atalho instantâneo (sem GPU): respondi direto do guia do SAM."],
+        engineLabel: "Instantâneo · Offline",
+      };
+    }
+  }
+
+  return null;
+}

@@ -1,8 +1,10 @@
 "use client";
 
-import type { SamAiCitationItem, SamAiConfidence } from "@/types/workspace";
+import type { SamAiCitationItem, SamAiConfidence, SamPage } from "@/types/workspace";
 import {
   buildCanvasSearchChunks,
+  buildSmartContextForLlm,
+  getPageMarkdown,
   type SamAiHistoryTurn,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
@@ -19,6 +21,7 @@ import {
   splitSentences,
   stemTokens,
 } from "@/lib/ai/rag/text-analysis";
+import { samLocalEmbeddings } from "@/lib/ai/rag/local-embeddings";
 
 export interface ClientRetrievalOutput {
   standaloneQuestion: string;
@@ -28,6 +31,7 @@ export interface ClientRetrievalOutput {
   confidence: SamAiConfidence;
   reasoningSteps: string[];
   analysis: RetrievalResult["analysis"];
+  usedSemanticEmbeddings?: boolean;
 }
 
 function looksLikeFollowUp(question: string): boolean {
@@ -125,7 +129,7 @@ function localSentenceRerank(
 }
 
 /**
- * Busca híbrida 100% no navegador (sem dependências de servidor) cobrindo
+ * Busca híbrida 100% no navegador (versão síncrona) cobrindo
  * notas de texto, coleções e todos os Quadros Brancos (Canvas).
  */
 export function runClientPrecisionRetrieval(params: {
@@ -194,4 +198,205 @@ export function runClientPrecisionRetrieval(params: {
     reasoningSteps,
     analysis: stage1.analysis,
   };
+}
+
+/**
+ * Busca híbrida assíncrona com fusão RRF de Embeddings Semânticos Locais PT-BR
+ * (quando ativados pelo usuário em Configurações → IA Offline no Aparelho).
+ */
+export async function runClientPrecisionRetrievalAsync(params: {
+  question: string;
+  payload: SamAiPayload;
+  topK?: number;
+}): Promise<ClientRetrievalOutput> {
+  const { question, payload, topK = 6 } = params;
+  const base = runClientPrecisionRetrieval(params);
+
+  if (!samLocalEmbeddings.getState().enabled) {
+    return base;
+  }
+
+  const canvasChunks = buildCanvasSearchChunks(payload);
+  const allSearchChunks =
+    canvasChunks.length > 0
+      ? [...payload.ragChunks, ...canvasChunks]
+      : payload.ragChunks;
+
+  const pageMap = new Map<string, SamPage>();
+  for (const p of payload.pages) {
+    if (!p.isInTrash && p.kind !== "FOLDER") {
+      pageMap.set(p.id, p);
+    }
+  }
+
+  const scopedChunks = allSearchChunks.filter((c) => {
+    const page = pageMap.get(c.pageId);
+    if (!page) return false;
+    if (payload.scopeType === "PAGE_SUBTREE" && payload.scopePageId) {
+      return (
+        page.id === payload.scopePageId ||
+        page.ancestryPath.includes(`/${payload.scopePageId}/`)
+      );
+    }
+    return true;
+  });
+
+  if (scopedChunks.length === 0) return base;
+
+  const semanticScores = await samLocalEmbeddings.scoreChunksSemantically(
+    base.standaloneQuestion,
+    scopedChunks.map((c) => ({
+      id: c.id,
+      text: `${pageMap.get(c.pageId)?.title ?? ""} · ${c.headingBreadcrumb}: ${c.content}`,
+    }))
+  );
+
+  if (!semanticScores || semanticScores.size === 0) {
+    return base;
+  }
+
+  // Fusão RRF (Reciprocal Rank Fusion) entre busca léxica + semântica neural PT-BR
+  const rrfK = 40;
+  const fused = new Map<string, { hit: RetrievalHit; rrf: number; semSim: number }>();
+
+  base.hits.forEach((h, rank) => {
+    fused.set(h.chunk.id, {
+      hit: h,
+      rrf: 1 / (rrfK + rank + 1),
+      semSim: semanticScores.get(h.chunk.id) ?? 0,
+    });
+  });
+
+  const semanticRanked = [...semanticScores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 12);
+
+  semanticRanked.forEach(([chunkId, sim], rank) => {
+    const semRrf = 1.15 / (rrfK + rank + 1);
+    const existing = fused.get(chunkId);
+    if (existing) {
+      existing.rrf += semRrf;
+      existing.semSim = sim;
+      return;
+    }
+    const chunk = scopedChunks.find((c) => c.id === chunkId);
+    const page = chunk ? pageMap.get(chunk.pageId) : undefined;
+    if (chunk && page && sim >= 0.72) {
+      fused.set(chunkId, {
+        hit: {
+          chunk,
+          page,
+          score: sim,
+          bm25: 0,
+          semantic: sim,
+          coverage: 0,
+          matchedTerms: [],
+          contextText: chunk.content.slice(0, 420),
+        },
+        rrf: semRrf,
+        semSim: sim,
+      });
+    }
+  });
+
+  const mergedHits = [...fused.values()]
+    .sort((a, b) => b.rrf - a.rrf)
+    .slice(0, topK)
+    .map((entry) => ({
+      ...entry.hit,
+      semantic: Math.max(entry.hit.semantic, entry.semSim),
+      score: Math.max(entry.hit.score, entry.rrf * 30),
+    }));
+
+  if (mergedHits.length === 0) return base;
+
+  const citations = hitsToCitations(mergedHits, Math.min(topK, 5));
+  const bestSem = semanticRanked[0]?.[1] ?? 0;
+  const upgradedConfidence: SamAiConfidence =
+    base.confidence !== "NONE"
+      ? base.confidence
+      : bestSem >= 0.8
+        ? "HIGH"
+        : bestSem >= 0.74
+          ? "MEDIUM"
+          : "LOW";
+
+  return {
+    ...base,
+    hits: mergedHits,
+    citations,
+    confidence: upgradedConfidence,
+    usedSemanticEmbeddings: true,
+    reasoningSteps: [
+      ...base.reasoningSteps,
+      "Refinei a busca usando Embeddings Semânticos Offline (PT-BR).",
+    ],
+  };
+}
+
+/**
+ * Monta um contexto cirúrgico para a IA Local usando os TRECHOS EXATOS ranqueados
+ * (evitando enviar apenas o começo das notas e economizando tokens de GPU/prefill).
+ */
+export function buildSurgicalContextForLocalLlm(params: {
+  payload: SamAiPayload;
+  hits: RetrievalHit[];
+  maxTotalChars: number;
+  maxPerChunkChars: number;
+}): string {
+  const { payload, hits, maxTotalChars, maxPerChunkChars } = params;
+  const sections: string[] = [];
+  let used = 0;
+
+  // 1) Trechos cirúrgicos exatos encontrados (mesmo que estejam no final de uma nota longa ou no Canvas)
+  const seenContent = new Set<string>();
+  for (const hit of hits) {
+    const cleanText = hit.chunk.content.trim().slice(0, maxPerChunkChars);
+    if (!cleanText) continue;
+    const dedupKey = `${hit.page.id}:${cleanText.slice(0, 80)}`;
+    if (seenContent.has(dedupKey)) continue;
+    seenContent.add(dedupKey);
+
+    const crumb =
+      hit.chunk.headingBreadcrumb &&
+      hit.chunk.headingBreadcrumb !== hit.page.title
+        ? ` > ${hit.chunk.headingBreadcrumb}`
+        : "";
+    const kindTag = hit.page.kind === "CANVAS" ? " [Quadro]" : "";
+    const entry = `### ${hit.page.title}${kindTag}${crumb}\n${cleanText}`;
+
+    if (used + entry.length + 4 > maxTotalChars && sections.length > 0) {
+      break;
+    }
+    sections.push(entry);
+    used += entry.length + 4;
+  }
+
+  // 2) Se ainda houver espaço e a nota aberta não apareceu nos trechos, inclui prévia enxuta da nota aberta
+  if (payload.activePageId && used < maxTotalChars * 0.75) {
+    const activePage = payload.pages.find(
+      (p) => p.id === payload.activePageId && !p.isInTrash && p.kind !== "FOLDER"
+    );
+    const alreadyHasActive = hits.some((h) => h.page.id === payload.activePageId);
+    if (activePage && !alreadyHasActive) {
+      const budget = Math.min(maxPerChunkChars, Math.max(240, maxTotalChars - used - 40));
+      const md = getPageMarkdown(payload, activePage.id, budget).trim();
+      if (md) {
+        sections.push(`### ${activePage.title} (Nota aberta)\n${md}`);
+        used += md.length + 40;
+      }
+    }
+  }
+
+  if (sections.length > 0) {
+    return sections.join("\n\n");
+  }
+
+  // 3) Fallback geral (ex: "resuma meu cofre") quando nenhum trecho específico bateu
+  return buildSmartContextForLlm({
+    payload,
+    hitPageIds: [],
+    maxTotalChars,
+    maxPerPageChars: maxPerChunkChars,
+  });
 }
