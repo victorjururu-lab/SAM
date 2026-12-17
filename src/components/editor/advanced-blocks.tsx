@@ -25,7 +25,9 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamBlock } from "@/types/workspace";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn } from "@/lib/utils/cn";
+import { cn, escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { samFetch } from "@/lib/firebase/client";
+import { isGuestModeActive } from "@/lib/storage/guest-storage";
 
 // 1. BLOCO SINCRONIZADO
 export function SyncedBlockRenderer({
@@ -166,7 +168,7 @@ export function EquationBlockRenderer({
       throwOnError: false,
     });
   } catch {
-    renderedHtml = `<code>${latex}</code>`;
+    renderedHtml = `<code>${escapeHtml(latex)}</code>`;
   }
 
   return (
@@ -486,7 +488,7 @@ export function MediaAndEmbedBlockRenderer({
   block: SamBlock;
   readOnly: boolean;
 }) {
-  const { updateBlock, pages, openPageInTab } = useWorkspaceStore();
+  const { updateBlock, pages, openPageInTab, showToast } = useWorkspaceStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [urlInput, setUrlInput] = useState(block.props.url || "");
 
@@ -515,30 +517,65 @@ export function MediaAndEmbedBlockRenderer({
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+
+    if (isGuestModeActive()) {
+      const allowedImage = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
+      if (!allowedImage || file.size > 450 * 1024) {
+        showToast(
+          "No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB ou cole um link."
+        );
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") return;
+        updateBlock(block.id, {
+          plainText: file.name,
+          props: {
+            url: reader.result,
+            fileName: file.name,
+            fileSizeBytes: file.size,
+            mimeType: file.type,
+            widthPercent: 85,
+          },
+        });
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch("/api/import-export", {
-      method: "POST",
-      body: form,
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        url: string;
-        fileName: string;
-        sizeBytes: number;
-        mimeType: string;
-      };
-      updateBlock(block.id, {
-        plainText: data.fileName,
-        props: {
-          url: data.url,
-          fileName: data.fileName,
-          fileSizeBytes: data.sizeBytes,
-          mimeType: data.mimeType,
-          widthPercent: 85,
-        },
+    try {
+      const res = await samFetch("/api/import-export", {
+        method: "POST",
+        body: form,
       });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          url: string;
+          fileName: string;
+          sizeBytes: number;
+          mimeType: string;
+        };
+        updateBlock(block.id, {
+          plainText: data.fileName,
+          props: {
+            url: data.url,
+            fileName: data.fileName,
+            fileSizeBytes: data.sizeBytes,
+            mimeType: data.mimeType,
+            widthPercent: 85,
+          },
+        });
+      } else {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(errBody.error || "Não foi possível enviar este arquivo.");
+      }
+    } catch {
+      showToast("Falha de conexão ao enviar o arquivo.");
     }
   };
 
@@ -644,6 +681,8 @@ export function MediaAndEmbedBlockRenderer({
     );
   }
 
+  const safeMediaUrl = sanitizeHrefUrl(block.props.url);
+
   // Visualizador Incorporado de PDF
   if (block.type === "PDF_EMBED") {
     return (
@@ -656,9 +695,9 @@ export function MediaAndEmbedBlockRenderer({
             </span>
           </span>
           <a
-            href={block.props.url}
+            href={safeMediaUrl}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="text-sam-accent hover:underline flex items-center gap-1 shrink-0"
           >
             <span>Abrir em tela cheia</span>
@@ -666,8 +705,9 @@ export function MediaAndEmbedBlockRenderer({
           </a>
         </div>
         <iframe
-          src={block.props.url}
+          src={safeMediaUrl}
           title={block.props.fileName || "PDF"}
+          sandbox="allow-scripts allow-popups"
           className="w-full h-[460px] border-0 bg-white"
         />
       </div>
@@ -739,9 +779,9 @@ export function MediaAndEmbedBlockRenderer({
   if (block.type === "FILE_ATTACHMENT") {
     return (
       <a
-        href={block.props.url}
+        href={safeMediaUrl}
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer"
         className="my-1.5 flex items-center justify-between px-3 py-2.5 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border text-xs"
       >
         <span className="flex items-center gap-2 font-medium text-sam-ink-primary">
@@ -756,9 +796,9 @@ export function MediaAndEmbedBlockRenderer({
   if (block.type === "WEB_BOOKMARK") {
     return (
       <a
-        href={block.props.url}
+        href={safeMediaUrl}
         target="_blank"
-        rel="noreferrer"
+        rel="noopener noreferrer"
         className="my-1.5 block p-3 rounded-sam-md bg-sam-surface hover:bg-sam-subtle border border-sam-border transition-colors"
       >
         <div className="flex items-start justify-between gap-3">
@@ -780,10 +820,10 @@ export function MediaAndEmbedBlockRenderer({
   return (
     <div className="my-2 rounded-sam-md overflow-hidden border border-sam-border bg-sam-surface">
       <iframe
-        src={block.props.url}
+        src={safeMediaUrl}
         title={block.props.caption || "Conteúdo incorporado"}
         className="w-full h-80 border-0"
-        sandbox="allow-scripts allow-same-origin allow-popups"
+        sandbox="allow-scripts allow-popups"
       />
     </div>
   );

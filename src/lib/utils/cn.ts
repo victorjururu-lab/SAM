@@ -41,3 +41,31 @@ export function simpleHash(input: string): string {
     Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16);
 }
+
+export function escapeHtml(input: string): string {
+  return String(input ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Garante que links clicáveis (`<a href>`) nunca executem `javascript:`, `vbscript:` ou `data:text/html`.
+ */
+export function sanitizeHrefUrl(raw?: string | null): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "#";
+  if (
+    trimmed.startsWith("/") ||
+    trimmed.startsWith("#") ||
+    /^https?:\/\//i.test(trimmed) ||
+    /^mailto:/i.test(trimmed) ||
+    /^tel:/i.test(trimmed) ||
+    /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return "#";
+}

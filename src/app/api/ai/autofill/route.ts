@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
-import { getSamLanguageModel } from "@/lib/ai/providers/registry";
+import {
+  buildCascadeCandidates,
+  markCandidateCooldown,
+} from "@/lib/ai/providers/registry";
 import { tokenizeForSearch } from "@/lib/ai/rag/indexer";
 import { getEffectiveAiConfigForUser, hasConfiguredLlm } from "@/lib/ai/providers/ai-config";
 import { resolveAuthenticatedUser, SamAuthError } from "@/lib/firebase/admin";
@@ -17,22 +20,40 @@ export async function POST(request: Request) {
     const user = await resolveAuthenticatedUser(request);
     const { effective: cfg } = await getEffectiveAiConfigForUser(user.uid);
     const body = (await request.json()) as AutofillRequest;
-    const fullText = `${body.pageTitle}\n${body.pageContent || ""}`.trim();
+    const fullText = `${body.pageTitle ?? ""}\n${body.pageContent || ""}`.trim().slice(0, 8000);
+
+    const promptMap: Record<AutofillRequest["mode"], string> = {
+      SUMMARY: "Resuma este item de banco de dados em no máximo 1 frase curta e informativa (máx 180 caracteres).",
+      KEYWORDS: "Extraia de 3 a 5 palavras-chave separadas por vírgula que classifiquem este item. Retorne apenas as palavras-chave.",
+      CUSTOM_PROMPT: body.customPrompt || "Analise este item de forma objetiva em 1 frase.",
+    };
+    const promptPrefix = promptMap[body.mode];
+    if (!promptPrefix) {
+      return NextResponse.json({ error: "Modo de preenchimento inválido." }, { status: 400 });
+    }
 
     if (hasConfiguredLlm(cfg)) {
-      const { model } = getSamLanguageModel("fast", cfg);
-      const promptMap = {
-        SUMMARY: "Resuma este item de banco de dados em no máximo 1 frase curta e informativa (máx 180 caracteres).",
-        KEYWORDS: "Extraia de 3 a 5 palavras-chave separadas por vírgula que classifiquem este item. Retorne apenas as palavras-chave.",
-        CUSTOM_PROMPT: body.customPrompt || "Analise este item de forma objetiva em 1 frase.",
-      };
-
-      const { text } = await generateText({
-        model,
-        prompt: `${promptMap[body.mode]}\n\nITEM:\n${fullText}`,
-      });
-
-      return NextResponse.json({ result: text.trim() });
+      const candidates = buildCascadeCandidates(cfg);
+      for (const cand of candidates) {
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 18000);
+        try {
+          const { text } = await generateText({
+            model: cand.model,
+            prompt: `${promptPrefix}\n\nITEM:\n${fullText}`,
+            abortSignal: ac.signal,
+          });
+          if (text.trim()) {
+            return NextResponse.json({ result: text.trim() });
+          }
+        } catch {
+          if (cfg.provider === "auto") {
+            markCandidateCooldown(cand.provider, cand.modelId, 60 * 1000);
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
     }
 
     // Fallback extrativo determinístico local

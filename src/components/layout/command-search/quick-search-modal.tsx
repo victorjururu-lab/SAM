@@ -33,6 +33,7 @@ export function QuickSearchModal() {
   );
 
   const results = useMemo(() => {
+    if (!isSearchOpen) return [];
     const q = normalizeSearchText(query);
     const now = Date.now();
 
@@ -133,7 +134,7 @@ export function QuickSearchModal() {
     }
 
     return hits.sort((a, b) => b.score - a.score).slice(0, 20);
-  }, [activeNotes, blocks, dateFilter, folderFilter, query]);
+  }, [activeNotes, blocks, dateFilter, folderFilter, isSearchOpen, query]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -146,6 +147,7 @@ export function QuickSearchModal() {
         setSearchOpen(false);
       } else if (e.key === "ArrowDown") {
         e.preventDefault();
+        if (results.length === 0) return;
         setSelectedIndex((i) => Math.min(results.length - 1, i + 1));
       } else if (e.key === "ArrowUp") {
         e.preventDefault();

@@ -33,6 +33,7 @@ const config: Config = {
             hover: "hsl(var(--sam-accent-hover))",
             soft: "hsl(var(--sam-accent-soft))",
             foreground: "hsl(var(--sam-accent-fg))",
+            fg: "hsl(var(--sam-accent-fg))",
           },
           ai: {
             DEFAULT: "hsl(var(--sam-ai))",

@@ -325,7 +325,12 @@ export function WorkspaceTopbar() {
                 className="fixed inset-0 z-40"
                 onClick={() => setLayoutsOpen(false)}
               />
-              <div className="absolute right-0 top-9 z-50 w-72 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-2.5 text-xs animate-sam-spring-in">
+              <div
+                className={cn(
+                  "absolute right-0 z-50 w-72 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-2.5 text-xs animate-sam-spring-in",
+                  isBottom ? "bottom-9 top-auto" : "top-9"
+                )}
+              >
                 <div className="font-semibold text-sam-ink-primary">
                   Layouts de Janela Salvos
                 </div>

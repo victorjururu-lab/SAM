@@ -420,7 +420,10 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let persistInFlight = false;
+let persistDirty = false;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const ragReindexTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const initialMulti = createInitialMultiVaultStorage();
 const initialSnap =
   initialMulti.vaultSnapshots[initialMulti.activeVaultId] ??
@@ -972,6 +975,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
 
   hydrateFromServer: async () => {
+    // Cancela salvamento pendente de sessão anterior para evitar contaminação entre contas
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    persistDirty = false;
+    for (const key of Object.keys(vaultUndoHistories)) {
+      delete vaultUndoHistories[key];
+    }
+
     try {
       const savedTheme =
         typeof window !== "undefined"
@@ -1040,35 +1053,79 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     if (typeof window === "undefined") return;
     set({ savingState: "saving" });
     if (persistTimer) clearTimeout(persistTimer);
-    persistTimer = setTimeout(async () => {
-      const state = get();
-      const currentSnap = extractSnapshotFromStore(state);
-      const nextSnapshots = {
-        ...state.vaultSnapshots,
-        [state.activeVaultId]: currentSnap,
-      };
-      const payload: SamMultiVaultStorage = {
-        schemaVersion: 2,
-        activeVaultId: state.activeVaultId,
-        vaultsMeta: state.vaultsMeta,
-        vaultSnapshots: nextSnapshots,
-      };
-      set({ vaultSnapshots: nextSnapshots });
+
+    const flushSave = async () => {
+      if (persistInFlight) {
+        persistDirty = true;
+        return;
+      }
+      persistInFlight = true;
+      persistDirty = false;
       try {
+        const state = get();
+        const currentSnap = extractSnapshotFromStore(state);
+        const nextSnapshots = {
+          ...state.vaultSnapshots,
+          [state.activeVaultId]: currentSnap,
+        };
+        const payload: SamMultiVaultStorage = {
+          schemaVersion: 2,
+          activeVaultId: state.activeVaultId,
+          vaultsMeta: state.vaultsMeta,
+          vaultSnapshots: nextSnapshots,
+        };
+        set({ vaultSnapshots: nextSnapshots });
+
         if (isGuestModeActive()) {
           await saveGuestVaultStorage(payload, true);
         } else {
-          await samFetch("/api/workspaces", {
+          // Remove arrays numéricos de embeddings antes do upload (servidor recalcula se precisar) — ~70% menor!
+          const compactPayload: SamMultiVaultStorage = {
+            ...payload,
+            vaultSnapshots: Object.fromEntries(
+              Object.entries(payload.vaultSnapshots).map(([vid, snap]) => [
+                vid,
+                {
+                  ...snap,
+                  ragChunks: (snap.ragChunks ?? []).map((c) => ({
+                    ...c,
+                    embedding: [],
+                  })),
+                },
+              ])
+            ),
+          };
+          const res = await samFetch("/api/workspaces", {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
+            body: JSON.stringify(compactPayload),
           });
+          if (!res.ok) {
+            const errData = (await res.json().catch(() => ({}))) as { error?: string };
+            console.error("[SAM] Falha ao salvar na nuvem:", res.status, errData.error);
+            get().showToast(
+              res.status === 401
+                ? "Sessão expirada — faça login novamente para salvar na nuvem."
+                : "Aviso: não foi possível sincronizar agora na nuvem."
+            );
+          }
         }
-      } catch {
-        // Mantém estado local
+      } catch (err) {
+        console.error("[SAM] Erro de rede ao salvar:", err);
       } finally {
-        set({ savingState: "saved" });
+        persistInFlight = false;
+        if (persistDirty) {
+          persistDirty = false;
+          void flushSave();
+        } else {
+          set({ savingState: "saved" });
+        }
       }
+    };
+
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      void flushSave();
     }, 400);
   },
 
@@ -1491,7 +1548,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       pinned: false,
     };
 
-    const nextTabs = inNewTab ? [...pane.tabs, newTab] : [...pane.tabs, newTab];
+    const nextTabs = inNewTab
+      ? [...pane.tabs, newTab]
+      : pane.tabs.length > 0 && !pane.tabs.find((t) => t.id === pane.activeTabId)?.pinned
+        ? pane.tabs.map((t) => (t.id === pane.activeTabId ? newTab : t))
+        : [...pane.tabs, newTab];
     set({
       panes: state.panes.map((p) =>
         p.id === pane.id
@@ -2233,7 +2294,27 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
     const nextCanvases = { ...(state.canvases ?? {}) };
     if (nextCanvases[pageId]) {
-      nextCanvases[newPageId] = structuredClone(nextCanvases[pageId]);
+      const srcBoard = nextCanvases[pageId];
+      const nodeIdMap = new Map<string, string>();
+      const clonedNodes = (srcBoard.nodes ?? []).map((n) => {
+        const nid = generateId("cnode");
+        nodeIdMap.set(n.id, nid);
+        return { ...structuredClone(n), id: nid, canvasPageId: newPageId };
+      });
+      const clonedEdges = (srcBoard.edges ?? [])
+        .filter((e) => nodeIdMap.has(e.fromNodeId) && nodeIdMap.has(e.toNodeId))
+        .map((e) => ({
+          ...structuredClone(e),
+          id: generateId("cedge"),
+          canvasPageId: newPageId,
+          fromNodeId: nodeIdMap.get(e.fromNodeId)!,
+          toNodeId: nodeIdMap.get(e.toNodeId)!,
+        }));
+      nextCanvases[newPageId] = {
+        nodes: clonedNodes,
+        edges: clonedEdges,
+        viewport: srcBoard.viewport ? { ...srcBoard.viewport } : undefined,
+      };
     }
 
     set({
@@ -2384,16 +2465,37 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       canvases: nextCanvases,
       comments: state.comments.filter((c) => !purgeIds.has(c.pageId)),
       versions: state.versions.filter((v) => !purgeIds.has(v.pageId)),
+      reminders: state.reminders.filter((r) => !purgeIds.has(r.pageId)),
       ragChunks: state.ragChunks.filter((c) => !purgeIds.has(c.pageId)),
     });
     get().persistToServer();
   },
 
   emptyTrash: () => {
-    const trashedIds = get()
-      .pages.filter((p) => p.isInTrash)
-      .map((p) => p.id);
-    trashedIds.forEach((id) => get().permanentlyDeletePage(id));
+    const state = get();
+    const purgeIds = new Set(
+      state.pages.filter((p) => p.isInTrash).map((p) => p.id)
+    );
+    if (purgeIds.size === 0) return;
+
+    const nextCells = { ...state.cellValues };
+    const nextCanvases = { ...(state.canvases ?? {}) };
+    purgeIds.forEach((id) => {
+      delete nextCells[id];
+      delete nextCanvases[id];
+    });
+
+    set({
+      pages: state.pages.filter((p) => !purgeIds.has(p.id)),
+      blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
+      cellValues: nextCells,
+      canvases: nextCanvases,
+      comments: state.comments.filter((c) => !purgeIds.has(c.pageId)),
+      versions: state.versions.filter((v) => !purgeIds.has(v.pageId)),
+      reminders: state.reminders.filter((r) => !purgeIds.has(r.pageId)),
+      ragChunks: state.ragChunks.filter((c) => !purgeIds.has(c.pageId)),
+    });
+    get().persistToServer();
   },
 
   createPageVersion: (pageId, reason = "MANUAL_CHECKPOINT") => {
@@ -2401,6 +2503,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const page = state.pages.find((p) => p.id === pageId);
     if (!page) return;
     const pageVersions = state.versions.filter((v) => v.pageId === pageId);
+    const otherVersions = state.versions.filter((v) => v.pageId !== pageId);
     const nextNum =
       pageVersions.reduce((m, v) => Math.max(m, v.versionNumber), 0) + 1;
 
@@ -2417,7 +2520,9 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       createdAt: new Date().toISOString(),
     };
 
-    set({ versions: [version, ...state.versions] });
+    // Mantém no máximo 20 versões por nota para não estourar o limite de 1 MiB do Firestore
+    const cappedPageVersions = [version, ...pageVersions].slice(0, 20);
+    set({ versions: [...cappedPageVersions, ...otherVersions] });
     get().persistToServer();
   },
 
@@ -2976,12 +3081,25 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         : b
     );
 
-    set({ blocks: nextBlocks });
+    const nextPages = state.pages.map((p) =>
+      p.id === target.pageId ? { ...p, updatedAt: now } : p
+    );
+
+    set({ blocks: nextBlocks, pages: nextPages });
     samYjsCollab.syncBlocksToYjs(
       target.pageId,
       nextBlocks.filter((b) => b.pageId === target.pageId)
     );
-    get().reindexPageForRag(target.pageId);
+    // Debounce da reindexação RAG (500ms) para digitação instantânea sem travar cada tecla
+    const prevRagTimer = ragReindexTimers.get(target.pageId);
+    if (prevRagTimer) clearTimeout(prevRagTimer);
+    ragReindexTimers.set(
+      target.pageId,
+      setTimeout(() => {
+        ragReindexTimers.delete(target.pageId);
+        get().reindexPageForRag(target.pageId);
+      }, 500)
+    );
     get().persistToServer();
   },
 

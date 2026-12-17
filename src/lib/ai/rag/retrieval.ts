@@ -202,11 +202,13 @@ export function retrieveRelevant(opts: RetrievalOptions): RetrievalResult {
     const matched: string[] = [];
     for (const [term, w] of weightedTerms) {
       let f = d.tf.get(term) ?? 0;
+      let idfTerm = term;
       if (!f && term.length >= 5) {
         // Correspondência parcial por prefixo (ex: "fotograf" ~ "fotografia")
         for (const [k, v] of d.tf) {
           if (k.length >= 5 && (k.startsWith(term) || term.startsWith(k))) {
             f = v * 0.7;
+            idfTerm = k;
             break;
           }
         }
@@ -214,7 +216,7 @@ export function retrieveRelevant(opts: RetrievalOptions): RetrievalResult {
       if (!f) continue;
       if (w === 1) matched.push(term);
       const norm = f * (k1 + 1) / (f + k1 * (1 - b + b * (d.length / avgLen)));
-      bm25 += w * idf(term) * norm;
+      bm25 += w * idf(idfTerm) * norm;
     }
 
     let semantic = 0;

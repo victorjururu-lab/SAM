@@ -13,11 +13,14 @@ export async function POST(request: Request) {
     if (!Array.isArray(texts) || texts.length === 0) {
       return NextResponse.json({ embeddings: [] });
     }
+    const safeTexts = texts
+      .slice(0, 64)
+      .map((t) => String(t ?? "").slice(0, 4000));
 
     const emb = getSamEmbeddingModel(cfg);
     if (emb) {
       try {
-        const { embeddings } = await embedMany({ model: emb.model, values: texts });
+        const { embeddings } = await embedMany({ model: emb.model, values: safeTexts });
         return NextResponse.json({
           provider: emb.provider,
           dimensions: emb.dimensions,
@@ -31,7 +34,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       provider: "local-deterministic",
       dimensions: 128,
-      embeddings: texts.map((t) => computeDeterministicEmbedding(t, 128)),
+      embeddings: safeTexts.map((t) => computeDeterministicEmbedding(t, 128)),
     });
   } catch (err) {
     if (err instanceof SamAuthError) {

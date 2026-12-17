@@ -138,7 +138,7 @@ export function CommentsDrawer() {
   );
 
   return (
-    <aside className="w-80 shrink-0 h-[calc(100vh-3rem)] border-l border-sam-border bg-sam-surface flex flex-col">
+    <aside className="fixed inset-0 z-40 w-full h-dvh md:static md:w-80 md:h-[calc(100vh-3rem)] shrink-0 border-l border-sam-border bg-sam-surface flex flex-col">
       <div className="px-3.5 py-2.5 border-b border-sam-border flex items-center justify-between">
         <span className="text-xs font-semibold text-sam-ink-primary">
           Comentários & Discussões
@@ -225,7 +225,10 @@ export function CommentsDrawer() {
                           {author?.name ?? "Usuário"}
                         </span>
                         <span className="text-[10px] text-sam-ink-faint">
-                          {msg.createdAt.slice(11, 16)}
+                          {new Date(msg.createdAt).toLocaleTimeString("pt-BR", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
                         </span>
                       </div>
                       <p className="text-sam-ink-secondary leading-relaxed">

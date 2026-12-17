@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samFetch } from "@/lib/firebase/client";
+import { isGuestModeActive } from "@/lib/storage/guest-storage";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import type {
   CanvasAnchorSide,
@@ -40,7 +41,7 @@ import type {
   SamCanvasNode,
   SamPage,
 } from "@/types/workspace";
-import { cn } from "@/lib/utils/cn";
+import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 const CARD_COLOR_STYLES: Record<
   CanvasColorKey,
@@ -305,6 +306,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     updateCanvasEdge,
     deleteCanvasEdge,
     openPageInTab,
+    showToast,
   } = useWorkspaceStore();
 
   const board = canvases?.[page.id] ?? {
@@ -1192,26 +1194,60 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     cardType: "IMAGE_CARD" | "PDF_CARD"
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+
+    if (isGuestModeActive()) {
+      const allowedImage =
+        cardType === "IMAGE_CARD" && /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
+      if (!allowedImage || file.size > 450 * 1024) {
+        showToast(
+          "No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB."
+        );
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result !== "string") return;
+        const center = getViewportCenterWorld();
+        addCanvasNode(page.id, {
+          type: cardType,
+          x: center.x,
+          y: center.y,
+          title: file.name,
+          url: reader.result,
+          color: "emerald",
+        });
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     const form = new FormData();
     form.append("file", file);
-    const res = await samFetch("/api/import-export", {
-      method: "POST",
-      body: form,
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { url: string; fileName: string };
-      const center = getViewportCenterWorld();
-      addCanvasNode(page.id, {
-        type: cardType,
-        x: center.x,
-        y: center.y,
-        title: data.fileName,
-        url: data.url,
-        color: cardType === "PDF_CARD" ? "rose" : "emerald",
+    try {
+      const res = await samFetch("/api/import-export", {
+        method: "POST",
+        body: form,
       });
+      if (res.ok) {
+        const data = (await res.json()) as { url: string; fileName: string };
+        const center = getViewportCenterWorld();
+        addCanvasNode(page.id, {
+          type: cardType,
+          x: center.x,
+          y: center.y,
+          title: data.fileName,
+          url: data.url,
+          color: cardType === "PDF_CARD" ? "rose" : "emerald",
+        });
+      } else {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(errBody.error || "Não foi possível enviar o arquivo para o quadro.");
+      }
+    } catch {
+      showToast("Falha de conexão ao enviar o arquivo.");
     }
-    e.target.value = "";
   };
 
   // Grupos sempre renderizam atrás das notas
@@ -1444,7 +1480,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                   fill="none"
                   stroke={isEdgeSelected ? "hsl(var(--sam-accent))" : stroke}
                   strokeWidth={isEdgeSelected ? 2.8 : 2}
-                  markerEnd={`url(#sam-arrow-${colorKey})`}
+                  markerEnd={
+                    isEdgeSelected
+                      ? "url(#sam-arrow-draft)"
+                      : `url(#sam-arrow-${colorKey})`
+                  }
                   className="pointer-events-none transition-colors"
                 />
 
@@ -1948,6 +1988,12 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                           if (e.key === "Enter") {
                             e.preventDefault();
                             setEditingFocusTarget("body");
+                            requestAnimationFrame(() => {
+                              const bodyEl = boardRef.current?.querySelector<HTMLTextAreaElement>(
+                                `[data-canvas-body="${node.id}"]`
+                              );
+                              bodyEl?.focus();
+                            });
                           }
                         }}
                         placeholder="Título..."
@@ -2006,6 +2052,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 {node.type === "TEXT_CARD" &&
                   (isEditing ? (
                     <textarea
+                      data-canvas-body={node.id}
                       autoFocus={editingFocusTarget === "body"}
                       value={node.text ?? ""}
                       onPointerDown={(e) => e.stopPropagation()}
@@ -2056,8 +2103,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 {node.type === "PDF_CARD" &&
                   (node.url ? (
                     <iframe
-                      src={node.url}
+                      src={sanitizeHrefUrl(node.url)}
                       title={node.title || "PDF"}
+                      sandbox="allow-scripts allow-popups"
                       className="w-full h-full border-0 rounded bg-white"
                     />
                   ) : (
@@ -2080,9 +2128,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     />
                     {node.url && (
                       <a
-                        href={node.url}
+                        href={sanitizeHrefUrl(node.url)}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         onPointerDown={(e) => e.stopPropagation()}
                         className="inline-flex items-center gap-1 text-[11px] text-sam-accent hover:underline"
                       >

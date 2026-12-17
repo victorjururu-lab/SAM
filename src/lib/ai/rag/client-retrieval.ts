@@ -238,6 +238,9 @@ export async function runClientPrecisionRetrievalAsync(params: {
         page.ancestryPath.includes(`/${payload.scopePageId}/`)
       );
     }
+    if (payload.scopeType === "DATABASE" && payload.scopeDatabaseId) {
+      return page.parentDatabaseId === payload.scopeDatabaseId;
+    }
     return true;
   });
 

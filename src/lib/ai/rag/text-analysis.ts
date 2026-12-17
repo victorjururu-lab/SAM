@@ -61,6 +61,7 @@ const stemCache = new Map<string, string>();
 export function stemPt(word: string): string {
   const cached = stemCache.get(word);
   if (cached) return cached;
+  if (stemCache.size > 20000) stemCache.clear();
   let w = word;
   if (w.length <= 3 || /\d/.test(w)) {
     stemCache.set(word, w);
@@ -354,7 +355,7 @@ export function parseDateTimePt(
         date = startOfDay(now);
         let diff = (dow - date.getDay() + 7) % 7;
         if (diff === 0) diff = 7;
-        if (/\b(que vem|proxima|proximo)\b/.test(q) && diff < 7) diff += 0;
+        if (/\b(que vem|proxima|proximo)\b/.test(q) && diff < 7) diff += 7;
         date.setDate(date.getDate() + diff);
         label = q.match(re)?.[0] ?? "";
         break;

@@ -99,6 +99,13 @@ export async function samFetch(
   init: RequestInit = {}
 ): Promise<Response> {
   const auth = getFirebaseClientAuth();
+  if (auth && typeof auth.authStateReady === "function") {
+    try {
+      await auth.authStateReady();
+    } catch {
+      // Continua
+    }
+  }
   const headers = new Headers(init.headers);
   if (auth?.currentUser) {
     try {
@@ -108,5 +115,16 @@ export async function samFetch(
       // Segue sem token; servidor responderá 401 se necessário
     }
   }
-  return fetch(input, { ...init, headers });
+  const res = await fetch(input, { ...init, headers });
+  // Se o token acabou de expirar, renova 1 vez e repete a requisição de forma transparente
+  if (res.status === 401 && auth?.currentUser) {
+    try {
+      const freshToken = await auth.currentUser.getIdToken(true);
+      headers.set("Authorization", `Bearer ${freshToken}`);
+      return fetch(input, { ...init, headers });
+    } catch {
+      return res;
+    }
+  }
+  return res;
 }

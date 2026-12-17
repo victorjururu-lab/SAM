@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import katex from "katex";
 import {
   Bold,
@@ -16,6 +16,7 @@ import {
   Underline,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 interface FloatingToolbarProps {
   position: { top: number; left: number } | null;
@@ -56,6 +57,10 @@ export function FloatingSelectionToolbar({
   const { addCommentThread } = useWorkspaceStore();
   const [showColorMenu, setShowColorMenu] = useState(false);
 
+  useEffect(() => {
+    setShowColorMenu(false);
+  }, [selectedText, position?.top, position?.left]);
+
   if (!position || !selectedText.trim()) return null;
 
   const execFormat = (cmd: string, value?: string) => {
@@ -70,28 +75,30 @@ export function FloatingSelectionToolbar({
 
   const handleInlineCode = () => {
     wrapSelectionWithHtml(
-      `<code class="px-1.5 py-0.5 rounded bg-sam-subtle font-mono text-[0.9em] text-sam-accent">${selectedText}</code>`
+      `<code class="px-1.5 py-0.5 rounded bg-sam-subtle font-mono text-[0.9em] text-sam-accent">${escapeHtml(selectedText)}</code>`
     );
   };
 
   const handleInlineEquation = () => {
     const latex = window.prompt("Equação inline (LaTeX):", selectedText);
     if (!latex) return;
-    let rendered = latex;
+    let rendered = escapeHtml(latex);
     try {
       rendered = katex.renderToString(latex, { throwOnError: false });
     } catch {
-      rendered = latex;
+      rendered = escapeHtml(latex);
     }
     wrapSelectionWithHtml(
-      `<span class="sam-inline-math px-1 rounded bg-sam-subtle/70 font-serif" data-math="${latex.replace(/"/g, "&quot;")}">${rendered}</span>`
+      `<span class="sam-inline-math px-1 rounded bg-sam-subtle/70 font-serif" data-math="${escapeHtml(latex)}">${rendered}</span>`
     );
   };
 
   const handleLink = () => {
     const url = window.prompt("URL do link:", "https://");
     if (!url) return;
-    execFormat("createLink", url);
+    const safeUrl = sanitizeHrefUrl(url);
+    if (safeUrl === "#") return;
+    execFormat("createLink", safeUrl);
   };
 
   const handleInlineComment = () => {
@@ -101,7 +108,7 @@ export function FloatingSelectionToolbar({
     if (!commentText?.trim()) return;
     const anchorId = `anc_${Date.now()}`;
     wrapSelectionWithHtml(
-      `<mark class="bg-amber-400/25 border-b-2 border-amber-400 text-inherit px-0.5 rounded-xs" data-comment-anchor="${anchorId}">${selectedText}</mark>`
+      `<mark class="bg-amber-400/25 border-b-2 border-amber-400 text-inherit px-0.5 rounded-xs" data-comment-anchor="${anchorId}">${escapeHtml(selectedText)}</mark>`
     );
     addCommentThread({
       pageId,
@@ -112,11 +119,14 @@ export function FloatingSelectionToolbar({
     });
   };
 
+  const maxLeft =
+    typeof window !== "undefined" ? Math.max(16, window.innerWidth - 310) : position.left;
+
   return (
     <div
       style={{
         top: Math.max(12, position.top - 46),
-        left: Math.max(16, position.left),
+        left: Math.min(maxLeft, Math.max(16, position.left)),
       }}
       onMouseDown={(e) => e.preventDefault()}
       className="fixed z-50 flex items-center gap-0.5 px-1.5 py-1 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float animate-sam-spring-in"

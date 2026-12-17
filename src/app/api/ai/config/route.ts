@@ -17,10 +17,26 @@ import {
   MODEL_RETIRED_ERROR_RE,
 } from "@/lib/ai/providers/registry";
 import {
+  isFirebaseServerEnabled,
   resolveAuthenticatedUser,
   SamAuthError,
 } from "@/lib/firebase/admin";
 import { generateId } from "@/lib/utils/cn";
+
+function isAllowedOllamaUrl(raw?: string): boolean {
+  if (!raw || !raw.trim()) return true;
+  // Bloqueia SSRF na nuvem: Ollama local só existe no modo computador local
+  if (isFirebaseServerEnabled()) return false;
+  try {
+    const u = new URL(raw.trim());
+    return (
+      (u.protocol === "http:" || u.protocol === "https:") &&
+      (u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "::1")
+    );
+  } catch {
+    return false;
+  }
+}
 
 function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
   const cfEnv =
@@ -29,16 +45,24 @@ function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
       ? `${process.env.CLOUDFLARE_ACCOUNT_ID}:${process.env.CLOUDFLARE_API_TOKEN}`
       : undefined);
 
+  // Mascara apenas chaves pessoais do usuário; para chaves de ambiente do servidor,
+  // indica apenas que o servidor está ativo sem vazar caracteres das chaves!
+  const maskOrServer = (userKey?: string, envKey?: string) => {
+    if (userKey && userKey.trim()) return maskKey(userKey.trim());
+    if (envKey && envKey.trim()) return "Ativa no servidor";
+    return null;
+  };
+
   return {
-    groq: maskKey(rawKeys?.groq || process.env.GROQ_API_KEY),
-    nvidia: maskKey(rawKeys?.nvidia || process.env.NVIDIA_API_KEY),
-    google: maskKey(rawKeys?.google || process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-    mistral: maskKey(rawKeys?.mistral || process.env.MISTRAL_API_KEY),
-    openrouter: maskKey(rawKeys?.openrouter || process.env.OPENROUTER_API_KEY),
-    cloudflare: maskKey(rawKeys?.cloudflare || cfEnv),
-    cohere: maskKey(rawKeys?.cohere || process.env.COHERE_API_KEY),
-    openai: maskKey(rawKeys?.openai || process.env.OPENAI_API_KEY),
-    anthropic: maskKey(rawKeys?.anthropic || process.env.ANTHROPIC_API_KEY),
+    groq: maskOrServer(rawKeys?.groq, process.env.GROQ_API_KEY),
+    nvidia: maskOrServer(rawKeys?.nvidia, process.env.NVIDIA_API_KEY),
+    google: maskOrServer(rawKeys?.google, process.env.GOOGLE_GENERATIVE_AI_API_KEY),
+    mistral: maskOrServer(rawKeys?.mistral, process.env.MISTRAL_API_KEY),
+    openrouter: maskOrServer(rawKeys?.openrouter, process.env.OPENROUTER_API_KEY),
+    cloudflare: maskOrServer(rawKeys?.cloudflare, cfEnv),
+    cohere: maskOrServer(rawKeys?.cohere, process.env.COHERE_API_KEY),
+    openai: maskOrServer(rawKeys?.openai, process.env.OPENAI_API_KEY),
+    anthropic: maskOrServer(rawKeys?.anthropic, process.env.ANTHROPIC_API_KEY),
   };
 }
 
@@ -128,8 +152,15 @@ export async function PUT(request: Request) {
       if (body.fastModel !== undefined) updated.fastModel = body.fastModel.trim() || undefined;
       if (body.embeddingModel !== undefined)
         updated.embeddingModel = body.embeddingModel.trim() || undefined;
-      if (body.ollamaBaseUrl !== undefined)
+      if (body.ollamaBaseUrl !== undefined) {
+        if (!isAllowedOllamaUrl(body.ollamaBaseUrl)) {
+          throw new SamAuthError(
+            "O provedor Ollama local só pode apontar para localhost quando o SAM está rodando no seu computador.",
+            400
+          );
+        }
         updated.ollamaBaseUrl = body.ollamaBaseUrl.trim() || undefined;
+      }
 
       if (body.preferences) {
         updated.preferences = {
@@ -318,6 +349,18 @@ export async function POST(request: Request) {
     const effective = resolveEffectiveAiConfig(testRaw);
 
     const requestedProvider = body.targetProvider ?? effective.provider;
+
+    if (requestedProvider === "ollama" && !isAllowedOllamaUrl(effective.ollamaBaseUrl)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          message:
+            "Ollama local só funciona quando o SAM está rodando no seu computador (localhost).",
+          results: [],
+        },
+        { status: 200 }
+      );
+    }
 
     // 1) Modo Automático: testa TODOS os provedores configurados em paralelo!
     if (requestedProvider === "auto") {

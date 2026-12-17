@@ -142,7 +142,7 @@ export async function resolveAuthenticatedUser(
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
     const userEmail = (decoded.email ?? "").toLowerCase();
-    if (!userEmail || !allowed.includes(userEmail)) {
+    if (!userEmail || decoded.email_verified === false || !allowed.includes(userEmail)) {
       throw new SamAuthError(
         "Este SAM está configurado para uso privado e seu e-mail não está na lista de acesso.",
         403

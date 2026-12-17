@@ -104,13 +104,19 @@ export function blocksOfPage(payload: SamAiPayload, pageId: string): SamAiBlockL
     arr.sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
   }
   const out: SamAiBlockLite[] = [];
+  const visited = new Set<string>();
   const walk = (parent: string | null, depth: number) => {
     for (const b of children.get(parent) ?? []) {
+      if (visited.has(b.id)) continue;
+      visited.add(b.id);
       out.push(depth > 0 ? { ...b, text: b.text } : b);
       walk(b.id, depth + 1);
     }
   };
   walk(null, 0);
+  for (const b of list) {
+    if (!visited.has(b.id)) out.push(b);
+  }
   return out;
 }
 

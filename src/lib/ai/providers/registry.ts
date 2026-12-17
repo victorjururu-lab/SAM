@@ -587,6 +587,8 @@ export function buildCascadeCandidates(
   for (const p of orderedProviders) {
     const key = cfg.availableKeys[p];
     if (!key) continue;
+    // Cloudflare requer formato "ACCOUNT_ID:API_TOKEN"
+    if (p === "cloudflare" && !key.includes(":")) continue;
     const custom = cfg.provider === p ? cfg.chatModel : undefined;
     const defs = defaultModelsForCloudProvider(p, custom);
     for (const d of defs) {

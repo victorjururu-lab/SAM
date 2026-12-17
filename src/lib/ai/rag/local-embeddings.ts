@@ -48,8 +48,9 @@ function openEmbedDb(): Promise<IDBDatabase | null> {
 
 async function idbGetMany(keys: string[]): Promise<Map<string, number[]>> {
   const out = new Map<string, number[]>();
+  if (keys.length === 0) return out;
   const db = await openEmbedDb();
-  if (!db || keys.length === 0) return out;
+  if (!db) return out;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
@@ -82,8 +83,9 @@ async function idbGetMany(keys: string[]): Promise<Map<string, number[]>> {
 }
 
 async function idbPutMany(records: StoredVectorRecord[]): Promise<void> {
+  if (records.length === 0) return;
   const db = await openEmbedDb();
-  if (!db || records.length === 0) return;
+  if (!db) return;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, "readwrite");
@@ -144,6 +146,7 @@ class SamLocalEmbeddingsManager {
   >();
   private memoryCache = new Map<string, number[]>();
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadingInFlight: Promise<boolean> | null = null;
   private listeners = new Set<() => void>();
   private initialized = false;
 
@@ -268,6 +271,12 @@ class SamLocalEmbeddingsManager {
         }
       }
     };
+    w.onerror = (ev) => {
+      const msg = ev?.message || "Falha ao carregar o motor semântico offline.";
+      this.pending.forEach((p) => p.reject(new Error(msg)));
+      this.pending.clear();
+      this.terminateWorkerOnly();
+    };
     this.worker = w;
     return w;
   }
@@ -296,6 +305,8 @@ class SamLocalEmbeddingsManager {
 
   async enableAndLoad(): Promise<boolean> {
     if (typeof window === "undefined") return false;
+    if (this.loadingInFlight) return this.loadingInFlight;
+
     this.saveEnabled(true);
     this.setState({
       enabled: true,
@@ -305,27 +316,33 @@ class SamLocalEmbeddingsManager {
       errorMessage: null,
     });
 
-    try {
-      await this.sendWorkerRequest({ type: "init" }, 180000);
-      this.setState({
-        status: "ready",
-        progress: 1,
-        progressText: "Busca semântica PT-BR ativa!",
-        errorMessage: null,
-      });
-      this.scheduleIdleDispose();
-      return true;
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      this.terminateWorkerOnly();
-      this.setState({
-        status: "error",
-        progress: 0,
-        progressText: "",
-        errorMessage: `Não consegui iniciar a busca semântica (${msg.slice(0, 100)}).`,
-      });
-      return false;
-    }
+    this.loadingInFlight = (async () => {
+      try {
+        await this.sendWorkerRequest({ type: "init" }, 180000);
+        this.setState({
+          status: "ready",
+          progress: 1,
+          progressText: "Busca semântica PT-BR ativa!",
+          errorMessage: null,
+        });
+        this.scheduleIdleDispose();
+        return true;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        this.terminateWorkerOnly();
+        this.setState({
+          status: "error",
+          progress: 0,
+          progressText: "",
+          errorMessage: `Não consegui iniciar a busca semântica (${msg.slice(0, 100)}).`,
+        });
+        return false;
+      } finally {
+        this.loadingInFlight = null;
+      }
+    })();
+
+    return this.loadingInFlight;
   }
 
   disable() {
@@ -443,6 +460,14 @@ class SamLocalEmbeddingsManager {
         await idbPutMany(newRecords).catch(() => {});
       }
 
+      if (this.memoryCache.size > 400) {
+        const excess = this.memoryCache.size - 320;
+        let dropped = 0;
+        for (const k of this.memoryCache.keys()) {
+          this.memoryCache.delete(k);
+          if (++dropped >= excess) break;
+        }
+      }
       this.setState({ cachedCount: this.memoryCache.size });
       this.scheduleIdleDispose();
 

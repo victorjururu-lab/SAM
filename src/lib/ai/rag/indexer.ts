@@ -229,10 +229,13 @@ export function buildSemanticChunksForPage(params: {
     childrenMap.set(key, list);
   }
 
+  const visited = new Set<string>();
   const flattenBlocks = (parentId: string | null): SamBlock[] => {
     const list = childrenMap.get(parentId) ?? [];
     const acc: SamBlock[] = [];
     for (const b of list) {
+      if (visited.has(b.id)) continue;
+      visited.add(b.id);
       acc.push(b);
       acc.push(...flattenBlocks(b.id));
     }
@@ -240,6 +243,9 @@ export function buildSemanticChunksForPage(params: {
   };
 
   const flatBlocks = flattenBlocks(null);
+  for (const b of orderedAll) {
+    if (!visited.has(b.id)) flatBlocks.push(b);
+  }
   let currentSection = "";
 
   for (const blk of flatBlocks) {

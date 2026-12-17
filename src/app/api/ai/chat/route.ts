@@ -136,11 +136,12 @@ export async function POST(request: Request) {
         effectiveQuestion
       );
 
+    const memoriesSig = config.memories.map((m) => m.text).join("|");
     const cacheKey = isCacheable
       ? buildCacheKey(
           effectiveQuestion,
           payload,
-          `${user.uid}:${hasConfiguredLlm(config) ? `${config.provider}:${config.chatModel ?? ""}` : "local"}`,
+          `${user.uid}:${hasConfiguredLlm(config) ? `${config.provider}:${config.chatModel ?? ""}` : "local"}:${payload.activePageId ?? ""}:${config.preferences.readOnly ? "ro" : "rw"}:${simpleHash(memoriesSig)}`,
           config.preferences.answerLength
         )
       : null;
@@ -171,12 +172,6 @@ export async function POST(request: Request) {
       const candidates = buildCascadeCandidates(config, { hasVisualAttachments });
 
       if (candidates.length > 0) {
-        const { tools, proposals, savedMemories, extraSteps } = buildSamAgentTools({
-          payload,
-          readOnly: config.preferences.readOnly,
-          uid: user.uid,
-        });
-
         const activePage = payload.pages.find((p) => p.id === payload.activePageId);
         const hitPageIds = [...new Set(retrieval.hits.map((h) => h.page.id))];
 
@@ -298,6 +293,12 @@ ${notesContext}`;
         const isAutoCascade = config.provider === "auto";
 
         for (const cand of candidates) {
+          // Reinicializa proposals/steps por candidato para evitar duplicações em failover!
+          const { tools, proposals, savedMemories, extraSteps } = buildSamAgentTools({
+            payload,
+            readOnly: config.preferences.readOnly,
+            uid: user.uid,
+          });
           let activeModel = cand.model;
           let activeModelId = cand.modelId;
           const isGemini3 = cand.provider === "google" && /^gemini-3/i.test(activeModelId);
@@ -312,6 +313,8 @@ ${notesContext}`;
             cand.maxPerPageChars
           );
           const messages = buildMessagesForCandidate(supportsMultimodal);
+          const ac = new AbortController();
+          const candTimer = setTimeout(() => ac.abort(), 28000);
 
           try {
             let result;
@@ -322,6 +325,7 @@ ${notesContext}`;
                 messages,
                 ...(useTools ? { tools, maxSteps: stepLimit } : {}),
                 temperature: 0.2,
+                abortSignal: ac.signal,
               });
             } catch (firstErr) {
               const firstMsg =
@@ -346,7 +350,9 @@ ${notesContext}`;
                     model: activeModel,
                     system: systemPrompt,
                     messages,
+                    ...(useTools ? { tools, maxSteps: stepLimit } : {}),
                     temperature: 0.2,
+                    abortSignal: ac.signal,
                   });
                 } else {
                   throw firstErr;
@@ -361,6 +367,7 @@ ${notesContext}`;
                   system: systemPrompt,
                   messages,
                   temperature: 0.2,
+                  abortSignal: ac.signal,
                 });
               } else {
                 throw firstErr;
@@ -440,6 +447,8 @@ ${notesContext}`;
                 : `[SAM Manual] Falha no provedor escolhido (${cand.provider}/${activeModelId}):`,
               msg.slice(0, 160)
             );
+          } finally {
+            clearTimeout(candTimer);
           }
         }
 

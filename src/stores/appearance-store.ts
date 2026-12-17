@@ -81,7 +81,7 @@ export function applyAppearanceToDocument(config: SamAppearanceConfig) {
     ? `${hexToHslObject(colors.accentColor).h} ${Math.min(48, hexToHslObject(colors.accentColor).s)}% 19%`
     : `${hexToHslObject(colors.accentColor).h} ${Math.min(62, hexToHslObject(colors.accentColor).s)}% 92%`;
   const accentFg = getContrastForegroundTriplet(colors.accentColor);
-  const radii = RADIUS_MAP[typography.radiusStyle];
+  const radii = RADIUS_MAP[typography.radiusStyle] ?? RADIUS_MAP.SOFT;
 
   const vars: Record<string, string> = {
     "--sam-canvas": hexToHslTriplet(colors.canvasBg),
@@ -115,8 +115,8 @@ export function applyAppearanceToDocument(config: SamAppearanceConfig) {
     "--sam-chat-ai-fg": colors.chatAiBubbleText,
     "--sam-chat-input-bg": colors.chatInputBg,
 
-    "--sam-body-font": FONT_STACKS[typography.bodyFont],
-    "--sam-heading-font": HEADING_STACKS[typography.headingFont],
+    "--sam-body-font": FONT_STACKS[typography.bodyFont] ?? FONT_STACKS.SANS,
+    "--sam-heading-font": HEADING_STACKS[typography.headingFont] ?? HEADING_STACKS.SERIF,
     "--sam-note-font-size": `${typography.fontSizePx}px`,
     "--sam-note-line-height": String(typography.lineHeight),
 
@@ -124,7 +124,7 @@ export function applyAppearanceToDocument(config: SamAppearanceConfig) {
     "--sam-radius-md": radii.md,
     "--sam-radius-lg": radii.lg,
     "--sam-radius-xl": radii.xl,
-    "--sam-shadow-float": SHADOW_MAP[typography.elevation],
+    "--sam-shadow-float": SHADOW_MAP[typography.elevation] ?? SHADOW_MAP.SUBTLE,
   };
 
   for (const [key, val] of Object.entries(vars)) {

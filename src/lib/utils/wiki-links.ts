@@ -1,4 +1,5 @@
 import type { SamPage } from "@/types/workspace";
+import { escapeHtml } from "@/lib/utils/cn";
 
 /**
  * Encontra uma nota ativa no cofre atual pelo Título exato ou por qualquer Apelido (Alias).
@@ -28,17 +29,12 @@ export function buildWikiHyperlinkHtml(params: {
   displayText: string;
   icon?: string | null;
 }): string {
-  const safeDisplay = params.displayText
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;");
-
-  const safeTargetTitle = (params.targetTitle || params.displayText)
-    .replace(/"/g, "&quot;")
-    .trim();
+  const safeDisplay = escapeHtml(params.displayText);
+  const safeTargetTitle = escapeHtml((params.targetTitle || params.displayText).trim());
 
   if (params.pageId) {
-    return `<a href="#note-${params.pageId}" data-wiki-page="${params.pageId}" data-wiki-title="${safeTargetTitle}" contenteditable="false" title="Clique para abrir a nota (Ctrl+Clique abre em nova aba)" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-accent-soft hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-sam-accent/60 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">${safeDisplay}</a>`;
+    const safePageId = escapeHtml(params.pageId);
+    return `<a href="#note-${safePageId}" data-wiki-page="${safePageId}" data-wiki-title="${safeTargetTitle}" contenteditable="false" title="Clique para abrir a nota (Ctrl+Clique abre em nova aba)" class="sam-wiki-link inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded bg-sam-accent-soft hover:bg-sam-accent text-sam-accent hover:text-white underline decoration-sam-accent/60 underline-offset-2 font-medium cursor-pointer transition-colors select-none text-[0.93em]">${safeDisplay}</a>`;
   }
 
   // Caso a nota ainda não exista, cria um link clicável pontilhado que cria e abre a nota ao clicar

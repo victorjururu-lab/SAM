@@ -1,7 +1,13 @@
 import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import { getEffectiveAiConfigForUser, hasConfiguredLlm } from "@/lib/ai/providers/ai-config";
-import { getSamLanguageModel } from "@/lib/ai/providers/registry";
+import {
+  buildCascadeCandidates,
+  createModelForProvider,
+  discoverFallbackModelForProvider,
+  markCandidateCooldown,
+  MODEL_RETIRED_ERROR_RE,
+} from "@/lib/ai/providers/registry";
 import { resolveAuthenticatedUser, SamAuthError } from "@/lib/firebase/admin";
 import { splitSentences } from "@/lib/ai/rag/text-analysis";
 
@@ -32,39 +38,80 @@ export async function POST(request: Request) {
     const body = (await request.json()) as InlineAiRequest;
     const sourceText = (body.text ?? "").trim();
 
+    const instructions: Record<InlineAiRequest["action"], string> = {
+      SUMMARIZE_PAGE:
+        "Resuma de forma clara, simples e direta o conteúdo desta nota em 3 a 5 tópicos curtos.",
+      EXTRACT_TODOS:
+        "Extraia todas as tarefas acionáveis do texto, retornando uma tarefa por linha começando com '- [ ] '.",
+      REWRITE_TONE: `Reescreva o texto mantendo o significado fiel, adotando um tom ${body.tone ?? "claro e natural"}.`,
+      FIX_GRAMMAR:
+        "Corrija ortografia, gramática, pontuação e clareza do texto mantendo o idioma original e o jeito natural do autor. Retorne apenas o texto corrigido.",
+      TRANSLATE: `Traduza o texto fielmente para ${body.targetLanguage ?? "Inglês"}, preservando intactos quaisquer links no formato [[Nome da Nota]] e a formatação. Retorne apenas a tradução.`,
+      CONTINUE_WRITING:
+        "Continue escrevendo o próximo parágrafo imitando o estilo, o tom e o vocabulário do texto acima.",
+      DRAFT_WITH_RAG_CONTEXT: `Escreva um rascunho bem estruturado atendendo ao pedido: "${body.customPrompt ?? ""}". Use como base apenas os fatos presentes nas notas abaixo quando relevantes:\n${body.ragContext ?? ""}`,
+      EXPLAIN_SIMPLE:
+        "Explique o conteúdo abaixo de um jeito bem simples, como se estivesse explicando para alguém de 12 anos, dando um exemplo prático do dia a dia.",
+      FLASHCARDS:
+        "Crie de 4 a 6 cartões de estudo (Pergunta e Resposta) baseados exclusivamente no texto abaixo, no formato:\nP: ...\nR: ...",
+      ORGANIZE_NOTES:
+        "Transforme o texto desorganizado abaixo em uma nota limpa com subtítulos (##), tópicos curtos (- ) e tarefas (- [ ] ) quando houver ações.",
+    };
+
+    const actionInstruction = instructions[body.action];
+    if (!actionInstruction) {
+      return NextResponse.json({ error: "Ação de escrita inválida." }, { status: 400 });
+    }
+
     if (hasConfiguredLlm(cfg)) {
-      const { model } = getSamLanguageModel("fast", cfg);
+      const candidates = buildCascadeCandidates(cfg);
       const memHint = cfg.memories.length
         ? `\nPreferências do usuário: ${cfg.memories.map((m) => m.text).join("; ")}`
         : "";
+      const system = `Você é o assistente de escrita do SAM. Fale em português natural (exceto quando traduzir), sem jargões técnicos, respondendo diretamente com o texto final pronto para inserir na nota.${memHint}`;
+      const prompt = `${actionInstruction}\n\nTÍTULO DA NOTA: ${body.pageTitle ?? ""}\nCONTEÚDO:\n${sourceText.slice(0, 12000)}`;
 
-      const instructions: Record<InlineAiRequest["action"], string> = {
-        SUMMARIZE_PAGE:
-          "Resuma de forma clara, simples e direta o conteúdo desta nota em 3 a 5 tópicos curtos.",
-        EXTRACT_TODOS:
-          "Extraia todas as tarefas acionáveis do texto, retornando uma tarefa por linha começando com '- [ ] '.",
-        REWRITE_TONE: `Reescreva o texto mantendo o significado fiel, adotando um tom ${body.tone ?? "claro e natural"}.`,
-        FIX_GRAMMAR:
-          "Corrija ortografia, gramática, pontuação e clareza do texto mantendo o idioma original e o jeito natural do autor. Retorne apenas o texto corrigido.",
-        TRANSLATE: `Traduza o texto fielmente para ${body.targetLanguage ?? "Inglês"}, preservando intactos quaisquer links no formato [[Nome da Nota]] e a formatação. Retorne apenas a tradução.`,
-        CONTINUE_WRITING:
-          "Continue escrevendo o próximo parágrafo imitando o estilo, o tom e o vocabulário do texto acima.",
-        DRAFT_WITH_RAG_CONTEXT: `Escreva um rascunho bem estruturado atendendo ao pedido: "${body.customPrompt ?? ""}". Use como base apenas os fatos presentes nas notas abaixo quando relevantes:\n${body.ragContext ?? ""}`,
-        EXPLAIN_SIMPLE:
-          "Explique o conteúdo abaixo de um jeito bem simples, como se estivesse explicando para alguém de 12 anos, dando um exemplo prático do dia a dia.",
-        FLASHCARDS:
-          "Crie de 4 a 6 cartões de estudo (Pergunta e Resposta) baseados exclusivamente no texto abaixo, no formato:\nP: ...\nR: ...",
-        ORGANIZE_NOTES:
-          "Transforme o texto desorganizado abaixo em uma nota limpa com subtítulos (##), tópicos curtos (- ) e tarefas (- [ ] ) quando houver ações.",
-      };
-
-      const { text } = await generateText({
-        model,
-        system: `Você é o assistente de escrita do SAM. Fale em português natural (exceto quando traduzir), sem jargões técnicos, respondendo diretamente com o texto final pronto para inserir na nota.${memHint}`,
-        prompt: `${instructions[body.action]}\n\nTÍTULO DA NOTA: ${body.pageTitle ?? ""}\nCONTEÚDO:\n${sourceText}`,
-      });
-
-      return NextResponse.json({ output: text.trim() });
+      for (const cand of candidates) {
+        let model = cand.model;
+        let modelId = cand.modelId;
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 22000);
+        try {
+          const { text } = await generateText({
+            model,
+            system,
+            prompt,
+            abortSignal: ac.signal,
+          });
+          if (text.trim()) {
+            return NextResponse.json({ output: text.trim() });
+          }
+        } catch (candErr) {
+          const msg = candErr instanceof Error ? candErr.message : String(candErr);
+          if (MODEL_RETIRED_ERROR_RE.test(msg)) {
+            const discovered = await discoverFallbackModelForProvider(
+              cand.provider,
+              cand.apiKey,
+              [modelId]
+            );
+            if (discovered) {
+              try {
+                modelId = discovered;
+                model = createModelForProvider(cand.provider, cand.apiKey, discovered);
+                const { text } = await generateText({ model, system, prompt });
+                if (text.trim()) return NextResponse.json({ output: text.trim() });
+              } catch {
+                // segue para próximo candidato
+              }
+            }
+          }
+          if (cfg.provider === "auto") {
+            markCandidateCooldown(cand.provider, modelId, 60 * 1000);
+          }
+        } finally {
+          clearTimeout(timer);
+        }
+      }
     }
 
     // Motor local imediato quando sem chave externa

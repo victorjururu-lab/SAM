@@ -11,6 +11,8 @@ const UPLOAD_DIR = process.env.K_SERVICE
   ? "/tmp/sam-uploads"
   : process.env.SAM_STORAGE_ROOT || "X:/sam/.data/uploads";
 
+const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
+
 export async function POST(request: Request) {
   try {
     await resolveAuthenticatedUser(request);
@@ -19,12 +21,28 @@ export async function POST(request: Request) {
     if (!file) {
       return NextResponse.json({ error: "Arquivo ausente." }, { status: 400 });
     }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: "Arquivo muito grande (limite de 15 MB)." },
+        { status: 413 }
+      );
+    }
 
     const bytes = Buffer.from(await file.arrayBuffer());
+    if (bytes.length > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: "Arquivo muito grande (limite de 15 MB)." },
+        { status: 413 }
+      );
+    }
     const mimeType = file.type || "application/octet-stream";
 
-    // Na nuvem (Cloud Run/Firebase), embute imagens pequenas como Data URL para persistir no Firestore
-    if (isFirebaseServerEnabled() && bytes.length <= 750 * 1024) {
+    // Na nuvem (Cloud Run/Firebase), embute imagens pequenas (exceto SVG ativo) como Data URL
+    if (
+      isFirebaseServerEnabled() &&
+      bytes.length <= 450 * 1024 &&
+      /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mimeType)
+    ) {
       return NextResponse.json({
         fileName: file.name,
         mimeType,
@@ -84,10 +102,18 @@ export async function GET(request: Request) {
       ".pdf": "application/pdf",
     };
 
+    const isSvg = ext === ".svg";
     return new NextResponse(data, {
       headers: {
         "Content-Type": mimeMap[ext] || "application/octet-stream",
+        "X-Content-Type-Options": "nosniff",
         "Cache-Control": "public, max-age=31536000, immutable",
+        ...(isSvg
+          ? {
+              "Content-Security-Policy": "default-src 'none'; sandbox",
+              "Content-Disposition": `attachment; filename="${cleanName}"`,
+            }
+          : {}),
       },
     });
   } catch {

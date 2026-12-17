@@ -155,6 +155,11 @@ export function SamCustomizerDrawer() {
 
         {/* Corpo rolável */}
         <div className="flex-1 overflow-y-auto px-4 py-3.5 space-y-5">
+          {statusMsg && (
+            <div className="px-2.5 py-1.5 rounded-sam-sm bg-sam-accent-soft/50 border border-sam-accent/30 text-[11px] text-sam-accent font-medium">
+              {statusMsg}
+            </div>
+          )}
           {/* ============================================================== TEMAS */}
           {tab === "THEMES" && (
             <>
@@ -371,7 +376,7 @@ export function SamCustomizerDrawer() {
                 <div className="space-y-3">
                   <SectionTitle title="Tipo de folha" />
                   <PillGrid<SamPaperPattern>
-                    value={config.background.pattern === "NONE" ? "DOTS" : config.background.pattern}
+                    value={config.background.pattern}
                     onChange={(pattern) => updateBackground({ pattern })}
                     options={[
                       { value: "DOTS", label: "Pontilhado" },
@@ -424,13 +429,17 @@ export function SamCustomizerDrawer() {
                       type="text"
                       value={
                         config.background.imageUrl.startsWith("data:")
-                          ? "(Imagem carregada do seu aparelho)"
+                          ? ""
                           : config.background.imageUrl
                       }
                       onChange={(e) =>
                         updateBackground({ imageUrl: e.target.value })
                       }
-                      placeholder="https://..."
+                      placeholder={
+                        config.background.imageUrl.startsWith("data:")
+                          ? "Foto do aparelho ativa — cole uma URL para substituir"
+                          : "https://..."
+                      }
                       className="w-full rounded-sam-sm bg-sam-surface border border-sam-border px-2.5 py-1.5 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
                     />
                     <div className="flex items-center gap-2">

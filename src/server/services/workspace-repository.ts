@@ -155,15 +155,28 @@ export async function loadMultiVaultStorage(
       syncAllVaultsToDisk(parsed).catch(() => {});
       return parsed;
     }
-  } catch {
-    // Inicializa cofres padrão
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    // Se o arquivo existe mas está corrompido, faz backup de segurança em vez de apagar as notas com seed!
+    if (code !== "ENOENT") {
+      try {
+        await fs.copyFile(VAULTS_FILE, `${VAULTS_FILE}.corrupt.${Date.now()}.bak`);
+      } catch {
+        // Ignora se não existir
+      }
+      throw new Error(
+        "O arquivo local de cofres parece corrompido. Um backup .bak foi criado em X:/sam/.data."
+      );
+    }
   }
 
   const initial = createInitialMultiVaultStorage();
   memoryVaults = initial;
   try {
     await fs.mkdir(DATA_DIR, { recursive: true });
-    await fs.writeFile(VAULTS_FILE, JSON.stringify(initial, null, 2), "utf-8");
+    const initTmp = `${VAULTS_FILE}.${process.pid}.${Date.now()}.tmp`;
+    await fs.writeFile(initTmp, JSON.stringify(initial, null, 2), "utf-8");
+    await fs.rename(initTmp, VAULTS_FILE);
     await syncAllVaultsToDisk(initial);
   } catch {
     // Ignora em modo somente leitura
@@ -182,7 +195,7 @@ export async function saveMultiVaultStorage(
 
   memoryVaults = storage;
   await fs.mkdir(DATA_DIR, { recursive: true });
-  const tmpFile = `${VAULTS_FILE}.tmp`;
+  const tmpFile = `${VAULTS_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
   await fs.writeFile(tmpFile, JSON.stringify(storage, null, 2), "utf-8");
   await fs.rename(tmpFile, VAULTS_FILE);
 

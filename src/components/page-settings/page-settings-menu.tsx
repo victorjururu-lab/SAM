@@ -6,17 +6,20 @@ import {
   FileCode,
   FileSpreadsheet,
   FileText,
+  History,
   Image as ImageIcon,
   LayoutTemplate,
   Link2,
   Lock,
   Maximize2,
+  MessageSquare,
   Network,
   Printer,
   Type,
   Upload,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { useAppearanceStore } from "@/stores/appearance-store";
 import type { PageFontFamily, SamPage } from "@/types/workspace";
 import {
   exportDatabaseToCsv,
@@ -25,6 +28,8 @@ import {
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
 import { cn } from "@/lib/utils/cn";
+import { samFetch } from "@/lib/firebase/client";
+import { isGuestModeActive } from "@/lib/storage/guest-storage";
 
 const PRESET_GRADIENTS = [
   "linear-gradient(135deg, #1e1b4b 0%, #312e81 48%, #0f766e 100%)",
@@ -53,7 +58,11 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     createPageVersion,
     importBlocksIntoNewPage,
     openConnectionsPanel,
+    setCommentsOpen,
+    setVersionHistoryOpen,
+    showToast,
   } = useWorkspaceStore();
+  const topbarPosition = useAppearanceStore((s) => s.config.layout.topbarPosition);
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const coverUploadRef = useRef<HTMLInputElement>(null);
@@ -129,16 +138,41 @@ export function PageSettingsPopover({ page, onClose }: Props) {
 
   const handleCoverUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
+
+    if (isGuestModeActive()) {
+      const allowedImage = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
+      if (!allowedImage || file.size > 450 * 1024) {
+        showToast("No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB.");
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          updatePage(page.id, { coverType: "IMAGE", coverValue: reader.result });
+        }
+      };
+      reader.readAsDataURL(file);
+      return;
+    }
+
     const form = new FormData();
     form.append("file", file);
-    const res = await fetch("/api/import-export", {
-      method: "POST",
-      body: form,
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { url: string };
-      updatePage(page.id, { coverType: "IMAGE", coverValue: data.url });
+    try {
+      const res = await samFetch("/api/import-export", {
+        method: "POST",
+        body: form,
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { url: string };
+        updatePage(page.id, { coverType: "IMAGE", coverValue: data.url });
+      } else {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast(errBody.error || "Não foi possível enviar a imagem de capa.");
+      }
+    } catch {
+      showToast("Falha de conexão ao enviar a capa.");
     }
   };
 
@@ -151,8 +185,13 @@ export function PageSettingsPopover({ page, onClose }: Props) {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="absolute right-0 top-10 z-50 w-80 max-w-[calc(100vw-24px)] rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-3 animate-sam-spring-in text-xs">
-        {/* Atalhos da Nota: Conexões & Grafo Local */}
+      <div
+        className={cn(
+          "absolute right-0 z-50 w-80 max-w-[calc(100vw-24px)] max-h-[82vh] overflow-y-auto rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-3 animate-sam-spring-in text-xs",
+          topbarPosition === "bottom" ? "bottom-10 top-auto" : "top-10"
+        )}
+      >
+        {/* Atalhos da Nota: Conexões, Grafo Local, Comentários e Versões */}
         <div className="grid grid-cols-2 gap-1.5">
           <button
             type="button"
@@ -175,6 +214,28 @@ export function PageSettingsPopover({ page, onClose }: Props) {
           >
             <Network className="w-3.5 h-3.5 text-sam-accent" />
             <span>Grafo Local</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              setCommentsOpen(true);
+            }}
+            className="sm:hidden flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-sm border border-sam-border bg-sam-surface hover:bg-sam-subtle text-sam-ink-primary font-medium transition-colors"
+          >
+            <MessageSquare className="w-3.5 h-3.5 text-sam-accent" />
+            <span>Comentários</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              setVersionHistoryOpen(true);
+            }}
+            className="sm:hidden flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-sm border border-sam-border bg-sam-surface hover:bg-sam-subtle text-sam-ink-primary font-medium transition-colors"
+          >
+            <History className="w-3.5 h-3.5 text-sam-accent" />
+            <span>Versões</span>
           </button>
         </div>
 

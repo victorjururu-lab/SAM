@@ -23,7 +23,7 @@ import {
 import { PropertyCellEditor } from "@/components/database/properties/property-cell-editor";
 import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
-import { cn } from "@/lib/utils/cn";
+import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 import {
   SamAuthGate,
   SamGuestMigrationModal,
@@ -136,7 +136,9 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       if (isUndo || isRedo) {
         const target = e.target as HTMLElement | null;
         const isNativeLocalInput = Boolean(
-          target?.closest('[data-sam-native-undo="true"]') ||
+          target?.tagName === "INPUT" ||
+            target?.tagName === "TEXTAREA" ||
+            target?.closest('[data-sam-native-undo="true"]') ||
             useWorkspaceStore.getState().isSearchOpen
         );
         if (isNativeLocalInput) return;
@@ -164,8 +166,12 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
   // =========================================================================
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const isMobileOrStandalone = () =>
+      window.innerWidth < 768 ||
+      window.matchMedia?.("(display-mode: standalone)").matches;
 
     const armGuard = () => {
+      if (!isMobileOrStandalone()) return;
       backGuardSeqRef.current += 1;
       try {
         window.history.pushState(
@@ -177,8 +183,8 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       }
     };
 
-    // Inicializa estado sentinela na entrada do aplicativo
-    if (!window.history.state || !window.history.state.samGuard) {
+    // Inicializa estado sentinela apenas em dispositivos móveis / PWA standalone
+    if (isMobileOrStandalone() && (!window.history.state || !window.history.state.samGuard)) {
       try {
         window.history.replaceState({ samGuard: "base", seq: 0 }, "");
         armGuard();
@@ -188,6 +194,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     }
 
     const onPopState = (ev: PopStateEvent) => {
+      if (!isMobileOrStandalone()) return;
       const ws = useWorkspaceStore.getState();
       const app = useAppearanceStore.getState();
       const isMobile = window.innerWidth < 768;
@@ -249,10 +256,13 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  // Registra uma entrada real de histórico a cada mudança de tela/modal feita pelo usuário
+  // Registra uma entrada real de histórico a cada mudança de tela/modal feita pelo usuário (apenas mobile/PWA)
   useEffect(() => {
     if (typeof window === "undefined" || !hydrated) return;
     const isMobile = window.innerWidth < 768;
+    const isMobileOrStandalone =
+      isMobile || window.matchMedia?.("(display-mode: standalone)").matches;
+    if (!isMobileOrStandalone) return;
     const overlayOpen = Boolean(
       isCustomizerOpen ||
         isSearchOpen ||
@@ -381,7 +391,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     }
 
     if (tabPage.kind === "CANVAS") {
-      return <SamCanvasBoard page={tabPage} />;
+      return <SamCanvasBoard key={tabPage.id} page={tabPage} />;
     }
 
     const hostedFullPageDb = databases.find(
@@ -394,6 +404,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     if (hostedFullPageDb) {
       return (
         <DatabaseWorkspaceContainer
+          key={hostedFullPageDb.id}
           databaseId={hostedFullPageDb.id}
           isFullPage
         />
@@ -440,9 +451,11 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
         )}
 
         <SamBlockEditor
+          key={tabPage.id}
           page={tabPage}
           renderDatabaseEmbed={({ databaseId, linkedViewId }) => (
             <DatabaseWorkspaceContainer
+              key={databaseId}
               databaseId={databaseId}
               linkedViewId={linkedViewId}
             />
@@ -547,20 +560,22 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
             className="flex-1 min-h-0 flex overflow-hidden relative"
           >
             {/* Imagem de fundo customizada (com opacidade e desfoque configuráveis) */}
-            {background.type === "IMAGE" && background.imageUrl && (
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-cover bg-center z-0"
-                style={{
-                  backgroundImage: `url("${background.imageUrl}")`,
-                  opacity: background.imageOpacity,
-                  filter:
-                    background.imageBlur > 0
-                      ? `blur(${background.imageBlur}px)`
-                      : undefined,
-                }}
-              />
-            )}
+            {background.type === "IMAGE" &&
+              background.imageUrl &&
+              sanitizeHrefUrl(background.imageUrl) !== "#" && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-cover bg-center z-0"
+                  style={{
+                    backgroundImage: `url("${sanitizeHrefUrl(background.imageUrl).replace(/["\\()\r\n]/g, "")}")`,
+                    opacity: background.imageOpacity,
+                    filter:
+                      background.imageBlur > 0
+                        ? `blur(${background.imageBlur}px)`
+                        : undefined,
+                  }}
+                />
+              )}
 
             <div
               ref={splitContainerRef}

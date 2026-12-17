@@ -35,7 +35,7 @@ import {
 } from "@/components/database/properties/property-cell-editor";
 import { computeAggregation } from "@/lib/database-engine/rollups/calculator";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn } from "@/lib/utils/cn";
+import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 export interface SharedViewProps {
   database: SamDatabase;
@@ -631,13 +631,18 @@ function KanbanDraggableCard({
     >
       {page.coverType !== "NONE" && page.coverValue && (
         <div
-          className="h-14 w-full"
+          className="h-14 w-full bg-cover bg-center"
           style={
             page.coverType === "GRADIENT"
               ? { background: page.coverValue }
               : page.coverType === "COLOR"
                 ? { backgroundColor: page.coverValue }
-                : undefined
+                : page.coverType === "IMAGE" &&
+                    sanitizeHrefUrl(page.coverValue) !== "#"
+                  ? {
+                      backgroundImage: `url("${sanitizeHrefUrl(page.coverValue).replace(/["\\()\r\n]/g, "")}")`,
+                    }
+                  : undefined
           }
         />
       )}
@@ -732,34 +737,6 @@ export function DatabaseTimelineView({
     };
   });
 
-  const shiftDates = (
-    item: SamPage,
-    deltaStartDays: number,
-    deltaEndDays: number
-  ) => {
-    const curr = cellValues[item.id]?.[dateProp.id];
-    const baseStart = curr?.dateStart
-      ? new Date(curr.dateStart).getTime()
-      : anchorMs + 3 * 86400000;
-    const baseEnd = curr?.dateEnd
-      ? new Date(curr.dateEnd).getTime()
-      : baseStart + 2 * 86400000;
-
-    const nextStart = new Date(baseStart + deltaStartDays * 86400000)
-      .toISOString()
-      .slice(0, 10);
-    const nextEndMs = Math.max(
-      baseStart + deltaStartDays * 86400000,
-      baseEnd + deltaEndDays * 86400000
-    );
-    const nextEnd = new Date(nextEndMs).toISOString().slice(0, 10);
-
-    updateCellValue(item.id, dateProp.id, {
-      dateStart: nextStart,
-      dateEnd: nextEnd,
-    });
-  };
-
   const startDragBar = (
     item: SamPage,
     mode: "MOVE" | "RESIZE_END",
@@ -768,16 +745,28 @@ export function DatabaseTimelineView({
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
-    let appliedDays = 0;
+    const curr = cellValues[item.id]?.[dateProp.id];
+    const baseStart = curr?.dateStart
+      ? new Date(curr.dateStart).getTime()
+      : anchorMs + 3 * 86400000;
+    const baseEnd = curr?.dateEnd
+      ? new Date(curr.dateEnd).getTime()
+      : baseStart + 2 * 86400000;
+    let lastDiffDays = 0;
 
     const onMove = (ev: MouseEvent) => {
       const diffDays = Math.round((ev.clientX - startX) / dayWidth);
-      const step = diffDays - appliedDays;
-      if (step !== 0) {
-        appliedDays = diffDays;
-        if (mode === "MOVE") shiftDates(item, step, step);
-        else shiftDates(item, 0, step);
-      }
+      if (diffDays === lastDiffDays) return;
+      lastDiffDays = diffDays;
+
+      const deltaStart = mode === "MOVE" ? diffDays : 0;
+      const deltaEnd = diffDays;
+      const nextStartMs = baseStart + deltaStart * 86400000;
+      const nextEndMs = Math.max(nextStartMs, baseEnd + deltaEnd * 86400000);
+      updateCellValue(item.id, dateProp.id, {
+        dateStart: new Date(nextStartMs).toISOString().slice(0, 10),
+        dateEnd: new Date(nextEndMs).toISOString().slice(0, 10),
+      });
     };
 
     const onUp = () => {
@@ -997,7 +986,7 @@ export function DatabaseCalendarView({
     properties.find((p) => p.id === view.datePropertyId && p.type === "DATE") ??
     properties.find((p) => p.type === "DATE");
 
-  const [cursorDate, setCursorDate] = useState(() => new Date("2026-12-14T12:00:00Z"));
+  const [cursorDate, setCursorDate] = useState(() => new Date());
 
   if (!dateProp) {
     return (
@@ -1022,8 +1011,10 @@ export function DatabaseCalendarView({
   } else {
     const firstDay = new Date(Date.UTC(year, month, 1));
     const startOffset = firstDay.getUTCDay();
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
     const gridStart = new Date(firstDay.getTime() - startOffset * 86400000);
-    for (let i = 0; i < 35; i++) {
+    for (let i = 0; i < totalCells; i++) {
       cells.push(new Date(gridStart.getTime() + i * 86400000));
     }
   }

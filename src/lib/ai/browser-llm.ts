@@ -347,21 +347,27 @@ class SamBrowserLlmManager {
   private scheduleIdleUnload() {
     this.clearIdleTimer();
     if (!this.state.prefs.autoUnloadIdle || !this.engine) return;
+    const engineRef = this.engine;
+    const workerRef = this.worker;
     this.idleTimer = setTimeout(async () => {
-      if (this.state.isGenerating || !this.engine) return;
+      if (this.state.isGenerating || this.engine !== engineRef) return;
       try {
-        await this.engine.unload().catch(() => {});
+        await engineRef.unload().catch(() => {});
       } finally {
-        this.engine = null;
-        this.terminateWorker();
-        this.setState({
-          status: this.state.hasWebGpu ? "idle" : "unsupported",
-          loadedTier: null,
-          loadingTier: null,
-          idleUnloaded: true,
-          progress: 0,
-          progressText: "Memória GPU liberada por inatividade (recarrega rápido do cache).",
-        });
+        if (this.engine === engineRef) {
+          this.engine = null;
+          if (this.worker === workerRef) {
+            this.terminateWorker();
+          }
+          this.setState({
+            status: this.state.hasWebGpu ? "idle" : "unsupported",
+            loadedTier: null,
+            loadingTier: null,
+            idleUnloaded: true,
+            progress: 0,
+            progressText: "Memória GPU liberada por inatividade (recarrega rápido do cache).",
+          });
+        }
       }
     }, IDLE_UNLOAD_MS);
   }
@@ -449,27 +455,44 @@ class SamBrowserLlmManager {
 
       // Roda o motor em um Web Worker dedicado (segundo plano) para a tela do celular e do PC NUNCA congelar!
       let engine: MLCEngineInterface;
+      let localWorker: Worker | null = null;
       try {
-        const worker = new Worker(
+        localWorker = new Worker(
           new URL("./webllm-worker.ts", import.meta.url),
           { type: "module" }
         );
-        this.worker = worker;
+        this.worker = localWorker;
         engine = await webllm.CreateWebWorkerMLCEngine(
-          worker,
+          localWorker,
           modelId,
           engineConfig,
           chatOpts
         );
       } catch (workerErr) {
+        if (localWorker) {
+          try {
+            localWorker.terminate();
+          } catch {
+            // Ignora
+          }
+          if (this.worker === localWorker) this.worker = null;
+        }
+        // Se uma carga mais recente assumiu, aborta antes de cair na thread principal!
+        if (myToken !== this.activeLoadToken) return false;
         console.warn("[SAM BrowserLLM] Web Worker indisponível, usando fallback direto:", workerErr);
-        this.terminateWorker();
         engine = await webllm.CreateMLCEngine(modelId, engineConfig, chatOpts);
       }
 
       if (myToken !== this.activeLoadToken) {
         await engine.unload().catch(() => {});
-        this.terminateWorker();
+        if (localWorker) {
+          try {
+            localWorker.terminate();
+          } catch {
+            // Ignora
+          }
+          if (this.worker === localWorker) this.worker = null;
+        }
         return false;
       }
 
@@ -641,9 +664,10 @@ class SamBrowserLlmManager {
     // Otimização #6: Cache local instantâneo (0ms, sem acordar a GPU)
     const canUseCache =
       !params.hasAttachments && (params.payload.history?.length ?? 0) <= 2;
+    const memoriesSig = params.memories.map((m) => m.text).join("|");
     const cacheKey = canUseCache
       ? simpleHash(
-          `${activeTier}|${params.answerLength}|${params.payload.activePageId ?? ""}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
+          `${activeTier}|${params.answerLength}|${params.payload.scopeType}|${params.payload.scopePageId ?? ""}|${params.payload.activePageId ?? ""}|${memoriesSig}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
         )
       : null;
 

@@ -30,7 +30,7 @@ import {
   extractComparableScalar,
 } from "@/lib/database-engine/rollups/calculator";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn, generateId } from "@/lib/utils/cn";
+import { cn, generateId, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 export const BADGE_COLORS: Record<SamColorToken, string> = {
   default: "bg-sam-subtle text-sam-ink-primary border-sam-border",
@@ -868,9 +868,9 @@ export function PropertyCellEditor({
         {files.map((f) => (
           <a
             key={f.id}
-            href={f.url}
+            href={sanitizeHrefUrl(f.url)}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-subtle text-[10px] text-sam-accent hover:underline"
           >
             <Paperclip className="w-2.5 h-2.5" />
@@ -923,9 +923,9 @@ export function PropertyCellEditor({
       />
       {property.type === "URL" && cell?.text && (
         <a
-          href={cell.text}
+          href={sanitizeHrefUrl(cell.text)}
           target="_blank"
-          rel="noreferrer"
+          rel="noopener noreferrer"
           className="text-sam-accent shrink-0"
         >
           <ExternalLink className="w-3 h-3" />

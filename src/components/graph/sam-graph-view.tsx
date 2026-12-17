@@ -92,6 +92,7 @@ export function SamGraphView({
 
     // Roda 75 iterações de relaxamento físico imediato para layout limpo e estável
     const nodesCopy = initial.map((n) => ({ ...n }));
+    const copyById = new Map(nodesCopy.map((n) => [n.id, n]));
     const idealDist = mode === "LOCAL" ? 85 : 135;
 
     for (let iter = 0; iter < 75; iter++) {
@@ -116,8 +117,8 @@ export function SamGraphView({
 
       // Atração por mola nas conexões
       for (const e of edges) {
-        const s = nodesCopy.find((n) => n.id === e.source);
-        const t = nodesCopy.find((n) => n.id === e.target);
+        const s = copyById.get(e.source);
+        const t = copyById.get(e.target);
         if (!s || !t) continue;
         const dx = t.x - s.x;
         const dy = t.y - s.y;
@@ -160,39 +161,53 @@ export function SamGraphView({
     return set;
   }, [edges, hoveredId]);
 
+  const simNodeById = useMemo(
+    () => new Map(simNodes.map((n) => [n.id, n])),
+    [simNodes]
+  );
+
   const width = mode === "LOCAL" ? 320 : 820;
   const height = mode === "LOCAL" ? 360 : 540;
 
-  const startNodeDrag = (nodeId: string, e: React.MouseEvent) => {
+  const startNodeDrag = (nodeId: string, e: React.PointerEvent) => {
     e.stopPropagation();
     draggingIdRef.current = nodeId;
     const svg = (e.currentTarget as SVGElement).ownerSVGElement;
     if (!svg) return;
 
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
     let moved = false;
-    const onMove = (ev: MouseEvent) => {
+
+    const onMove = (ev: PointerEvent) => {
+      if (!moved && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 4) {
+        return;
+      }
       moved = true;
       const rect = svg.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
       const scaleX = width / rect.width;
       const scaleY = height / rect.height;
-      const nx = (ev.clientX - rect.left) * scaleX;
-      const ny = (ev.clientY - rect.top) * scaleY;
+      const nx = Math.max(24, Math.min(width - 24, (ev.clientX - rect.left) * scaleX));
+      const ny = Math.max(24, Math.min(height - 24, (ev.clientY - rect.top) * scaleY));
       setSimNodes((prev) =>
         prev.map((n) => (n.id === nodeId ? { ...n, x: nx, y: ny } : n))
       );
     };
 
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (!moved) {
         openPageInTab(nodeId, { inNewTab: false });
       }
       draggingIdRef.current = null;
     };
 
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const isolatedCount = simNodes.filter((n) => n.degree === 0).length;
@@ -298,8 +313,8 @@ export function SamGraphView({
         >
           {/* Linhas de Conexão */}
           {edges.map((e, idx) => {
-            const s = simNodes.find((n) => n.id === e.source);
-            const t = simNodes.find((n) => n.id === e.target);
+            const s = simNodeById.get(e.source);
+            const t = simNodeById.get(e.target);
             if (!s || !t) return null;
             const isActiveEdge =
               !hoveredId ||
@@ -351,9 +366,9 @@ export function SamGraphView({
                 transform={`translate(${node.x}, ${node.y})`}
                 onMouseEnter={() => setHoveredId(node.id)}
                 onMouseLeave={() => setHoveredId(null)}
-                onMouseDown={(e) => startNodeDrag(node.id, e)}
+                onPointerDown={(e) => startNodeDrag(node.id, e)}
                 style={{ opacity: dimmed ? 0.25 : 1 }}
-                className="cursor-pointer transition-opacity"
+                className="cursor-pointer transition-opacity touch-none"
               >
                 {(isCurrent || matchesSearch) && (
                   <circle
