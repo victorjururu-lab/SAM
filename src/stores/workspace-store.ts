@@ -45,6 +45,11 @@ import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
 import { samYjsCollab } from "@/lib/collab/yjs-sync";
 import { buildWikiHyperlinkHtml } from "@/lib/utils/wiki-links";
 import { samFetch } from "@/lib/firebase/client";
+import {
+  isGuestModeActive,
+  loadGuestVaultStorage,
+  saveGuestVaultStorage,
+} from "@/lib/storage/guest-storage";
 
 export interface WorkspaceUiState {
   hydrated: boolean;
@@ -89,6 +94,9 @@ export interface WorkspaceUiState {
 export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiState {
   hydrateFromServer: () => Promise<void>;
   persistToServer: () => void;
+  importGuestVaults: (
+    guestStorage: SamMultiVaultStorage
+  ) => Promise<{ importedVaults: number; importedNotes: number }>;
 
   // Cofres (Vaults) & Nota Diária
   switchVault: (vaultId: string) => void;
@@ -969,6 +977,32 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         document.documentElement.classList.toggle("dark", chosenTheme === "dark");
       }
 
+      // Modo Convidado: carrega e salva 100% localmente no dispositivo (IndexedDB / localStorage)
+      if (isGuestModeActive()) {
+        const guestStorage =
+          (await loadGuestVaultStorage()) ?? createInitialMultiVaultStorage();
+        const activeSnap =
+          guestStorage.vaultSnapshots[guestStorage.activeVaultId] ??
+          Object.values(guestStorage.vaultSnapshots)[0];
+        if (activeSnap) {
+          withHistoryPaused(() => {
+            rawSet({
+              ...hydrateVaultFields(activeSnap),
+              activeVaultId: activeSnap.workspace.id,
+              vaultsMeta: guestStorage.vaultsMeta,
+              vaultSnapshots: guestStorage.vaultSnapshots,
+              hydrated: true,
+              savingState: "saved",
+            });
+          });
+          // Garante armazenamento inicial sem marcar como editado ainda
+          if (!(await loadGuestVaultStorage())) {
+            await saveGuestVaultStorage(guestStorage, false);
+          }
+          return;
+        }
+      }
+
       const res = await samFetch("/api/workspaces", { cache: "no-store" });
       if (res.ok) {
         const storage = (await res.json()) as SamMultiVaultStorage;
@@ -977,12 +1011,14 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             storage.vaultSnapshots[storage.activeVaultId] ??
             Object.values(storage.vaultSnapshots)[0];
           if (activeSnap) {
-            set({
-              ...hydrateVaultFields(activeSnap),
-              activeVaultId: activeSnap.workspace.id,
-              vaultsMeta: storage.vaultsMeta,
-              vaultSnapshots: storage.vaultSnapshots,
-              hydrated: true,
+            withHistoryPaused(() => {
+              rawSet({
+                ...hydrateVaultFields(activeSnap),
+                activeVaultId: activeSnap.workspace.id,
+                vaultsMeta: storage.vaultsMeta,
+                vaultSnapshots: storage.vaultSnapshots,
+                hydrated: true,
+              });
             });
             return;
           }
@@ -1013,17 +1049,116 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       };
       set({ vaultSnapshots: nextSnapshots });
       try {
-        await samFetch("/api/workspaces", {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
-        });
+        if (isGuestModeActive()) {
+          await saveGuestVaultStorage(payload, true);
+        } else {
+          await samFetch("/api/workspaces", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+        }
       } catch {
         // Mantém estado local
       } finally {
         set({ savingState: "saved" });
       }
     }, 400);
+  },
+
+  importGuestVaults: async (guestStorage) => {
+    const state = get();
+    const currentSnap = extractSnapshotFromStore(state);
+    const mergedSnapshots: Record<string, SamWorkspaceSnapshot> = {
+      ...state.vaultSnapshots,
+      [state.activeVaultId]: currentSnap,
+    };
+    const mergedMeta: SamVaultMeta[] = [...state.vaultsMeta];
+    const existingNames = new Set(
+      mergedMeta.map((m) => m.name.trim().toLowerCase())
+    );
+
+    let importedVaults = 0;
+    let importedNotes = 0;
+    let firstImportedId: string | null = null;
+
+    for (const meta of guestStorage.vaultsMeta ?? []) {
+      const snap = guestStorage.vaultSnapshots?.[meta.id];
+      if (!snap) continue;
+
+      const collidesId = Boolean(mergedSnapshots[meta.id]);
+      const targetId = collidesId ? generateId("vault_guest") : meta.id;
+      const baseName = meta.name.trim() || "Cofre Local";
+      const targetName = existingNames.has(baseName.toLowerCase())
+        ? `${baseName} (Convidado)`
+        : baseName;
+      existingNames.add(targetName.toLowerCase());
+
+      const remappedSnap: SamWorkspaceSnapshot = {
+        ...snap,
+        workspace: {
+          ...snap.workspace,
+          id: targetId,
+          name: targetName,
+          slug: collidesId ? targetId : snap.workspace.slug,
+        },
+        pages: (snap.pages ?? []).map((p) => ({ ...p, workspaceId: targetId })),
+        ragChunks: (snap.ragChunks ?? []).map((c) => ({
+          ...c,
+          workspaceId: targetId,
+        })),
+      };
+
+      mergedMeta.push({
+        ...meta,
+        id: targetId,
+        name: targetName,
+      });
+      mergedSnapshots[targetId] = remappedSnap;
+
+      if (!firstImportedId) firstImportedId = targetId;
+      importedVaults += 1;
+      importedNotes += (remappedSnap.pages ?? []).filter(
+        (p) => !p.isInTrash && p.kind !== "FOLDER"
+      ).length;
+    }
+
+    if (importedVaults === 0 || !firstImportedId) {
+      return { importedVaults: 0, importedNotes: 0 };
+    }
+
+    const focusSnap = mergedSnapshots[firstImportedId];
+    withHistoryPaused(() => {
+      rawSet({
+        ...hydrateVaultFields(focusSnap),
+        activeVaultId: firstImportedId!,
+        vaultsMeta: mergedMeta,
+        vaultSnapshots: mergedSnapshots,
+        savingState: "saving",
+      });
+    });
+
+    const payload: SamMultiVaultStorage = {
+      schemaVersion: 2,
+      activeVaultId: firstImportedId,
+      vaultsMeta: mergedMeta,
+      vaultSnapshots: mergedSnapshots,
+    };
+
+    try {
+      await samFetch("/api/workspaces", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+    } finally {
+      rawSet({ savingState: "saved" });
+    }
+
+    get().showToast(
+      `Importado${importedVaults > 1 ? "s" : ""} ${importedVaults} cofre${importedVaults > 1 ? "s" : ""} (${importedNotes} nota${importedNotes === 1 ? "" : "s"})!`
+    );
+    return { importedVaults, importedNotes };
   },
 
   // ==========================================================================

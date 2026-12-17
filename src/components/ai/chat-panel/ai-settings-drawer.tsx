@@ -22,8 +22,10 @@ import {
   X,
 } from "lucide-react";
 import type { SamVaultMeta } from "@/types/workspace";
-import { cn } from "@/lib/utils/cn";
+import { cn, generateId } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
+import { useSamAuth } from "@/components/auth/sam-auth-gate";
+import { saveGuestAiPreferences } from "@/lib/storage/guest-storage";
 import { SamVaultIcon } from "@/components/brand/sam-item-icon";
 import {
   BROWSER_LLM_TIERS,
@@ -214,6 +216,7 @@ export function AiSettingsDrawer({
     }>
   >([]);
   const [clearingCache, setClearingCache] = useState(false);
+  const { isGuest, signInWithGoogle } = useSamAuth();
   const browserLlm = useBrowserLlmState();
   const localEmbed = useLocalEmbeddingsState();
 
@@ -223,9 +226,13 @@ export function AiSettingsDrawer({
     PROVIDERS.find((p) => p.id === provider) ?? PROVIDERS[0];
 
   const isUsingLocal =
-    browserLlm.prefs.preferLocalEngine || !config.configured;
+    isGuest || browserLlm.prefs.preferLocalEngine || !config.configured;
 
   const switchToCloudMode = () => {
+    if (isGuest) {
+      setView("CLOUD");
+      return;
+    }
     samBrowserLlm.setPrefs({ preferLocalEngine: false });
     if (!config.configured) {
       setView("CLOUD");
@@ -325,6 +332,10 @@ export function AiSettingsDrawer({
   ) => {
     const nextPrefs = { ...config.preferences, ...patch };
     onUpdated({ preferences: nextPrefs });
+    if (isGuest) {
+      saveGuestAiPreferences({ preferences: nextPrefs, memories: config.memories });
+      return;
+    }
     await samFetch("/api/ai/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -333,6 +344,16 @@ export function AiSettingsDrawer({
   };
 
   const toggleVaultPrivacy = async (vaultId: string) => {
+    if (isGuest) {
+      const exists = config.preferences.blockedVaultIds.includes(vaultId);
+      const nextBlocked = exists
+        ? config.preferences.blockedVaultIds.filter((id) => id !== vaultId)
+        : [...config.preferences.blockedVaultIds, vaultId];
+      const nextPrefs = { ...config.preferences, blockedVaultIds: nextBlocked };
+      onUpdated({ preferences: nextPrefs });
+      saveGuestAiPreferences({ preferences: nextPrefs, memories: config.memories });
+      return;
+    }
     const res = await samFetch("/api/ai/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -344,6 +365,23 @@ export function AiSettingsDrawer({
 
   const addMemory = async () => {
     if (!newMemory.trim()) return;
+    if (isGuest) {
+      const nextMemories = [
+        ...config.memories.slice(-24),
+        {
+          id: generateId("mem"),
+          text: newMemory.trim().slice(0, 160),
+          createdAt: new Date().toISOString(),
+        },
+      ];
+      setNewMemory("");
+      onUpdated({ memories: nextMemories });
+      saveGuestAiPreferences({
+        preferences: config.preferences,
+        memories: nextMemories,
+      });
+      return;
+    }
     const res = await samFetch("/api/ai/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -357,6 +395,15 @@ export function AiSettingsDrawer({
   };
 
   const removeMemory = async (id: string) => {
+    if (isGuest) {
+      const nextMemories = config.memories.filter((m) => m.id !== id);
+      onUpdated({ memories: nextMemories });
+      saveGuestAiPreferences({
+        preferences: config.preferences,
+        memories: nextMemories,
+      });
+      return;
+    }
     const res = await samFetch("/api/ai/config", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -446,10 +493,10 @@ export function AiSettingsDrawer({
                     )}
                   </div>
                   <div className="font-semibold text-[11px]">
-                    Nuvem ({activeProviderMeta.shortLabel})
+                    {isGuest ? "Nuvem (Login)" : `Nuvem (${activeProviderMeta.shortLabel})`}
                   </div>
                   <div className="text-[10px] text-sam-ink-muted leading-tight">
-                    Rápida · sem travar · 0 MB
+                    {isGuest ? "Requer conta Google" : "Rápida · sem travar · 0 MB"}
                   </div>
                 </button>
 
@@ -537,7 +584,27 @@ export function AiSettingsDrawer({
         {/* ================================================================= */}
         {/* SUB-MENU 1: PROVEDOR NA NUVEM E CHAVE DE API                      */}
         {/* ================================================================= */}
-        {view === "CLOUD" && (
+        {view === "CLOUD" && isGuest && (
+          <div className="p-3.5 rounded-xl bg-sam-elevated border border-sam-border space-y-3 text-xs">
+            <div className="flex items-center gap-2 font-semibold text-sam-ink-primary">
+              <Cloud className="w-4 h-4 text-sam-accent shrink-0" />
+              <span>IA na Nuvem gratuita com conta Google</span>
+            </div>
+            <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+              No <strong>Modo Convidado</strong>, suas notas e a IA ficam 100% no seu dispositivo (offline). Para liberar a cascata gratuita na nuvem (Groq, NVIDIA, Gemini, OpenRouter, Cloudflare e Cohere) e sincronizar entre PC e celular, entre com o Google — você poderá importar todas as notas que já criou aqui!
+            </p>
+            <button
+              type="button"
+              onClick={() => signInWithGoogle()}
+              className="w-full py-2.5 px-3 rounded-xl bg-sam-accent hover:bg-sam-accent-hover text-white font-semibold text-xs flex items-center justify-center gap-2 transition-colors"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span>Entrar com Google</span>
+            </button>
+          </div>
+        )}
+
+        {view === "CLOUD" && !isGuest && (
           <div className="space-y-3">
             <p className="text-[11px] text-sam-ink-muted leading-relaxed">
               Escolha o provedor na nuvem. A <strong>Groq</strong> já funciona gratuitamente pelo servidor do SAM sem precisar colar chave.

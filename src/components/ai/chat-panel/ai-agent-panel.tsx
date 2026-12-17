@@ -63,6 +63,8 @@ import {
 } from "@/lib/ai/browser-llm";
 import { cn, generateId } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
+import { useSamAuth } from "@/components/auth/sam-auth-gate";
+import { loadGuestAiPreferences } from "@/lib/storage/guest-storage";
 import { AiMarkdown } from "@/components/ai/chat-panel/ai-markdown";
 import { SamLogo } from "@/components/brand/sam-logo";
 import { useAppearanceStore } from "@/stores/appearance-store";
@@ -181,6 +183,7 @@ export function AiAgentSidePanel({
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [speakingMsgId, setSpeakingMsgId] = useState<string | null>(null);
   const [dismissedLocalCard, setDismissedLocalCard] = useState(false);
+  const { isGuest, user } = useSamAuth();
   const browserLlm = useBrowserLlmState();
   const [aiConfig, setAiConfig] = useState<ClientAiConfigState>(DEFAULT_CLIENT_CONFIG);
   const [attachments, setAttachments] = useState<SamAiAttachment[]>([]);
@@ -205,6 +208,17 @@ export function AiAgentSidePanel({
   };
 
   const loadConfig = async () => {
+    if (isGuest) {
+      const guestPrefs = loadGuestAiPreferences();
+      setAiConfig({
+        ...DEFAULT_CLIENT_CONFIG,
+        configured: false,
+        serverDefaultActive: false,
+        preferences: guestPrefs.preferences,
+        memories: guestPrefs.memories,
+      });
+      return;
+    }
     try {
       const res = await samFetch("/api/ai/config", { cache: "no-store" });
       if (res.ok) {
@@ -224,7 +238,7 @@ export function AiAgentSidePanel({
         window.speechSynthesis.cancel();
       }
     };
-  }, []);
+  }, [isGuest, user?.uid]);
 
   const currentVault = vaultsMeta.find((v) => v.id === activeVaultId);
   const activeConv =
@@ -417,10 +431,40 @@ export function AiAgentSidePanel({
       };
 
       const useCloudLlm =
+        !isGuest &&
         aiConfig.configured &&
         (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
       const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
       const localTier = browserLlm.loadedTier ?? browserLlm.prefs.selectedTier;
+
+      // Em modo Convidado, se enviou imagem/PDF ou cofre está privado, resolve localmente sem chamar servidor
+      if (isGuest && isVaultPrivate) {
+        appendAiChatMessage(activeConv.id, {
+          id: generateId("msg"),
+          role: "assistant",
+          content:
+            "Este cofre está marcado como **privado** nas configurações (⚙️), então o assistente não lê o conteúdo dele.",
+          groundedFound: false,
+          confidence: "NONE",
+          engineLabel: "Cofre Privado",
+          createdAt: new Date().toISOString(),
+        });
+        return;
+      }
+
+      if (isGuest && hasVisualAttachments) {
+        appendAiChatMessage(activeConv.id, {
+          id: generateId("msg"),
+          role: "assistant",
+          content:
+            "Para analisar fotos ou PDFs na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o assistente funciona 100% offline no aparelho com texto e anotações.",
+          groundedFound: false,
+          confidence: "NONE",
+          engineLabel: "Modo Convidado",
+          createdAt: new Date().toISOString(),
+        });
+        return;
+      }
 
       // Em modo Offline/Local (sem anexos visuais), executa busca híbrida local + atalho instantâneo 0-GPU
       if (!useCloudLlm && !isVaultPrivate && !hasVisualAttachments) {
@@ -579,59 +623,60 @@ export function AiAgentSidePanel({
               localErr instanceof Error ? localErr.message : String(localErr);
             console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
 
-            // Se a IA local falhar por memória/GPU, faz fallback automático para o servidor
-            // atualizando o mesmo balão (sem deixar balão vazio nem erro genérico de conexão!)
-            try {
-              const fallbackRes = await samFetch("/api/ai/chat", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  question: trimmed,
-                  ...fullPayload,
-                }),
-              });
-              if (fallbackRes.ok) {
-                const fb = (await fallbackRes.json()) as {
-                  answer?: string;
-                  citations?: SamAiCitationItem[];
-                  toolProposals?: SamAiToolProposal[];
-                  groundedFound?: boolean;
-                  confidence?: SamAiConfidence;
-                  reasoningSteps?: string[];
-                };
-                const noteHint =
-                  localTier === "standard"
-                    ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
-                    : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
-                updateAiChatMessage(
-                  activeConv.id,
-                  replyMsgId,
-                  {
-                    content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
-                    citations: fb.citations ?? retrieval.citations,
-                    toolProposals: fb.toolProposals ?? [],
-                    groundedFound: fb.groundedFound ?? false,
-                    confidence: fb.confidence ?? retrieval.confidence,
-                    reasoningSteps: [
-                      ...(fb.reasoningSteps ?? []),
-                      `IA Local indisponível (${reason.slice(0, 120)})`,
-                    ],
-                    engineLabel: "Busca Rápida",
-                    pending: false,
-                  },
-                  true
-                );
-                return;
+            // Em conta logada, se a IA local falhar por memória/GPU, faz fallback automático para o servidor
+            if (!isGuest) {
+              try {
+                const fallbackRes = await samFetch("/api/ai/chat", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    question: trimmed,
+                    ...fullPayload,
+                  }),
+                });
+                if (fallbackRes.ok) {
+                  const fb = (await fallbackRes.json()) as {
+                    answer?: string;
+                    citations?: SamAiCitationItem[];
+                    toolProposals?: SamAiToolProposal[];
+                    groundedFound?: boolean;
+                    confidence?: SamAiConfidence;
+                    reasoningSteps?: string[];
+                  };
+                  const noteHint =
+                    localTier === "standard"
+                      ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
+                      : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
+                  updateAiChatMessage(
+                    activeConv.id,
+                    replyMsgId,
+                    {
+                      content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
+                      citations: fb.citations ?? retrieval.citations,
+                      toolProposals: fb.toolProposals ?? [],
+                      groundedFound: fb.groundedFound ?? false,
+                      confidence: fb.confidence ?? retrieval.confidence,
+                      reasoningSteps: [
+                        ...(fb.reasoningSteps ?? []),
+                        `IA Local indisponível (${reason.slice(0, 120)})`,
+                      ],
+                      engineLabel: "Busca Rápida",
+                      pending: false,
+                    },
+                    true
+                  );
+                  return;
+                }
+              } catch {
+                // Cai na mensagem de erro real abaixo
               }
-            } catch {
-              // Cai na mensagem de erro real abaixo
             }
 
             updateAiChatMessage(
               activeConv.id,
               replyMsgId,
               {
-                content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Recarregar IA Local** nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
+                content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Ativar** novamente nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
                 groundedFound: false,
                 confidence: "NONE",
                 engineLabel: "Erro IA Local",
@@ -641,6 +686,38 @@ export function AiAgentSidePanel({
             );
             return;
           }
+        }
+
+        // Modo Convidado sem modelo WebGPU baixado/suportado: responde localmente sem chamar API do servidor!
+        if (isGuest) {
+          const topSnippets = retrieval.hits
+            .slice(0, 3)
+            .map(
+              (h) =>
+                `- Em **${h.page.title}**: ${h.chunk.content.trim().slice(0, 260)}${h.chunk.content.length > 260 ? "…" : ""}`
+            );
+
+          const guestAnswer =
+            topSnippets.length > 0
+              ? `Encontrei estes trechos nas suas anotações locais:\n\n${topSnippets.join("\n\n")}\n\n_Dica: no **Modo Convidado**, ative a **IA Offline no aparelho** acima (ou em ⚙️) para respostas completas, ou clique em **Entrar com Google** para liberar a nuvem gratuita._`
+              : `Não encontrei isso nas suas anotações locais.\n\n_Dica: no **Modo Convidado**, o assistente usa busca rápida e a **IA Offline no aparelho** (ative no cartão acima ou em ⚙️). Se quiser usar a nuvem gratuita do SAM, clique em **Entrar com Google** na barra lateral._`;
+
+          appendAiChatMessage(activeConv.id, {
+            id: generateId("msg"),
+            role: "assistant",
+            content: guestAnswer,
+            citations: retrieval.citations,
+            toolProposals: [],
+            groundedFound: topSnippets.length > 0,
+            confidence: retrieval.confidence,
+            reasoningSteps: [
+              ...retrieval.reasoningSteps,
+              "Modo Convidado: busca 100% local neste dispositivo (sem chamadas ao servidor).",
+            ],
+            engineLabel: "Busca Local · Convidado",
+            createdAt: new Date().toISOString(),
+          });
+          return;
         }
       }
 
@@ -754,6 +831,7 @@ export function AiAgentSidePanel({
   };
 
   const usingCloudEngine =
+    !isGuest &&
     aiConfig.configured &&
     (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
 

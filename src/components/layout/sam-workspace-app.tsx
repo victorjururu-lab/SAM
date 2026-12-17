@@ -24,7 +24,11 @@ import { PropertyCellEditor } from "@/components/database/properties/property-ce
 import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
 import { cn } from "@/lib/utils/cn";
-import { SamAuthGate } from "@/components/auth/sam-auth-gate";
+import {
+  SamAuthGate,
+  SamGuestMigrationModal,
+  useSamAuth,
+} from "@/components/auth/sam-auth-gate";
 import { SamLogo } from "@/components/brand/sam-logo";
 import { MobileBottomNav } from "@/components/layout/mobile/mobile-bottom-nav";
 import { SamCustomizerDrawer } from "@/components/appearance/sam-customizer-drawer";
@@ -94,13 +98,16 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     }
   }, [setSidebarOpen, setAiPanelOpen]);
 
+  const { user, isGuest } = useSamAuth();
+  const authSessionKey = user?.uid ?? (isGuest ? "guest" : "local");
+
   useEffect(() => {
     hydrateFromServer().then(() => {
       if (initialPageId) {
         openPageInTab(initialPageId);
       }
     });
-  }, [hydrateFromServer, initialPageId, openPageInTab]);
+  }, [authSessionKey, hydrateFromServer, initialPageId, openPageInTab]);
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -626,6 +633,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       <VersionHistoryModal />
       <DatabaseItemSidePeekDrawer />
       <SamCustomizerDrawer />
+      <SamGuestMigrationModal />
 
       {/* Aviso discreto flutuante para Desfazer / Refazer / Navegação */}
       {toastMessage && (

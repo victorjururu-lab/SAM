@@ -38,6 +38,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { SamVaultIcon } from "@/components/brand/sam-item-icon";
+import { SamGuestSidebarBanner } from "@/components/auth/sam-auth-gate";
 import type { SamPage } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
 
@@ -491,8 +492,9 @@ export function WorkspaceSidebar() {
         </DragOverlay>
       </DndContext>
 
-      {/* Rodapé Minimalista: Lixeira + Nome do Cofre */}
-      <div className="border-t border-sam-border p-1.5 space-y-1 bg-sam-surface">
+      {/* Rodapé Minimalista: Aviso Convidado + Lixeira + Nome do Cofre */}
+      <div className="border-t border-sam-border p-1.5 space-y-1.5 bg-sam-surface">
+        <SamGuestSidebarBanner />
         {trashedPages.length > 0 && (
           <div>
             <button
