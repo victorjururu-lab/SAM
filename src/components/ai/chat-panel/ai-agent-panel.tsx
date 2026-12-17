@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowLeft,
   ArrowUpRight,
   CalendarCheck,
   Check,
@@ -24,7 +25,9 @@ import {
   MicOff,
   Minimize2,
   Network,
+  PanelRightClose,
   Paperclip,
+  Plus,
   Radio,
   RotateCcw,
   Search,
@@ -37,7 +40,6 @@ import {
   ThumbsUp,
   Trash2,
   Volume2,
-  Wand2,
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
@@ -265,14 +267,37 @@ export function AiAgentSidePanel({
 
   if (!isAiPanelOpen) return null;
 
-  const filteredConversations = aiConversations.filter((c) => {
-    if (!historySearch.trim()) return true;
-    const q = historySearch.toLowerCase();
-    return (
-      c.title.toLowerCase().includes(q) ||
-      c.messages.some((m) => m.content.toLowerCase().includes(q))
-    );
-  });
+  const filteredConversations = [...aiConversations]
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+    .filter((c) => {
+      if (!historySearch.trim()) return true;
+      const q = historySearch.toLowerCase();
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.messages.some((m) => m.content.toLowerCase().includes(q))
+      );
+    });
+
+  const formatChatTime = (iso: string) => {
+    try {
+      const d = new Date(iso);
+      const now = new Date();
+      const sameDay =
+        d.getDate() === now.getDate() &&
+        d.getMonth() === now.getMonth() &&
+        d.getFullYear() === now.getFullYear();
+      if (sameDay) {
+        return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+      }
+      return d.toLocaleDateString("pt-BR", { day: "2-digit", month: "short" });
+    } catch {
+      return "";
+    }
+  };
+
+  const hasUserMessages = Boolean(
+    activeConv?.messages.some((m) => m.role === "user")
+  );
 
   const handleAttachFiles = async (files: FileList | null) => {
     if (!files) return;
@@ -868,108 +893,154 @@ export function AiAgentSidePanel({
   return (
     <div
       className={cn(
-        "flex flex-col overflow-hidden bg-sam-surface",
+        "flex flex-col overflow-hidden bg-sam-surface relative",
         embeddedInRightDock
           ? "flex-1 min-h-0 w-full"
           : cn(
               "shrink-0 h-dvh border-l border-sam-border transition-all duration-200",
-              expandedWidth ? "w-[480px]" : "w-[375px]"
+              expandedWidth ? "w-[480px]" : "w-[380px]"
             )
       )}
     >
-      {/* Topo Limpo e Acolhedor */}
-      <div className="h-11 px-3 border-b border-sam-border flex items-center justify-between bg-sam-canvas/60 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <SamLogo size={24} showWordmark={false} />
-          <div className="min-w-0 flex items-center gap-1.5">
-            <span className="text-xs font-semibold text-sam-ink-primary truncate">
-              Assistente SAM
-            </span>
+      {/* Cabeçalho Clean Único: Abas Dedicadas (Chat | Histórico) + Voltar no Mobile */}
+      <div className="h-12 md:h-11 px-3 border-b border-sam-border flex items-center justify-between gap-2 bg-sam-canvas/80 backdrop-blur-xs shrink-0 select-none">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {/* Botão Voltar intuitivo no celular */}
+          <button
+            type="button"
+            onClick={() => {
+              if (settingsOpen) {
+                setSettingsOpen(false);
+              } else if (historyOpen) {
+                setHistoryOpen(false);
+              } else {
+                setAiPanelOpen(false);
+              }
+            }}
+            className="md:hidden p-2 -ml-1.5 rounded-xl hover:bg-sam-subtle text-sam-ink-secondary active:scale-95"
+            title="Voltar"
+            aria-label="Voltar"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+
+          {/* Abas Dedicadas: Chat | Histórico */}
+          <div className="flex items-center gap-0.5 bg-sam-elevated border border-sam-border rounded-xl p-0.5">
             <button
               type="button"
-              onClick={() => setSettingsOpen((v) => !v)}
+              onClick={() => {
+                setSettingsOpen(false);
+                setHistoryOpen(false);
+              }}
               className={cn(
-                "text-[10px] px-1.5 py-0.5 rounded-full border transition-colors shrink-0",
-                aiConfig.configured
-                  ? "bg-sam-ai-soft/50 border-sam-ai/40 text-sam-ai"
-                  : "bg-sam-subtle border-sam-border text-sam-ink-muted hover:text-sam-ink-primary"
+                "flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors",
+                !settingsOpen && !historyOpen
+                  ? "bg-sam-accent text-sam-accent-fg shadow-2xs"
+                  : "text-sam-ink-muted hover:text-sam-ink-primary"
               )}
-              title="Clique para configurar o motor de IA ou preferências"
             >
-              {providerBadgeLabel}
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Chat</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                setActionsMenuOpen(false);
+                setHistoryOpen(true);
+              }}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium transition-colors",
+                !settingsOpen && historyOpen
+                  ? "bg-sam-accent text-sam-accent-fg shadow-2xs"
+                  : "text-sam-ink-muted hover:text-sam-ink-primary"
+              )}
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>Histórico</span>
+              {aiConversations.length > 1 && (
+                <span
+                  className={cn(
+                    "text-[10px] px-1.5 rounded-full leading-tight",
+                    !settingsOpen && historyOpen
+                      ? "bg-white/20 text-white"
+                      : "bg-sam-subtle text-sam-ink-muted"
+                  )}
+                >
+                  {aiConversations.length}
+                </span>
+              )}
             </button>
           </div>
         </div>
 
-        <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSettingsOpen(false);
-              setHistoryOpen((v) => !v);
-            }}
-            className={cn(
-              "p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary",
-              historyOpen && "bg-sam-subtle text-sam-ai"
-            )}
-            title="Histórico de conversas"
-          >
-            <History className="w-3.5 h-3.5" />
-          </button>
+        {/* Controles essenciais à direita (sem poluição) */}
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => {
               setSettingsOpen(false);
               setHistoryOpen(false);
+              setActionsMenuOpen(false);
               createAiConversation("WORKSPACE");
             }}
-            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+            className="p-2 md:p-1.5 rounded-xl md:rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary transition-colors"
             title="Nova conversa"
+            aria-label="Nova conversa"
           >
-            <MessageSquarePlus className="w-3.5 h-3.5" />
+            <MessageSquarePlus className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
+
           <button
             type="button"
             onClick={() => {
               setHistoryOpen(false);
+              setActionsMenuOpen(false);
               setSettingsOpen((v) => !v);
             }}
             className={cn(
-              "p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary",
-              settingsOpen && "bg-sam-subtle text-sam-ai"
+              "p-2 md:p-1.5 rounded-xl md:rounded-lg hover:bg-sam-subtle transition-colors",
+              settingsOpen
+                ? "bg-sam-accent-soft text-sam-accent"
+                : "text-sam-ink-muted hover:text-sam-ink-primary"
             )}
-            title="Configurações, privacidade e memórias"
+            title="Configurações da IA"
+            aria-label="Configurações da IA"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
+
           {!embeddedInRightDock && (
-            <>
-              <button
-                type="button"
-                onClick={() => setExpandedWidth((v) => !v)}
-                className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
-                title={expandedWidth ? "Reduzir painel" : "Ampliar chat"}
-              >
-                {expandedWidth ? (
-                  <Minimize2 className="w-3.5 h-3.5" />
-                ) : (
-                  <Maximize2 className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setAiPanelOpen(false)}
-                className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
-                title="Fechar assistente"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => setExpandedWidth((v) => !v)}
+              className="hidden md:inline-flex p-1.5 rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+              title={expandedWidth ? "Reduzir painel" : "Ampliar chat"}
+            >
+              {expandedWidth ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => setAiPanelOpen(false)}
+            className="hidden md:inline-flex p-1.5 rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+            title="Recolher Assistente"
+            aria-label="Fechar Assistente"
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
         </div>
       </div>
 
-      {/* Tela de Configurações (quando aberta) */}
+      {/* ================================================================= */}
+      {/* TELA 1: CONFIGURAÇÕES                                             */}
+      {/* ================================================================= */}
       {settingsOpen ? (
         <AiSettingsDrawer
           config={aiConfig}
@@ -978,182 +1049,107 @@ export function AiAgentSidePanel({
           onRefresh={loadConfig}
           onClose={() => setSettingsOpen(false)}
         />
-      ) : (
-        <>
-          {/* Barra de Escopo + Ações Rápidas */}
-          <div className="px-3 py-2 border-b border-sam-border/70 flex items-center justify-between gap-1.5 text-[11px] bg-sam-surface relative shrink-0">
-            <div className="flex items-center gap-0.5 bg-sam-elevated border border-sam-border rounded-full p-0.5">
-              <button
-                type="button"
-                onClick={() =>
-                  activeConv &&
-                  updateAiConversationScope(activeConv.id, "WORKSPACE")
-                }
-                className={cn(
-                  "px-2 py-0.5 rounded-full transition-colors",
-                  scopeType === "WORKSPACE"
-                    ? "bg-sam-ai text-white font-medium"
-                    : "text-sam-ink-secondary hover:text-sam-ink-primary"
-                )}
-              >
-                Todo o cofre
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  activeConv &&
-                  updateAiConversationScope(
-                    activeConv.id,
-                    "PAGE_SUBTREE",
-                    activePageId,
-                    null
-                  )
-                }
-                className={cn(
-                  "px-2 py-0.5 rounded-full transition-colors truncate max-w-[110px]",
-                  scopeType === "PAGE_SUBTREE"
-                    ? "bg-sam-ai text-white font-medium"
-                    : "text-sam-ink-secondary hover:text-sam-ink-primary"
-                )}
-              >
-                Só esta nota
-              </button>
-            </div>
+      ) : historyOpen ? (
+        /* =============================================================== */
+        /* TELA 2: ABA DEDICADA DE HISTÓRICO DE CHATS                      */
+        /* =============================================================== */
+        <div className="flex-1 min-h-0 flex flex-col bg-sam-surface overflow-hidden">
+          <div className="p-3.5 space-y-2.5 border-b border-sam-border/70 bg-sam-canvas/40 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                createAiConversation("WORKSPACE");
+                setHistoryOpen(false);
+              }}
+              className="w-full py-2.5 px-3.5 rounded-xl bg-sam-accent hover:bg-sam-accent-hover text-white text-xs font-semibold flex items-center justify-center gap-2 transition-colors shadow-2xs"
+            >
+              <MessageSquarePlus className="w-4 h-4" />
+              <span>Nova conversa</span>
+            </button>
 
-            <div className="flex items-center gap-1">
-              {aiConfig.preferences.readOnly && (
+            <div className="flex items-center gap-2 bg-sam-elevated border border-sam-border focus-within:border-sam-accent rounded-xl px-3 py-2">
+              <Search className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+              <input
+                type="text"
+                value={historySearch}
+                onChange={(e) => setHistorySearch(e.target.value)}
+                placeholder="Buscar conversas anteriores..."
+                className="flex-1 bg-transparent text-sm md:text-xs text-sam-ink-primary placeholder:text-sam-ink-muted focus:outline-none min-w-0"
+              />
+              {historySearch && (
                 <button
                   type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center gap-1 text-[10px]"
-                  title="Modo Só Ler ativo — clique para alterar"
+                  onClick={() => setHistorySearch("")}
+                  className="text-sam-ink-muted hover:text-sam-ink-primary"
                 >
-                  <Eye className="w-3 h-3" />
-                  Só ler
+                  <X className="w-3.5 h-3.5" />
                 </button>
               )}
-
-              <button
-                type="button"
-                onClick={() => setActionsMenuOpen((v) => !v)}
-                className={cn(
-                  "px-2 py-1 rounded-full border text-[11px] flex items-center gap-1 transition-colors",
-                  actionsMenuOpen
-                    ? "border-sam-ai bg-sam-ai-soft/40 text-sam-ai font-medium"
-                    : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:text-sam-ai hover:border-sam-ai/40"
-                )}
-              >
-                <Wand2 className="w-3 h-3" />
-                <span>Ações</span>
-              </button>
             </div>
-
-            {/* Menu Flutuante de Ações Inteligentes */}
-            {actionsMenuOpen && (
-              <div className="absolute right-3 top-10 z-30 w-60 rounded-xl bg-sam-elevated border border-sam-border shadow-lg p-1.5 space-y-0.5 text-xs">
-                <QuickActionRow
-                  icon={<CalendarCheck className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Planejar meu dia"
-                  subtitle="Tarefas pendentes e lembretes"
-                  onClick={() =>
-                    sendQuestion("Planeje meu dia com base nas minhas tarefas e prazos", {
-                      mode: "DAILY_BRIEFING",
-                    })
-                  }
-                />
-                <QuickActionRow
-                  icon={<FileText className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Revisão da semana"
-                  subtitle="O que avancei e o que falta"
-                  onClick={() =>
-                    sendQuestion("Faça minha revisão semanal", {
-                      mode: "WEEKLY_REVIEW",
-                    })
-                  }
-                />
-                <QuickActionRow
-                  icon={<Sparkles className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Limpar e organizar cofre"
-                  subtitle="Achar soltas, vazias e conexões"
-                  onClick={() =>
-                    sendQuestion("Faça uma faxina no meu cofre", {
-                      mode: "VAULT_CLEANUP",
-                    })
-                  }
-                />
-                <QuickActionRow
-                  icon={<Radio className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Gravar e resumir reunião"
-                  subtitle="Transcreve e extrai decisões"
-                  onClick={() => {
-                    setActionsMenuOpen(false);
-                    startVoice("MEETING");
-                  }}
-                />
-                <QuickActionRow
-                  icon={<GraduationCap className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Cartões de estudo (Quiz)"
-                  subtitle="Perguntas da nota aberta"
-                  onClick={() =>
-                    sendQuestion(
-                      `Crie cartões de estudo da nota "${currentPage?.title ?? "atual"}"`
-                    )
-                  }
-                />
-                <QuickActionRow
-                  icon={<Network className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Criar Mapa Mental (Canvas)"
-                  subtitle="Liga suas notas com setas"
-                  onClick={() =>
-                    sendQuestion(
-                      `Crie um mapa mental sobre ${currentPage?.title ?? currentVault?.name ?? "minhas notas"}`
-                    )
-                  }
-                />
-                <QuickActionRow
-                  icon={<Tag className="w-3.5 h-3.5 text-sam-ink-secondary" />}
-                  title="Sugerir pasta e tags"
-                  subtitle="Para a nota aberta agora"
-                  onClick={() =>
-                    sendQuestion("Sugira pasta e tags para esta nota")
-                  }
-                />
-              </div>
-            )}
           </div>
 
-          {/* Painel de Histórico com Busca */}
-          {historyOpen && (
-            <div className="px-3 py-2 border-b border-sam-border bg-sam-canvas/70 space-y-2 max-h-56 overflow-y-auto shrink-0">
-              <div className="flex items-center gap-1.5 bg-sam-elevated border border-sam-border rounded-lg px-2 py-1">
-                <Search className="w-3.5 h-3.5 text-sam-ink-muted" />
-                <input
-                  type="text"
-                  value={historySearch}
-                  onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Buscar conversas antigas..."
-                  className="flex-1 bg-transparent text-[11px] text-sam-ink-primary focus:outline-none"
-                />
+          <div className="flex-1 overflow-y-auto p-3 pb-safe space-y-2">
+            {filteredConversations.length === 0 ? (
+              <div className="py-12 text-center space-y-1.5 text-xs text-sam-ink-muted">
+                <MessageSquare className="w-6 h-6 mx-auto opacity-40" />
+                <p>Nenhuma conversa encontrada.</p>
               </div>
-              <div className="space-y-1">
-                {filteredConversations.map((c) => (
+            ) : (
+              filteredConversations.map((c) => {
+                const isActive = c.id === activeConv?.id;
+                const firstUserMsg = c.messages.find((m) => m.role === "user");
+                const lastMsg = c.messages[c.messages.length - 1];
+                const displayTitle =
+                  c.title &&
+                  c.title !== "Conversa com o Assistente" &&
+                  c.title !== "Nova conversa"
+                    ? c.title
+                    : firstUserMsg?.content.slice(0, 48) || "Nova conversa";
+                const userTurns = c.messages.filter((m) => m.role === "user").length;
+
+                return (
                   <div
                     key={c.id}
-                    className={cn(
-                      "flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-lg text-[11px] cursor-pointer",
-                      c.id === activeConv?.id
-                        ? "bg-sam-ai-soft/50 text-sam-ai font-medium"
-                        : "hover:bg-sam-subtle text-sam-ink-secondary"
-                    )}
                     onClick={() => {
                       setActiveAiConversationId(c.id);
                       setHistoryOpen(false);
                     }}
+                    className={cn(
+                      "group p-3 rounded-xl border cursor-pointer transition-all flex items-start justify-between gap-2.5",
+                      isActive
+                        ? "border-sam-accent bg-sam-accent-soft/30"
+                        : "border-sam-border bg-sam-elevated hover:border-sam-accent/40 hover:bg-sam-subtle/40"
+                    )}
                   >
-                    <span className="flex items-center gap-1.5 min-w-0 truncate">
-                      <MessageSquare className="w-3 h-3 shrink-0 opacity-75" />
-                      <span className="truncate">{c.title}</span>
-                    </span>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-semibold text-[13px] md:text-xs text-sam-ink-primary truncate">
+                          {displayTitle}
+                        </span>
+                        {isActive && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-accent text-sam-accent-fg font-medium shrink-0">
+                            Atual
+                          </span>
+                        )}
+                      </div>
+
+                      {lastMsg && (
+                        <p className="text-[11px] text-sam-ink-muted line-clamp-1">
+                          {lastMsg.content.replace(/\*\*|__|`/g, "")}
+                        </p>
+                      )}
+
+                      <div className="flex items-center gap-2 text-[10px] text-sam-ink-faint pt-0.5">
+                        <span>{formatChatTime(c.updatedAt)}</span>
+                        <span>•</span>
+                        <span>
+                          {userTurns === 0
+                            ? "Sem perguntas"
+                            : `${userTurns} pergunta${userTurns > 1 ? "s" : ""}`}
+                        </span>
+                      </div>
+                    </div>
+
                     {aiConversations.length > 1 && (
                       <button
                         type="button"
@@ -1161,24 +1157,30 @@ export function AiAgentSidePanel({
                           e.stopPropagation();
                           deleteAiConversation(c.id);
                         }}
-                        className="p-0.5 rounded hover:text-red-500 text-sam-ink-muted"
+                        className="p-2 md:p-1.5 rounded-lg text-sam-ink-muted hover:text-rose-500 hover:bg-rose-500/10 md:opacity-0 md:group-hover:opacity-100 transition-all shrink-0"
                         title="Apagar conversa"
+                        aria-label="Apagar conversa"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Aviso de Cofre Privado */}
+                );
+              })
+            )}
+          </div>
+        </div>
+      ) : (
+        /* =============================================================== */
+        /* TELA 3: CHAT CLEAN (DESKTOP + MOBILE INTUITIVO)                 */
+        /* =============================================================== */
+        <>
+          {/* Aviso de Cofre Privado (só aparece se bloqueado) */}
           {isVaultPrivate && (
-            <div className="mx-3 mt-2 px-3 py-2 rounded-xl bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary flex items-center justify-between gap-2">
+            <div className="mx-3 mt-2.5 px-3 py-2 rounded-xl bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary flex items-center justify-between gap-2 shrink-0">
               <span className="flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 shrink-0 text-sam-accent" />
-                <span>Este cofre está protegido (IA não lê).</span>
+                <span>Cofre protegido (IA não lê).</span>
               </span>
               <button
                 type="button"
@@ -1190,40 +1192,18 @@ export function AiAgentSidePanel({
             </div>
           )}
 
-          {/* Card Compacto de Ativação da IA Local no Aparelho (Versão Leve / Padrão) */}
+          {/* Barra enxuta de download da IA local (só quando baixando ou erro) */}
           {!usingCloudEngine &&
-            browserLlm.status !== "ready" &&
             (browserLlm.status === "downloading" ||
-              browserLlm.status === "error" ||
-              !dismissedLocalCard) && (
-              <div className="mx-3 mt-2 p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-2 text-[11px] shrink-0">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-medium text-sam-ink-primary">
-                    <Cpu className="w-3.5 h-3.5 text-sam-accent shrink-0" />
-                    <span>
-                      {browserLlm.status === "downloading"
-                        ? "Preparando IA Local Gratuita"
-                        : browserLlm.hasWebGpu
-                          ? "Ative a IA Local Gratuita no aparelho"
-                          : "Conecte uma chave gratuita do Gemini"}
-                    </span>
-                  </div>
-                  {browserLlm.status !== "downloading" && (
-                    <button
-                      type="button"
-                      onClick={() => setDismissedLocalCard(true)}
-                      className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted"
-                      title="Ocultar aviso"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
+              (browserLlm.status === "error" && browserLlm.errorMessage)) && (
+              <div className="mx-3 mt-2.5 p-2.5 rounded-xl bg-sam-elevated border border-sam-border space-y-1.5 text-[11px] shrink-0">
                 {browserLlm.status === "downloading" ? (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between text-[10px] text-sam-ink-muted">
-                      <span className="truncate">{browserLlm.progressText}</span>
+                  <>
+                    <div className="flex items-center justify-between text-[11px] text-sam-ink-secondary">
+                      <span className="truncate flex items-center gap-1.5">
+                        <Loader2 className="w-3 h-3 animate-spin text-sam-accent shrink-0" />
+                        <span className="truncate">{browserLlm.progressText}</span>
+                      </span>
                       <span className="font-semibold text-sam-ink-primary shrink-0 ml-2">
                         {Math.round(browserLlm.progress * 100)}%
                       </span>
@@ -1236,288 +1216,239 @@ export function AiAgentSidePanel({
                         }}
                       />
                     </div>
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => samBrowserLlm.cancelOrUnload()}
-                        className="text-[10px] text-sam-ink-muted hover:text-sam-ink-primary underline"
-                      >
-                        Cancelar
-                      </button>
-                    </div>
-                  </div>
-                ) : !browserLlm.hasWebGpu ? (
-                  <div className="space-y-1.5 text-[10px] text-sam-ink-muted">
-                    <p>
-                      Este navegador não suporta WebGPU para rodar IA local. Cole uma chave gratuita do Gemini para respostas completas sem baixar nada.
-                    </p>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-secondary">
+                    <span className="truncate">{browserLlm.errorMessage}</span>
                     <button
                       type="button"
                       onClick={() => setSettingsOpen(true)}
-                      className="px-2.5 py-1 rounded-lg bg-sam-accent text-sam-accent-fg font-medium text-[11px]"
+                      className="text-sam-accent font-medium underline shrink-0"
                     >
-                      Configurar chave própria
+                      Ajustar
                     </button>
                   </div>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-3 gap-1">
-                      {(["light", "standard", "advanced"] as BrowserLlmTier[]).map((t) => {
-                        const meta = BROWSER_LLM_TIERS[t];
-                        const sel = browserLlm.prefs.selectedTier === t;
-                        const cached = browserLlm.cachedTiers[t];
-                        const shortName =
-                          t === "light"
-                            ? "Leve"
-                            : t === "standard"
-                              ? "Padrão"
-                              : "Avançada";
-                        return (
-                          <button
-                            key={t}
-                            type="button"
-                            onClick={() =>
-                              samBrowserLlm.setPrefs({ selectedTier: t })
-                            }
-                            className={cn(
-                              "text-left px-2 py-1.5 rounded-lg border transition-colors",
-                              sel
-                                ? "border-sam-accent bg-sam-accent-soft/40 text-sam-ink-primary"
-                                : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:border-sam-accent/40"
-                            )}
-                          >
-                            <div className="font-medium text-[10px] flex items-center justify-between gap-0.5">
-                              <span className="truncate">{shortName}</span>
-                            </div>
-                            <div className="text-[9px] text-sam-ink-primary/80 truncate mt-0.5">
-                              {meta.modelName}
-                            </div>
-                            <div className="text-[9px] text-sam-ink-muted truncate">
-                              {cached ? "No aparelho" : meta.sizeLabel}
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {browserLlm.isMobile &&
-                      BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier]
-                        .mobileWarning && (
-                        <p className="text-[10px] text-sam-ink-muted">
-                          {
-                            BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier]
-                              .mobileWarning
-                          }
-                        </p>
-                      )}
-
-                    {browserLlm.status === "error" && browserLlm.errorMessage && (
-                      <div className="p-2 rounded-lg bg-sam-subtle text-[10px] text-sam-ink-secondary space-y-1">
-                        <p>{browserLlm.errorMessage}</p>
-                        {browserLlm.prefs.selectedTier !== "light" && (
-                          <button
-                            type="button"
-                            onClick={() => samBrowserLlm.loadTier("light")}
-                            className="text-sam-accent font-medium underline"
-                          >
-                            Tentar Versão Leve (Gemma 3 1B)
-                          </button>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-between gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          samBrowserLlm.loadTier(browserLlm.prefs.selectedTier)
-                        }
-                        className="flex-1 py-1.5 px-2.5 rounded-lg bg-sam-accent text-sam-accent-fg font-medium hover:opacity-90 flex items-center justify-center gap-1.5 text-[11px]"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>
-                          {browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
-                            ? "Carregar IA Local"
-                            : "Ativar IA Local (1x só)"}
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSettingsOpen(true)}
-                        className="px-2 py-1.5 rounded-lg bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary text-[10px] shrink-0"
-                        title="Conectar sua própria chave do Gemini, ChatGPT ou Claude"
-                      >
-                        Chave própria
-                      </button>
-                    </div>
-                  </>
                 )}
               </div>
             )}
 
-          {/* Lista de Mensagens */}
+          {/* Área de Mensagens (ou Boas-Vindas Minimalistas quando o chat é novo) */}
           <div
             style={{ backgroundColor: "var(--sam-chat-panel-bg)" }}
-            className="flex-1 overflow-y-auto px-3.5 py-4 space-y-4"
+            className="flex-1 overflow-y-auto px-3.5 md:px-4 py-4 space-y-4"
           >
-            {activeConv?.messages.map((msg) => {
-              const showReason = Boolean(expandedReasonMsgIds[msg.id]);
-              const bubbleShapeClass =
-                chatBubbleStyle === "CARD"
-                  ? "rounded-sam-sm"
-                  : chatBubbleStyle === "SOFT"
-                    ? "rounded-3xl"
-                    : chatBubbleStyle === "MINIMAL"
-                      ? "rounded-sam-sm !border-transparent !shadow-none !bg-transparent px-1"
-                      : msg.role === "user"
-                        ? "rounded-2xl rounded-br-xs"
-                        : "rounded-2xl rounded-bl-xs";
-              const bubbleInlineStyle: React.CSSProperties =
-                chatBubbleStyle === "MINIMAL"
-                  ? {
-                      color:
-                        msg.role === "user"
-                          ? "var(--sam-accent)"
-                          : "var(--sam-chat-ai-fg)",
-                    }
-                  : msg.role === "user"
-                    ? {
-                        backgroundColor: "var(--sam-chat-user-bg)",
-                        color: "var(--sam-chat-user-fg)",
-                      }
-                    : {
-                        backgroundColor: "var(--sam-chat-ai-bg)",
-                        color: "var(--sam-chat-ai-fg)",
-                      };
+            {!hasUserMessages ? (
+              <div className="min-h-full flex flex-col justify-center items-center text-center px-2 py-6 space-y-5">
+                <div className="space-y-2 flex flex-col items-center">
+                  <SamLogo size={44} showWordmark={false} />
+                  <h2 className="font-serif text-lg md:text-base font-semibold text-sam-ink-primary">
+                    Como posso ajudar?
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded-full bg-sam-elevated border border-sam-border text-sam-ink-muted hover:text-sam-ink-primary hover:border-sam-accent/40 transition-colors"
+                    title="Alterar motor de IA"
+                  >
+                    <span className="w-1.5 h-1.5 rounded-full bg-sam-accent" />
+                    <span>{providerBadgeLabel}</span>
+                  </button>
+                </div>
 
-              return (
-                <div
-                  key={msg.id}
-                  className={cn(
-                    "space-y-1.5",
-                    msg.role === "user" ? "flex flex-col items-end" : ""
+                {/* Card discreto para ativar IA Offline quando não há nuvem ativa */}
+                {!usingCloudEngine &&
+                  browserLlm.status !== "ready" &&
+                  browserLlm.status !== "downloading" &&
+                  !dismissedLocalCard && (
+                    <div className="w-full max-w-xs p-3 rounded-2xl bg-sam-elevated border border-sam-border text-left space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-1.5 text-xs font-medium text-sam-ink-primary">
+                          <Cpu className="w-3.5 h-3.5 text-sam-accent" />
+                          <span>
+                            {browserLlm.hasWebGpu
+                              ? "IA Offline disponível"
+                              : "IA Offline indisponível"}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDismissedLocalCard(true)}
+                          className="p-0.5 text-sam-ink-muted hover:text-sam-ink-primary"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-sam-ink-muted leading-snug">
+                        {browserLlm.hasWebGpu
+                          ? `Baixe 1x (${BROWSER_LLM_TIERS[browserLlm.prefs.selectedTier].modelName}) para respostas completas sem internet.`
+                          : "Este navegador não suporta WebGPU. Use a nuvem gratuita ou configure em ⚙️."}
+                      </p>
+                      <div className="flex items-center gap-1.5 pt-0.5">
+                        {browserLlm.hasWebGpu && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              samBrowserLlm.loadTier(browserLlm.prefs.selectedTier)
+                            }
+                            className="flex-1 py-1.5 px-2.5 rounded-xl bg-sam-accent text-sam-accent-fg text-[11px] font-medium flex items-center justify-center gap-1.5"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {browserLlm.cachedTiers[browserLlm.prefs.selectedTier]
+                                ? "Ativar agora"
+                                : "Baixar IA"}
+                            </span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setSettingsOpen(true)}
+                          className="py-1.5 px-2.5 rounded-xl bg-sam-subtle text-sam-ink-secondary text-[11px]"
+                        >
+                          Opções
+                        </button>
+                      </div>
+                    </div>
                   )}
-                >
+
+                {/* Sugestões limpas iniciais (somem automaticamente após a 1ª pergunta) */}
+                <div className="w-full max-w-xs grid grid-cols-1 gap-2">
+                  {suggestions.map((sug) => (
+                    <button
+                      key={sug}
+                      type="button"
+                      onClick={() => sendQuestion(sug)}
+                      className="w-full text-left px-3.5 py-2.5 rounded-xl bg-sam-elevated hover:bg-sam-subtle border border-sam-border/80 hover:border-sam-accent/40 text-xs text-sam-ink-primary transition-colors flex items-center justify-between gap-2"
+                    >
+                      <span className="truncate">{sug}</span>
+                      <ArrowUpRight className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              activeConv?.messages.map((msg, msgIdx) => {
+                // Oculta a mensagem automática inicial de saudação quando já existem perguntas reais
+                if (
+                  msgIdx === 0 &&
+                  msg.role === "assistant" &&
+                  (msg.id.startsWith("msg_welcome_") || msg.id.startsWith("msg_init_"))
+                ) {
+                  return null;
+                }
+
+                const showReason = Boolean(expandedReasonMsgIds[msg.id]);
+                const bubbleShapeClass =
+                  chatBubbleStyle === "CARD"
+                    ? "rounded-sam-sm"
+                    : chatBubbleStyle === "SOFT"
+                      ? "rounded-3xl"
+                      : chatBubbleStyle === "MINIMAL"
+                        ? "rounded-sam-sm !border-transparent !shadow-none !bg-transparent px-1"
+                        : msg.role === "user"
+                          ? "rounded-2xl rounded-br-sm"
+                          : "rounded-2xl rounded-bl-sm";
+                const bubbleInlineStyle: React.CSSProperties =
+                  chatBubbleStyle === "MINIMAL"
+                    ? {
+                        color:
+                          msg.role === "user"
+                            ? "var(--sam-accent)"
+                            : "var(--sam-chat-ai-fg)",
+                      }
+                    : msg.role === "user"
+                      ? {
+                          backgroundColor: "var(--sam-chat-user-bg)",
+                          color: "var(--sam-chat-user-fg)",
+                        }
+                      : {
+                          backgroundColor: "var(--sam-chat-ai-bg)",
+                          color: "var(--sam-chat-ai-fg)",
+                        };
+
+                return (
                   <div
-                    style={bubbleInlineStyle}
+                    key={msg.id}
                     className={cn(
-                      "px-3.5 py-2.5 text-[13px] leading-relaxed max-w-[94%]",
-                      bubbleShapeClass,
-                      msg.role === "assistant" &&
-                        chatBubbleStyle !== "MINIMAL" &&
-                        "border border-sam-border shadow-2xs"
+                      "space-y-1.5",
+                      msg.role === "user" ? "flex flex-col items-end" : ""
                     )}
                   >
-                    {msg.role === "user" ? (
-                      <div className="whitespace-pre-wrap">{msg.content}</div>
-                    ) : (
-                      <AiMarkdown content={msg.content} />
-                    )}
+                    <div
+                      style={bubbleInlineStyle}
+                      className={cn(
+                        "px-3.5 py-2.5 text-[14px] md:text-[13px] leading-relaxed max-w-[92%]",
+                        bubbleShapeClass,
+                        msg.role === "assistant" &&
+                          chatBubbleStyle !== "MINIMAL" &&
+                          "border border-sam-border/80 shadow-2xs"
+                      )}
+                    >
+                      {msg.role === "user" ? (
+                        <div className="whitespace-pre-wrap">{msg.content}</div>
+                      ) : (
+                        <AiMarkdown content={msg.content} />
+                      )}
 
-                    {msg.attachments && msg.attachments.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {msg.attachments.map((a, idx) => (
-                          <span
-                            key={idx}
-                            className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-white/15 border border-white/25"
+                      {msg.attachments && msg.attachments.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {msg.attachments.map((a, idx) => (
+                            <span
+                              key={idx}
+                              className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-white/15 border border-white/25"
+                            >
+                              <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                              <span>{a.name}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Fontes compactas em pílulas (sem ocupar meia tela) */}
+                    {msg.citations && msg.citations.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 px-0.5">
+                        {msg.citations.map((cit) => (
+                          <button
+                            key={`${msg.id}_cit_${cit.citationIndex}`}
+                            type="button"
+                            onClick={(e) =>
+                              openPageInTab(cit.pageId, {
+                                highlightBlockId: cit.blockId,
+                                inNewTab: e.ctrlKey || e.metaKey,
+                              })
+                            }
+                            title={cit.quoteSnippet}
+                            className="inline-flex items-center gap-1 max-w-[210px] px-2.5 py-1 rounded-full bg-sam-elevated hover:bg-sam-accent-soft/40 border border-sam-border hover:border-sam-accent/40 text-[11px] text-sam-ink-secondary hover:text-sam-accent transition-colors"
                           >
-                            <Paperclip className="w-2.5 h-2.5 shrink-0" />
-                            <span>{a.name}</span>
-                          </span>
+                            <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                            <span className="truncate">{cit.pageTitle}</span>
+                            <ArrowUpRight className="w-3 h-3 shrink-0 opacity-60" />
+                          </button>
                         ))}
                       </div>
                     )}
-                  </div>
 
-                  {/* Barra discreta de confiança, "Por que respondi isso?" e ações da mensagem */}
-                  {msg.role === "assistant" && (
-                    <div className="flex items-center flex-wrap gap-1.5 px-1 text-[10px] text-sam-ink-muted">
-                      {msg.confidence && msg.confidence !== "NONE" && (
-                        <span
-                          className={cn(
-                            "px-1.5 py-0.5 rounded-full font-medium",
-                            msg.confidence === "HIGH"
-                              ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
-                              : msg.confidence === "MEDIUM"
-                                ? "bg-sky-500/12 text-sky-600 dark:text-sky-400"
-                                : "bg-amber-500/12 text-amber-600 dark:text-amber-400"
-                          )}
-                        >
-                          {msg.confidence === "HIGH"
-                            ? "Baseado nas suas notas"
-                            : msg.confidence === "MEDIUM"
-                              ? "Pista encontrada"
-                              : "Correspondência fraca"}
-                        </span>
-                      )}
-                      {msg.confidence === "NONE" && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted">
-                          Não encontrado nas notas
-                        </span>
-                      )}
-
-                      {msg.engineLabel && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted font-medium">
-                          {msg.engineLabel}
-                        </span>
-                      )}
-
-                      {msg.reasoningSteps && msg.reasoningSteps.length > 0 && (
+                    {/* Linha discreta de ações da resposta (limpa e sem poluição) */}
+                    {msg.role === "assistant" && !msg.pending && (
+                      <div className="flex items-center gap-1 px-1 text-[10px] text-sam-ink-faint">
                         <button
                           type="button"
-                          onClick={() =>
-                            setExpandedReasonMsgIds((prev) => ({
-                              ...prev,
-                              [msg.id]: !prev[msg.id],
-                            }))
-                          }
-                          className="flex items-center gap-0.5 hover:text-sam-ai transition-colors"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(msg.content);
+                            setCopiedMsgId(msg.id);
+                            setTimeout(() => setCopiedMsgId(null), 1500);
+                          }}
+                          className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
+                          title="Copiar resposta"
                         >
-                          <Info className="w-3 h-3" />
-                          <span>Por quê?</span>
-                          {showReason ? (
-                            <ChevronUp className="w-3 h-3" />
+                          {copiedMsgId === msg.id ? (
+                            <Check className="w-3.5 h-3.5 md:w-3 md:h-3 text-emerald-500" />
                           ) : (
-                            <ChevronDown className="w-3 h-3" />
+                            <Copy className="w-3.5 h-3.5 md:w-3 md:h-3" />
                           )}
                         </button>
-                      )}
 
-                      <div className="ml-auto flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAiMessageFeedback(
-                              activeConv.id,
-                              msg.id,
-                              msg.feedback === "UP" ? null : "UP"
-                            )
-                          }
-                          className={cn(
-                            "p-1 rounded hover:bg-sam-subtle",
-                            msg.feedback === "UP" && "text-emerald-500"
-                          )}
-                          title="Resposta útil"
-                        >
-                          <ThumbsUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setAiMessageFeedback(
-                              activeConv.id,
-                              msg.id,
-                              msg.feedback === "DOWN" ? null : "DOWN"
-                            )
-                          }
-                          className={cn(
-                            "p-1 rounded hover:bg-sam-subtle",
-                            msg.feedback === "DOWN" && "text-rose-500"
-                          )}
-                          title="Pode melhorar"
-                        >
-                          <ThumbsDown className="w-3 h-3" />
-                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1530,166 +1461,172 @@ export function AiAgentSidePanel({
                             }
                           }}
                           className={cn(
-                            "p-1 rounded hover:bg-sam-subtle",
-                            speakingMsgId === msg.id && "text-sam-ai"
+                            "p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors",
+                            speakingMsgId === msg.id && "text-sam-accent"
                           )}
                           title="Ouvir resposta"
                         >
-                          <Volume2 className="w-3 h-3" />
+                          <Volume2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
                         </button>
+
                         <button
                           type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.content);
-                            setCopiedMsgId(msg.id);
-                            setTimeout(() => setCopiedMsgId(null), 1500);
-                          }}
-                          className="p-1 rounded hover:bg-sam-subtle"
-                          title="Copiar texto"
-                        >
-                          {copiedMsgId === msg.id ? (
-                            <Check className="w-3 h-3 text-emerald-500" />
-                          ) : (
-                            <Copy className="w-3 h-3" />
-                          )}
-                        </button>
-                        {aiConfig.preferences.answerLength === "SHORT" &&
-                          msg.groundedFound && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                sendQuestion("Explique isso com mais detalhes.")
-                              }
-                              className="px-1.5 py-0.5 rounded hover:bg-sam-subtle hover:text-sam-ai"
-                            >
-                              Explicar mais
-                            </button>
-                          )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Explicação transparente "Por que respondi isso?" */}
-                  {showReason && msg.reasoningSteps && (
-                    <div className="mx-1 px-2.5 py-2 rounded-xl bg-sam-canvas border border-sam-border/80 text-[11px] text-sam-ink-secondary space-y-1">
-                      <div className="font-medium text-sam-ink-primary">
-                        Como cheguei nessa resposta:
-                      </div>
-                      <ul className="list-disc pl-4 space-y-0.5">
-                        {msg.reasoningSteps.map((st, idx) => (
-                          <li key={idx}>{st}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {/* Cartões Clicáveis das Fontes (abrem a nota direto no parágrafo) */}
-                  {msg.citations && msg.citations.length > 0 && (
-                    <div className="w-full space-y-1.5 pl-0.5">
-                      {msg.citations.map((cit) => (
-                        <button
-                          key={`${msg.id}_cit_${cit.citationIndex}`}
-                          type="button"
-                          onClick={(e) =>
-                            openPageInTab(cit.pageId, {
-                              highlightBlockId: cit.blockId,
-                              inNewTab: e.ctrlKey || e.metaKey,
-                            })
+                          onClick={() =>
+                            setAiMessageFeedback(
+                              activeConv.id,
+                              msg.id,
+                              msg.feedback === "UP" ? null : "UP"
+                            )
                           }
-                          className="w-full text-left px-3 py-2 rounded-xl bg-sam-elevated hover:bg-sam-ai-soft/40 border border-sam-border hover:border-sam-ai/50 transition-colors group flex items-center justify-between gap-2"
+                          className={cn(
+                            "p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle transition-colors",
+                            msg.feedback === "UP" && "text-emerald-500"
+                          )}
+                          title="Útil"
                         >
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold text-sam-ai flex items-center gap-1.5 truncate">
-                              <FileText className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{cit.pageTitle}</span>
-                            </div>
-                            <p className="text-[11px] text-sam-ink-muted truncate mt-0.5">
-                              {cit.quoteSnippet}
-                            </p>
-                          </div>
-                          <ArrowUpRight className="w-4 h-4 text-sam-ink-muted group-hover:text-sam-ai shrink-0" />
+                          <ThumbsUp className="w-3.5 h-3.5 md:w-3 md:h-3" />
                         </button>
-                      ))}
-                    </div>
-                  )}
 
-                  {/* Prévia Segura de Ações (Aplicar / Cancelar / Desfazer com 1 clique!) */}
-                  {msg.toolProposals &&
-                    msg.toolProposals.map((tp) => (
-                      <div
-                        key={tp.id}
-                        className="w-full p-3 rounded-xl bg-sam-elevated border border-sam-accent/40 space-y-2 text-xs shadow-2xs"
-                      >
-                        <p className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-sam-accent shrink-0" />
-                          <span>{tp.previewSummary}</span>
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setAiMessageFeedback(
+                              activeConv.id,
+                              msg.id,
+                              msg.feedback === "DOWN" ? null : "DOWN"
+                            )
+                          }
+                          className={cn(
+                            "p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle transition-colors",
+                            msg.feedback === "DOWN" && "text-rose-500"
+                          )}
+                          title="Pode melhorar"
+                        >
+                          <ThumbsDown className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                        </button>
 
-                        {tp.previewLines && tp.previewLines.length > 0 && (
-                          <div className="px-2.5 py-1.5 rounded-lg bg-sam-canvas border border-sam-border/70 text-[11px] text-sam-ink-secondary space-y-0.5 max-h-28 overflow-y-auto">
-                            {tp.previewLines.map((line, i) => (
-                              <div key={i} className="truncate">
-                                {line}
-                              </div>
-                            ))}
-                          </div>
+                        {msg.reasoningSteps && msg.reasoningSteps.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedReasonMsgIds((prev) => ({
+                                ...prev,
+                                [msg.id]: !prev[msg.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
+                            title="Ver detalhes da resposta"
+                          >
+                            <Info className="w-3 h-3" />
+                            <span>Detalhes</span>
+                            {showReason ? (
+                              <ChevronUp className="w-3 h-3" />
+                            ) : (
+                              <ChevronDown className="w-3 h-3" />
+                            )}
+                          </button>
                         )}
 
-                        {tp.status === "AWAITING_CONFIRMATION" ? (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                confirmAiToolProposal(activeConv.id, msg.id, tp.id)
-                              }
-                              className="flex-1 py-1.5 px-3 rounded-lg bg-sam-accent text-white font-medium hover:bg-sam-accent-hover flex items-center justify-center gap-1.5"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              Aplicar
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                rejectAiToolProposal(activeConv.id, msg.id, tp.id)
-                              }
-                              className="py-1.5 px-3 rounded-lg bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-                        ) : tp.status === "EXECUTED" ? (
-                          <div className="flex items-center justify-between gap-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
-                            <span className="truncate">
-                              ✓ {tp.resultSummary || "Aplicado!"}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                undoAiToolProposal(activeConv.id, msg.id, tp.id)
-                              }
-                              className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-white/70 dark:bg-black/25 hover:opacity-80 text-sam-ink-primary"
-                              title="Desfazer esta ação"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Desfazer
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="text-[11px] px-2.5 py-1 rounded-lg bg-sam-subtle text-sam-ink-muted">
-                            {tp.resultSummary ||
-                              (tp.status === "UNDONE" ? "Ação desfeita." : "Cancelado.")}
-                          </div>
+                        {msg.engineLabel && (
+                          <span className="ml-auto text-[10px] text-sam-ink-faint truncate max-w-[130px]">
+                            {msg.engineLabel}
+                          </span>
                         )}
                       </div>
-                    ))}
-                </div>
-              );
-            })}
+                    )}
+
+                    {/* Detalhes expansíveis sob demanda */}
+                    {showReason && msg.reasoningSteps && (
+                      <div className="mx-1 px-3 py-2 rounded-xl bg-sam-canvas border border-sam-border/80 text-[11px] text-sam-ink-secondary space-y-1">
+                        <div className="font-medium text-sam-ink-primary">
+                          Como cheguei nessa resposta:
+                        </div>
+                        <ul className="list-disc pl-4 space-y-0.5">
+                          {msg.reasoningSteps.map((st, idx) => (
+                            <li key={idx}>{st}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {/* Prévia Segura de Ações (Aplicar / Cancelar / Desfazer com 1 clique!) */}
+                    {msg.toolProposals &&
+                      msg.toolProposals.map((tp) => (
+                        <div
+                          key={tp.id}
+                          className="w-full p-3 rounded-xl bg-sam-elevated border border-sam-accent/40 space-y-2 text-xs shadow-2xs"
+                        >
+                          <p className="font-semibold text-sam-ink-primary flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                            <span>{tp.previewSummary}</span>
+                          </p>
+
+                          {tp.previewLines && tp.previewLines.length > 0 && (
+                            <div className="px-2.5 py-1.5 rounded-lg bg-sam-canvas border border-sam-border/70 text-[11px] text-sam-ink-secondary space-y-0.5 max-h-28 overflow-y-auto">
+                              {tp.previewLines.map((line, i) => (
+                                <div key={i} className="truncate">
+                                  {line}
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {tp.status === "AWAITING_CONFIRMATION" ? (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  confirmAiToolProposal(activeConv.id, msg.id, tp.id)
+                                }
+                                className="flex-1 py-2 md:py-1.5 px-3 rounded-xl md:rounded-lg bg-sam-accent text-white font-medium hover:bg-sam-accent-hover flex items-center justify-center gap-1.5"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                                Aplicar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  rejectAiToolProposal(activeConv.id, msg.id, tp.id)
+                                }
+                                className="py-2 md:py-1.5 px-3 rounded-xl md:rounded-lg bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          ) : tp.status === "EXECUTED" ? (
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium px-2.5 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-400">
+                              <span className="truncate">
+                                ✓ {tp.resultSummary || "Aplicado!"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  undoAiToolProposal(activeConv.id, msg.id, tp.id)
+                                }
+                                className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-white/70 dark:bg-black/25 hover:opacity-80 text-sam-ink-primary"
+                                title="Desfazer esta ação"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Desfazer
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="text-[11px] px-2.5 py-1 rounded-lg bg-sam-subtle text-sam-ink-muted">
+                              {tp.resultSummary ||
+                                (tp.status === "UNDONE" ? "Ação desfeita." : "Cancelado.")}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                  </div>
+                );
+              })
+            )}
 
             {loading && (
-              <div className="flex items-center gap-2 text-xs text-sam-ai px-2 py-1">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Analisando suas anotações com cuidado...</span>
+              <div className="flex items-center gap-2 text-xs text-sam-ink-muted px-2 py-1">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-sam-accent" />
+                <span>Pensando...</span>
               </div>
             )}
 
@@ -1698,7 +1635,7 @@ export function AiAgentSidePanel({
 
           {/* Banner de Gravação de Reunião Ao Vivo */}
           {voiceMode === "MEETING" && (
-            <div className="mx-3 mb-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/35 space-y-2 text-xs">
+            <div className="mx-3 mb-2 p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/35 space-y-2 text-xs shrink-0">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 font-semibold text-rose-600 dark:text-rose-400">
                   <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />
@@ -1710,7 +1647,7 @@ export function AiAgentSidePanel({
                   className="px-2.5 py-1 rounded-lg bg-rose-500 text-white text-[11px] font-medium flex items-center gap-1 hover:opacity-90"
                 >
                   <Square className="w-3 h-3" />
-                  Finalizar e Resumir
+                  Finalizar
                 </button>
               </div>
               <div className="text-[11px] text-sam-ink-secondary max-h-20 overflow-y-auto">
@@ -1719,30 +1656,183 @@ export function AiAgentSidePanel({
             </div>
           )}
 
-          {/* Área de Entrada: Sugestões + Anexos + Voz + Mensagem */}
-          <div className="p-3 pb-safe border-t border-sam-border bg-sam-canvas space-y-2 shrink-0">
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
-              {suggestions.map((sug) => (
-                <button
-                  key={sug}
-                  type="button"
-                  onClick={() => sendQuestion(sug)}
-                  className="shrink-0 px-2.5 py-1 rounded-full bg-sam-surface hover:bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary transition-colors"
-                >
-                  {sug}
-                </button>
-              ))}
-            </div>
+          {/* Menu Unificado "+" (Bottom Sheet no Celular / Popover limpo no Desktop) */}
+          {actionsMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-40 bg-black/30 md:bg-transparent"
+                onClick={() => setActionsMenuOpen(false)}
+              />
+              <div className="fixed inset-x-0 bottom-0 z-50 rounded-t-2xl pb-safe md:absolute md:inset-x-3 md:bottom-[72px] md:rounded-2xl md:pb-2 bg-sam-elevated border border-sam-border shadow-xl p-3 space-y-3 text-xs animate-sam-spring-in max-h-[75dvh] overflow-y-auto">
+                <div className="w-9 h-1 rounded-full bg-sam-border mx-auto md:hidden" />
 
-            {attachments.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
+                {/* Escopo da conversa (1 toque) */}
+                <div className="space-y-1.5">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted px-1">
+                    Onde o assistente busca
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeConv) updateAiConversationScope(activeConv.id, "WORKSPACE");
+                        setActionsMenuOpen(false);
+                      }}
+                      className={cn(
+                        "py-2 px-2.5 rounded-xl border text-xs font-medium transition-colors",
+                        scopeType === "WORKSPACE"
+                          ? "border-sam-accent bg-sam-accent-soft/45 text-sam-accent"
+                          : "border-sam-border bg-sam-surface text-sam-ink-secondary"
+                      )}
+                    >
+                      Todo o cofre
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeConv) {
+                          updateAiConversationScope(
+                            activeConv.id,
+                            "PAGE_SUBTREE",
+                            activePageId,
+                            null
+                          );
+                        }
+                        setActionsMenuOpen(false);
+                      }}
+                      className={cn(
+                        "py-2 px-2.5 rounded-xl border text-xs font-medium transition-colors truncate",
+                        scopeType === "PAGE_SUBTREE"
+                          ? "border-sam-accent bg-sam-accent-soft/45 text-sam-accent"
+                          : "border-sam-border bg-sam-surface text-sam-ink-secondary"
+                      )}
+                    >
+                      Só esta nota
+                    </button>
+                  </div>
+                </div>
+
+                {/* Anexar + Ações Rápidas */}
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted px-1">
+                    Ferramentas e atalhos
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-0.5">
+                    <QuickActionRow
+                      icon={<Paperclip className="w-3.5 h-3.5 text-sam-accent" />}
+                      title="Anexar foto, PDF ou arquivo"
+                      subtitle="Analisar imagens, recibos e textos"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        fileInputRef.current?.click();
+                      }}
+                    />
+                    <QuickActionRow
+                      icon={<CalendarCheck className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Planejar meu dia"
+                      subtitle="Tarefas pendentes e lembretes"
+                      onClick={() =>
+                        sendQuestion("Planeje meu dia com base nas minhas tarefas e prazos", {
+                          mode: "DAILY_BRIEFING",
+                        })
+                      }
+                    />
+                    <QuickActionRow
+                      icon={<Sparkles className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Limpar e organizar cofre"
+                      subtitle="Notas soltas, vazias e sugestões"
+                      onClick={() =>
+                        sendQuestion("Faça uma faxina no meu cofre", {
+                          mode: "VAULT_CLEANUP",
+                        })
+                      }
+                    />
+                    <QuickActionRow
+                      icon={<Radio className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Gravar e resumir reunião"
+                      subtitle="Transcreve e extrai decisões"
+                      onClick={() => {
+                        setActionsMenuOpen(false);
+                        startVoice("MEETING");
+                      }}
+                    />
+                    <QuickActionRow
+                      icon={<GraduationCap className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Cartões de estudo (Quiz)"
+                      subtitle="Perguntas da nota aberta"
+                      onClick={() =>
+                        sendQuestion(
+                          `Crie cartões de estudo da nota "${currentPage?.title ?? "atual"}"`
+                        )
+                      }
+                    />
+                    <QuickActionRow
+                      icon={<Network className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Criar Mapa Mental (Canvas)"
+                      subtitle="Liga suas notas com setas"
+                      onClick={() =>
+                        sendQuestion(
+                          `Crie um mapa mental sobre ${currentPage?.title ?? currentVault?.name ?? "minhas notas"}`
+                        )
+                      }
+                    />
+                    <QuickActionRow
+                      icon={<Tag className="w-3.5 h-3.5 text-sam-ink-secondary" />}
+                      title="Sugerir pasta e tags"
+                      subtitle="Para a nota aberta agora"
+                      onClick={() =>
+                        sendQuestion("Sugira pasta e tags para esta nota")
+                      }
+                    />
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* Área de Entrada Limpa e Confortável (sem barra de sugestões poluindo) */}
+          <div className="p-3 pb-safe border-t border-sam-border/80 bg-sam-canvas/90 space-y-2 shrink-0">
+            {/* Pílulas ativas discretas (só aparecem quando há filtro/anexo/só-ler) */}
+            {(scopeType === "PAGE_SUBTREE" ||
+              aiConfig.preferences.readOnly ||
+              attachments.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {scopeType === "PAGE_SUBTREE" && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-accent-soft/60 text-sam-accent text-[10px] font-medium">
+                    <span className="truncate max-w-[160px]">
+                      Só: {currentPage?.title ?? "esta nota"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        activeConv &&
+                        updateAiConversationScope(activeConv.id, "WORKSPACE")
+                      }
+                      title="Voltar para todo o cofre"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
+
+                {aiConfig.preferences.readOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-400 text-[10px]"
+                  >
+                    <Eye className="w-3 h-3" />
+                    <span>Só ler</span>
+                  </button>
+                )}
+
                 {attachments.map((att, idx) => (
                   <span
                     key={idx}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-ai-soft/50 border border-sam-ai/30 text-[11px] text-sam-ai"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-subtle border border-sam-border text-[10px] text-sam-ink-primary"
                   >
-                    <Paperclip className="w-3 h-3 shrink-0" />
-                    <span>{att.name}</span>
+                    <Paperclip className="w-2.5 h-2.5 shrink-0" />
+                    <span className="truncate max-w-[130px]">{att.name}</span>
                     <button
                       type="button"
                       onClick={() =>
@@ -1774,15 +1864,21 @@ export function AiAgentSidePanel({
                 sendQuestion(input);
               }}
               style={{ backgroundColor: "var(--sam-chat-input-bg)" }}
-              className="flex items-center gap-1.5 border border-sam-border focus-within:border-sam-ai rounded-sam-xl px-2.5 py-1.5 shadow-2xs"
+              className="flex items-center gap-1.5 border border-sam-border focus-within:border-sam-accent rounded-2xl px-2 py-1.5 shadow-2xs"
             >
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="p-1.5 rounded-full text-sam-ink-muted hover:text-sam-ai hover:bg-sam-subtle shrink-0"
-                title="Enviar foto (recibo, lousa, página), PDF ou arquivo de texto"
+                onClick={() => setActionsMenuOpen((v) => !v)}
+                className={cn(
+                  "p-2 md:p-1.5 rounded-full shrink-0 transition-colors",
+                  actionsMenuOpen
+                    ? "bg-sam-accent text-sam-accent-fg"
+                    : "text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
+                )}
+                title="Anexar, escopo e ações rápidas"
+                aria-label="Mais opções"
               >
-                <Paperclip className="w-3.5 h-3.5" />
+                <Plus className={cn("w-4 h-4 transition-transform", actionsMenuOpen && "rotate-45")} />
               </button>
 
               <input
@@ -1793,26 +1889,26 @@ export function AiAgentSidePanel({
                 placeholder={
                   scopeType === "PAGE_SUBTREE"
                     ? `Pergunte sobre "${currentPage?.title ?? "esta nota"}"...`
-                    : "Pergunte, peça para anotar, lembrar ou organizar..."
+                    : "Mensagem para o SAM..."
                 }
-                className="flex-1 bg-transparent py-1 text-xs text-sam-ink-primary placeholder:text-sam-ink-muted focus:outline-none min-w-0"
+                className="flex-1 bg-transparent py-1.5 md:py-1 text-[15px] md:text-xs text-sam-ink-primary placeholder:text-sam-ink-muted focus:outline-none min-w-0"
               />
 
               <button
                 type="button"
                 onClick={() => startVoice("DICTATE")}
                 className={cn(
-                  "p-1.5 rounded-full shrink-0 transition-colors",
+                  "p-2 md:p-1.5 rounded-full shrink-0 transition-colors",
                   voiceMode === "DICTATE"
                     ? "bg-rose-500 text-white animate-pulse"
-                    : "text-sam-ink-muted hover:text-sam-ai hover:bg-sam-subtle"
+                    : "text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
                 )}
                 title={voiceMode === "DICTATE" ? "Parar ditado" : "Falar por voz"}
               >
                 {voiceMode === "DICTATE" ? (
-                  <MicOff className="w-3.5 h-3.5" />
+                  <MicOff className="w-4 h-4 md:w-3.5 md:h-3.5" />
                 ) : (
-                  <Mic className="w-3.5 h-3.5" />
+                  <Mic className="w-4 h-4 md:w-3.5 md:h-3.5" />
                 )}
               </button>
 
@@ -1820,7 +1916,7 @@ export function AiAgentSidePanel({
                 <button
                   type="button"
                   onClick={handleStopGeneration}
-                  className="p-2 rounded-full bg-rose-600 text-white hover:bg-rose-700 transition-colors shrink-0"
+                  className="p-2.5 md:p-2 rounded-full bg-rose-600 text-white hover:bg-rose-700 transition-colors shrink-0"
                   title="Parar geração"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
@@ -1829,7 +1925,7 @@ export function AiAgentSidePanel({
                 <button
                   type="submit"
                   disabled={!input.trim() && attachments.length === 0}
-                  className="p-2 rounded-full bg-sam-ai text-white hover:opacity-90 disabled:opacity-40 transition-opacity shrink-0"
+                  className="p-2.5 md:p-2 rounded-full bg-sam-accent text-sam-accent-fg hover:opacity-90 disabled:opacity-35 transition-opacity shrink-0"
                   title="Enviar mensagem"
                 >
                   <Send className="w-3.5 h-3.5" />

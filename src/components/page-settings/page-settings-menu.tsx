@@ -8,8 +8,10 @@ import {
   FileText,
   Image as ImageIcon,
   LayoutTemplate,
+  Link2,
   Lock,
   Maximize2,
+  Network,
   Printer,
   Type,
   Upload,
@@ -50,6 +52,7 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     updatePage,
     createPageVersion,
     importBlocksIntoNewPage,
+    openConnectionsPanel,
   } = useWorkspaceStore();
 
   const importInputRef = useRef<HTMLInputElement>(null);
@@ -148,7 +151,33 @@ export function PageSettingsPopover({ page, onClose }: Props) {
   return (
     <>
       <div className="fixed inset-0 z-40" onClick={onClose} />
-      <div className="absolute right-0 top-10 z-50 w-80 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-3 animate-sam-spring-in text-xs">
+      <div className="absolute right-0 top-10 z-50 w-80 max-w-[calc(100vw-24px)] rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-3 space-y-3 animate-sam-spring-in text-xs">
+        {/* Atalhos da Nota: Conexões & Grafo Local */}
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              openConnectionsPanel("CONNECTIONS");
+            }}
+            className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-sm border border-sam-border bg-sam-surface hover:bg-sam-subtle text-sam-ink-primary font-medium transition-colors"
+          >
+            <Link2 className="w-3.5 h-3.5 text-sam-accent" />
+            <span>Conexões</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              openConnectionsPanel("LOCAL_GRAPH");
+            }}
+            className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-sm border border-sam-border bg-sam-surface hover:bg-sam-subtle text-sam-ink-primary font-medium transition-colors"
+          >
+            <Network className="w-3.5 h-3.5 text-sam-accent" />
+            <span>Grafo Local</span>
+          </button>
+        </div>
+
         {/* 1. Escolha de Fonte (Sans, Serif, Mono) */}
         <div>
           <div className="text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted mb-1.5">

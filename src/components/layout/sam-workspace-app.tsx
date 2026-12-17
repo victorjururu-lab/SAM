@@ -63,6 +63,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     setSidebarOpen,
     isAiPanelOpen,
     setAiPanelOpen,
+    isConnectionsPanelOpen,
     activePageId,
     isVaultSwitcherOpen,
     isVersionHistoryOpen,
@@ -214,6 +215,9 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       } else if (ws.isCommentsOpen) {
         ws.setCommentsOpen(false);
         handled = true;
+      } else if (isMobile && ws.isConnectionsPanelOpen) {
+        ws.setConnectionsPanelOpen(false);
+        handled = true;
       } else if (isMobile && ws.isAiPanelOpen) {
         ws.setAiPanelOpen(false);
         handled = true;
@@ -256,7 +260,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
         isVersionHistoryOpen ||
         isCommentsOpen ||
         sidePeekPageId ||
-        (isMobile && (isAiPanelOpen || isSidebarOpen))
+        (isMobile && (isAiPanelOpen || isConnectionsPanelOpen || isSidebarOpen))
     );
 
     const prev = prevOverlaySnapRef.current;
@@ -289,6 +293,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     isVersionHistoryOpen,
     isCommentsOpen,
     sidePeekPageId,
+    isConnectionsPanelOpen,
     isAiPanelOpen,
     isSidebarOpen,
   ]);

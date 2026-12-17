@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Link2, Network, PanelRightClose, Sparkles } from "lucide-react";
+import { ArrowLeft, Link2, Network, PanelRightClose } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { AiAgentSidePanel } from "@/components/ai/chat-panel/ai-agent-panel";
@@ -9,110 +9,134 @@ import { AutomaticBacklinksPanel } from "@/components/editor/mentions/mention-an
 import { SamGraphView } from "@/components/graph/sam-graph-view";
 import { cn } from "@/lib/utils/cn";
 
+/**
+ * Painel lateral direito modular:
+ * - Quando o Assistente de IA está aberto: mostra EXCLUSIVAMENTE o chat clean da IA (com sua própria aba dedicada de Histórico).
+ * - Quando Conexões / Grafo Local está aberto: mostra um painel independente dedicado às conexões da nota atual.
+ */
 export function WorkspaceRightPanel() {
   const {
     isAiPanelOpen,
-    setAiPanelOpen,
-    rightPanelTab,
-    setRightPanelTab,
+    isConnectionsPanelOpen,
+    setConnectionsPanelOpen,
+    connectionsPanelTab,
+    openConnectionsPanel,
     activePageId,
     pages,
   } = useWorkspaceStore();
 
   const aiSide = useAppearanceStore((s) => s.config.layout.aiPanelPosition);
 
-  if (!isAiPanelOpen) return null;
+  if (!isAiPanelOpen && !isConnectionsPanelOpen) return null;
 
   const currentPage = pages.find((p) => p.id === activePageId);
 
+  const sideBorderClass =
+    aiSide === "left"
+      ? "md:border-r md:border-sam-border"
+      : "md:border-l md:border-sam-border";
+
+  if (isAiPanelOpen) {
+    return (
+      <aside
+        className={cn(
+          "fixed inset-0 z-40 w-full h-dvh md:static md:z-auto md:w-[var(--sam-ai-w,380px)] md:h-full shrink-0 bg-sam-surface flex flex-col overflow-hidden",
+          sideBorderClass
+        )}
+      >
+        <AiAgentSidePanel embeddedInRightDock />
+      </aside>
+    );
+  }
+
+  // Painel independente de Conexões & Grafo Local da Nota (sem nenhuma relação com a IA)
   return (
     <aside
       className={cn(
         "fixed inset-0 z-40 w-full h-dvh md:static md:z-auto md:w-[var(--sam-ai-w,368px)] md:h-full shrink-0 bg-sam-surface flex flex-col overflow-hidden",
-        aiSide === "left"
-          ? "border-r border-sam-border"
-          : "border-l border-sam-border"
+        sideBorderClass
       )}
     >
-      {/* Barra de Abas Minimalista do Painel Direito */}
-      <div className="h-11 md:h-10 px-2.5 border-b border-sam-border bg-sam-surface flex items-center justify-between select-none shrink-0">
-        <div className="flex items-center gap-1">
+      <div className="h-12 md:h-11 px-3 border-b border-sam-border bg-sam-canvas/70 flex items-center justify-between gap-2 select-none shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
           <button
             type="button"
-            onClick={() => setRightPanelTab("AI")}
-            className={cn(
-              "flex items-center gap-1.5 px-2.5 py-1 rounded-sam-sm text-xs font-medium transition-colors",
-              rightPanelTab === "AI"
-                ? "bg-sam-ai-soft text-sam-ai"
-                : "text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
-            )}
+            onClick={() => setConnectionsPanelOpen(false)}
+            className="md:hidden p-1.5 -ml-1 rounded-lg hover:bg-sam-subtle text-sam-ink-secondary"
+            title="Voltar para a nota"
+            aria-label="Voltar"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>Chat IA</span>
+            <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setRightPanelTab("CONNECTIONS")}
-            className={cn(
-              "flex items-center gap-1.5 px-2.5 py-1 rounded-sam-sm text-xs font-medium transition-colors",
-              rightPanelTab === "CONNECTIONS"
-                ? "bg-sam-accent-soft text-sam-accent"
-                : "text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
-            )}
-          >
-            <Link2 className="w-3.5 h-3.5" />
-            <span>Conexões</span>
-          </button>
+          <div className="flex items-center gap-1 bg-sam-elevated border border-sam-border rounded-lg p-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                if (connectionsPanelTab !== "CONNECTIONS") {
+                  openConnectionsPanel("CONNECTIONS");
+                }
+              }}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
+                connectionsPanelTab === "CONNECTIONS"
+                  ? "bg-sam-accent text-sam-accent-fg shadow-2xs"
+                  : "text-sam-ink-muted hover:text-sam-ink-primary"
+              )}
+            >
+              <Link2 className="w-3.5 h-3.5" />
+              <span>Conexões</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setRightPanelTab("LOCAL_GRAPH")}
-            className={cn(
-              "flex items-center gap-1.5 px-2.5 py-1 rounded-sam-sm text-xs font-medium transition-colors",
-              rightPanelTab === "LOCAL_GRAPH"
-                ? "bg-sam-accent-soft text-sam-accent"
-                : "text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
-            )}
-          >
-            <Network className="w-3.5 h-3.5" />
-            <span>Grafo Local</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (connectionsPanelTab !== "LOCAL_GRAPH") {
+                  openConnectionsPanel("LOCAL_GRAPH");
+                }
+              }}
+              className={cn(
+                "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
+                connectionsPanelTab === "LOCAL_GRAPH"
+                  ? "bg-sam-accent text-sam-accent-fg shadow-2xs"
+                  : "text-sam-ink-muted hover:text-sam-ink-primary"
+              )}
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span>Grafo Local</span>
+            </button>
+          </div>
         </div>
 
         <button
           type="button"
-          onClick={() => setAiPanelOpen(false)}
-          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
-          title="Recolher painel direito"
+          onClick={() => setConnectionsPanelOpen(false)}
+          className="hidden md:inline-flex p-1.5 rounded-lg hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+          title="Fechar painel de conexões"
         >
-          <PanelRightClose className="w-3.5 h-3.5" />
+          <PanelRightClose className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Conteúdo da Aba Selecionada */}
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-        {rightPanelTab === "AI" && <AiAgentSidePanel embeddedInRightDock />}
-
-        {rightPanelTab === "CONNECTIONS" && (
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
-            <div className="font-semibold text-sam-ink-primary">
-              Conexões de &ldquo;{currentPage?.title ?? "Nota atual"}&rdquo;
+        {connectionsPanelTab === "CONNECTIONS" ? (
+          <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+            <div className="space-y-1">
+              <div className="font-semibold text-sm md:text-xs text-sam-ink-primary">
+                Conexões de &ldquo;{currentPage?.title ?? "Nota atual"}&rdquo;
+              </div>
+              <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+                Veja abaixo todas as notas que apontam para esta página e menções
+                no texto que podem virar link com 1 clique.
+              </p>
             </div>
-            <p className="text-[11px] text-sam-ink-muted leading-relaxed">
-              Veja abaixo todas as páginas que apontam para esta nota e menções
-              encontradas no texto que você pode transformar em link com 1
-              clique.
-            </p>
             {activePageId && (
-              <div className="-mt-6">
+              <div className="-mt-4">
                 <AutomaticBacklinksPanel pageId={activePageId} />
               </div>
             )}
           </div>
-        )}
-
-        {rightPanelTab === "LOCAL_GRAPH" && (
+        ) : (
           <div className="flex-1 min-h-0 flex flex-col">
             <SamGraphView mode="LOCAL" focusPageId={activePageId} />
           </div>

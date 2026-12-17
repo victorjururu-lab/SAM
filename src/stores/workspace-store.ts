@@ -77,6 +77,8 @@ export interface WorkspaceUiState {
   isSidebarOpen: boolean;
   isSearchOpen: boolean;
   isAiPanelOpen: boolean;
+  isConnectionsPanelOpen: boolean;
+  connectionsPanelTab: "CONNECTIONS" | "LOCAL_GRAPH";
   rightPanelTab: "AI" | "CONNECTIONS" | "LOCAL_GRAPH";
   isVaultSwitcherOpen: boolean;
   activeAiConversationId: string;
@@ -112,6 +114,8 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   }) => Promise<{ ok: boolean; error?: string; notesCount?: number }>;
   openTodayDailyNote: () => void;
   setRightPanelTab: (tab: "AI" | "CONNECTIONS" | "LOCAL_GRAPH") => void;
+  setConnectionsPanelOpen: (open: boolean) => void;
+  openConnectionsPanel: (tab?: "CONNECTIONS" | "LOCAL_GRAPH") => void;
   setVaultSwitcherOpen: (open: boolean) => void;
   deleteVault: (vaultId: string) => void;
 
@@ -776,7 +780,9 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   highlightedBlockId: null,
   isSidebarOpen: true,
   isSearchOpen: false,
-  isAiPanelOpen: true,
+  isAiPanelOpen: false,
+  isConnectionsPanelOpen: false,
+  connectionsPanelTab: "CONNECTIONS",
   rightPanelTab: "AI",
   isVaultSwitcherOpen: false,
   isCommentsOpen: false,
@@ -1301,7 +1307,36 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
 
   setRightPanelTab: (tab) => {
-    set({ rightPanelTab: tab, isAiPanelOpen: true });
+    if (tab === "AI") {
+      set({ rightPanelTab: "AI", isAiPanelOpen: true, isConnectionsPanelOpen: false });
+    } else {
+      set({
+        rightPanelTab: tab,
+        connectionsPanelTab: tab,
+        isConnectionsPanelOpen: true,
+        isAiPanelOpen: false,
+      });
+    }
+  },
+
+  setConnectionsPanelOpen: (open) =>
+    set((s) => ({
+      isConnectionsPanelOpen: open,
+      isAiPanelOpen: open ? false : s.isAiPanelOpen,
+    })),
+
+  openConnectionsPanel: (tab) => {
+    const state = get();
+    const targetTab = tab ?? state.connectionsPanelTab;
+    if (state.isConnectionsPanelOpen && state.connectionsPanelTab === targetTab) {
+      set({ isConnectionsPanelOpen: false });
+    } else {
+      set({
+        isConnectionsPanelOpen: true,
+        connectionsPanelTab: targetTab,
+        isAiPanelOpen: false,
+      });
+    }
   },
 
   setVaultSwitcherOpen: (open) => set({ isVaultSwitcherOpen: open }),
@@ -1727,7 +1762,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
   setSidebarOpen: (open) => set({ isSidebarOpen: open }),
   setSearchOpen: (open) => set({ isSearchOpen: open }),
-  setAiPanelOpen: (open) => set({ isAiPanelOpen: open }),
+  setAiPanelOpen: (open) =>
+    set((s) => ({
+      isAiPanelOpen: open,
+      isConnectionsPanelOpen: open ? false : s.isConnectionsPanelOpen,
+    })),
   setActiveAiConversationId: (id) => set({ activeAiConversationId: id }),
   setCommentsOpen: (open) => set({ isCommentsOpen: open }),
   setVersionHistoryOpen: (open) => set({ isVersionHistoryOpen: open }),

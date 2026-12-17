@@ -24,7 +24,7 @@ export function MobileBottomNav() {
     setSidebarOpen,
     isAiPanelOpen,
     setAiPanelOpen,
-    setRightPanelTab,
+    setConnectionsPanelOpen,
     setSearchOpen,
     createPage,
     setVaultSwitcherOpen,
@@ -50,6 +50,7 @@ export function MobileBottomNav() {
           label="Notas"
           onClick={() => {
             setAiPanelOpen(false);
+            setConnectionsPanelOpen(false);
             setSidebarOpen(!isSidebarOpen);
           }}
         />
@@ -60,6 +61,7 @@ export function MobileBottomNav() {
           onClick={() => {
             setSidebarOpen(false);
             setAiPanelOpen(false);
+            setConnectionsPanelOpen(false);
             setSearchOpen(true);
           }}
         />
@@ -71,6 +73,7 @@ export function MobileBottomNav() {
           onClick={() => {
             setSidebarOpen(false);
             setAiPanelOpen(false);
+            setConnectionsPanelOpen(false);
             createPage({ navigate: true });
           }}
         />
@@ -81,11 +84,8 @@ export function MobileBottomNav() {
           label="Assistente"
           onClick={() => {
             setSidebarOpen(false);
-            if (isAiPanelOpen) {
-              setAiPanelOpen(false);
-            } else {
-              setRightPanelTab("AI");
-            }
+            setConnectionsPanelOpen(false);
+            setAiPanelOpen(!isAiPanelOpen);
           }}
         />
 
@@ -102,6 +102,7 @@ export function MobileBottomNav() {
             onClick={() => {
               setSidebarOpen(false);
               setAiPanelOpen(false);
+              setConnectionsPanelOpen(false);
               setVaultSwitcherOpen(true);
             }}
           />

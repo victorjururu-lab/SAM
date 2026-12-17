@@ -6,6 +6,7 @@ import {
   Columns2,
   History,
   LayoutPanelTop,
+  Link2,
   MessageSquareText,
   Moon,
   MoreHorizontal,
@@ -158,9 +159,9 @@ export function WorkspaceTopbar() {
     saveCurrentWindowLayout,
     loadSavedWindowLayout,
     deleteSavedWindowLayout,
-    isLocalGraphOpen,
-    setLocalGraphOpen,
-    setRightPanelTab,
+    isConnectionsPanelOpen,
+    connectionsPanelTab,
+    openConnectionsPanel,
     updatePage,
     comments,
     isCommentsOpen,
@@ -391,21 +392,41 @@ export function WorkspaceTopbar() {
           )}
         </div>
 
-        {/* Grafo Local da Nota Aberta (desktop) */}
-        <button
-          type="button"
-          onClick={() => setRightPanelTab("LOCAL_GRAPH")}
-          className={cn(
-            "hidden md:flex items-center gap-1 px-2 py-1 rounded-sam-sm text-xs transition-colors",
-            isLocalGraphOpen
-              ? "bg-sam-accent-soft text-sam-accent font-medium"
-              : "hover:bg-sam-subtle text-sam-ink-secondary"
-          )}
-          title="Ver Grafo Local de conexões desta nota"
-        >
-          <Network className="w-3.5 h-3.5" />
-          <span className="hidden lg:inline">Grafo</span>
-        </button>
+        {/* Conexões e Grafo Local da Nota Aberta (independentes do Assistente IA) */}
+        {currentPage && (
+          <>
+            <button
+              type="button"
+              onClick={() => openConnectionsPanel("CONNECTIONS")}
+              className={cn(
+                "flex items-center gap-1 p-1.5 md:px-2 md:py-1 rounded-sam-sm text-xs transition-colors",
+                isConnectionsPanelOpen && connectionsPanelTab === "CONNECTIONS"
+                  ? "bg-sam-accent-soft text-sam-accent font-medium"
+                  : "hover:bg-sam-subtle text-sam-ink-muted md:text-sam-ink-secondary"
+              )}
+              title="Conexões e menções desta nota"
+              aria-label="Conexões da nota"
+            >
+              <Link2 className="w-4 h-4 md:w-3.5 md:h-3.5" />
+              <span className="hidden lg:inline">Conexões</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openConnectionsPanel("LOCAL_GRAPH")}
+              className={cn(
+                "hidden md:flex items-center gap-1 px-2 py-1 rounded-sam-sm text-xs transition-colors",
+                isConnectionsPanelOpen && connectionsPanelTab === "LOCAL_GRAPH"
+                  ? "bg-sam-accent-soft text-sam-accent font-medium"
+                  : "hover:bg-sam-subtle text-sam-ink-secondary"
+              )}
+              title="Ver Grafo Local de conexões desta nota"
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">Grafo Local</span>
+            </button>
+          </>
+        )}
 
         {/* Personalizar cores, fundo, balões e posições */}
         <button

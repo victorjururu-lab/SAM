@@ -27,7 +27,6 @@
     "@dnd-kit/utilities": "^3.2.2",
     "@hocuspocus/provider": "^2.15.0",
     "@hocuspocus/server": "^2.15.0",
-    "@huggingface/transformers": "^4.3.2",
     "@mlc-ai/web-llm": "^0.2.89",
     "@prisma/client": "^6.5.0",
     "@tiptap/core": "^2.11.5",
