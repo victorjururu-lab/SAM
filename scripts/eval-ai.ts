@@ -1,4 +1,4 @@
-import { createInitialMultiVaultStorage } from "@/lib/db/seed-snapshot";
+import { createInitialMultiVaultStorage } from "./eval-fixture";
 import {
   extractLinkTargets,
   htmlToLiteText,

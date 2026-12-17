@@ -234,15 +234,10 @@ export function AiAgentSidePanel({
       base.push("Criar cartões de estudo desta nota");
     }
     base.push("Quais tarefas estão pendentes?");
-    if (activeVaultId === "vault_criativo") {
-      base.push("Quem é Lyra Vance?");
-      base.push("Checar consistência da história");
-    } else {
-      base.push("Quanto custa o hotel em Lisboa?");
-      base.push("Fazer faxina no cofre");
-    }
+    base.push("Como usar o SAM?");
+    base.push("Fazer faxina no cofre");
     return base.slice(0, 4);
-  }, [currentPage, activeVaultId]);
+  }, [currentPage]);
 
   if (!isAiPanelOpen) return null;
 
