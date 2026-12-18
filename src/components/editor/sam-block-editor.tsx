@@ -57,6 +57,7 @@ import {
   SyncedBlockRenderer,
   TableOfContentsRenderer,
 } from "@/components/editor/advanced-blocks";
+import { PageCoverHeader } from "@/components/editor/page-cover-header";
 import { samYjsCollab } from "@/lib/collab/yjs-sync";
 import {
   SAM_CALLOUT_ICON_KEYS,
@@ -244,6 +245,7 @@ export function SamBlockEditor({
   const appearanceLayout = useAppearanceStore((s) => s.config.layout);
   const [showQuickToolbar, setShowQuickToolbar] = useState(false);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const [openCoverPickerNow, setOpenCoverPickerNow] = useState(false);
 
   const [activeSlash, setActiveSlash] = useState<{
     blockId: string;
@@ -655,30 +657,14 @@ export function SamBlockEditor({
           </div>
         </div>
       )}
-      {/* Capa Personalizável */}
-      {appearanceLayout.showPageHeaderExtras &&
-        page.coverType !== "NONE" &&
-        page.coverValue && (
-        <div
-          className="w-full h-40 md:h-48 relative overflow-hidden border-b border-sam-border"
-          style={
-            page.coverType === "GRADIENT"
-              ? { background: page.coverValue }
-              : page.coverType === "COLOR"
-                ? { backgroundColor: page.coverValue }
-                : undefined
-          }
-        >
-          {page.coverType === "IMAGE" && (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={page.coverValue}
-              alt="Capa"
-              style={{ objectPosition: `center ${page.coverPositionY}%` }}
-              className="w-full h-full object-cover"
-            />
-          )}
-        </div>
+      {/* Capa Personalizável com Foto Arrastável para Enquadramento */}
+      {appearanceLayout.showPageHeaderExtras && (
+        <PageCoverHeader
+          page={page}
+          readOnly={page.isLocked}
+          initialPickerOpen={openCoverPickerNow}
+          onPickerOpened={() => setOpenCoverPickerNow(false)}
+        />
       )}
 
       <div
@@ -717,13 +703,15 @@ export function SamBlockEditor({
               {page.coverType === "NONE" && !page.isLocked && (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
                     updatePage(page.id, {
                       coverType: "GRADIENT",
                       coverValue:
                         "linear-gradient(135deg, #1b1817 0%, #6e221e 65%, #a82d26 100%)",
-                    })
-                  }
+                      coverPositionY: 50,
+                    });
+                    setOpenCoverPickerNow(true);
+                  }}
                   className="text-[11px] text-sam-ink-faint hover:text-sam-ink-secondary px-2 py-0.5 rounded hover:bg-sam-subtle"
                 >
                   + Capa

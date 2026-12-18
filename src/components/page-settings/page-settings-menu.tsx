@@ -29,8 +29,7 @@ import {
 } from "@/lib/import-export/converters";
 import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { cn } from "@/lib/utils/cn";
-import { samFetch } from "@/lib/firebase/client";
-import { isGuestModeActive } from "@/lib/storage/guest-storage";
+import { uploadSamFile } from "@/lib/upload/upload-media";
 
 const PRESET_GRADIENTS = [
   "linear-gradient(135deg, #1e1b4b 0%, #312e81 48%, #0f766e 100%)",
@@ -184,39 +183,19 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     e.target.value = "";
     if (!file) return;
 
-    if (isGuestModeActive()) {
-      const allowedImage = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
-      if (!allowedImage || file.size > 450 * 1024) {
-        showToast("No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB.");
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result === "string") {
-          updatePage(page.id, { coverType: "IMAGE", coverValue: reader.result });
-        }
-      };
-      reader.readAsDataURL(file);
+    showToast(`Enviando capa "${file.name}"...`);
+    const uploaded = await uploadSamFile(file);
+    if (!uploaded.ok) {
+      showToast(uploaded.error);
       return;
     }
-
-    const form = new FormData();
-    form.append("file", file);
-    try {
-      const res = await samFetch("/api/import-export", {
-        method: "POST",
-        body: form,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { url: string };
-        updatePage(page.id, { coverType: "IMAGE", coverValue: data.url });
-      } else {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        showToast(errBody.error || "Não foi possível enviar a imagem de capa.");
-      }
-    } catch {
-      showToast("Falha de conexão ao enviar a capa.");
-    }
+    updatePage(page.id, {
+      coverType: "IMAGE",
+      coverValue: uploaded.url,
+      coverPositionY: 50,
+    });
+    showToast("Capa aplicada! Use 'Reposicionar' na capa para arrastar e enquadrar.");
+    onClose();
   };
 
   const fontChoices: Array<{ id: PageFontFamily; label: string; sampleClass: string }> = [
