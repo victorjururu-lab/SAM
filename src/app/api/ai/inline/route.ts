@@ -35,7 +35,28 @@ export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
     const { effective: cfg } = await getEffectiveAiConfigForUser(user.uid);
-    const body = (await request.json()) as InlineAiRequest;
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de requisição inválido." },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as InlineAiRequest;
+    if (body.text !== undefined && typeof body.text !== "string") {
+      return NextResponse.json(
+        { error: "O campo 'text' deve ser uma string." },
+        { status: 400 }
+      );
+    }
     const sourceText = (body.text ?? "").trim();
 
     const instructions: Record<InlineAiRequest["action"], string> = {

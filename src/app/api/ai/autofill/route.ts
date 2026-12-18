@@ -19,8 +19,25 @@ export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
     const { effective: cfg } = await getEffectiveAiConfigForUser(user.uid);
-    const body = (await request.json()) as AutofillRequest;
-    const fullText = `${body.pageTitle ?? ""}\n${body.pageContent || ""}`.trim().slice(0, 8000);
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de requisição inválido." },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as AutofillRequest;
+    const pageTitle = typeof body.pageTitle === "string" ? body.pageTitle : "";
+    const pageContent = typeof body.pageContent === "string" ? body.pageContent : "";
+    const fullText = `${pageTitle}\n${pageContent}`.trim().slice(0, 8000);
 
     const promptMap: Record<AutofillRequest["mode"], string> = {
       SUMMARY: "Resuma este item de banco de dados em no máximo 1 frase curta e informativa (máx 180 caracteres).",
@@ -74,17 +91,17 @@ export async function POST(request: Request) {
     }
 
     if (body.mode === "CUSTOM_PROMPT") {
-      const snippet = body.pageContent
-        ? body.pageContent.slice(0, 120)
-        : body.pageTitle;
+      const safePrompt =
+        typeof body.customPrompt === "string" ? body.customPrompt : "";
+      const snippet = pageContent ? pageContent.slice(0, 120) : pageTitle;
       return NextResponse.json({
-        result: `${body.customPrompt ? `[${body.customPrompt.slice(0, 32)}…] ` : ""}${snippet}`,
+        result: `${safePrompt ? `[${safePrompt.slice(0, 32)}…] ` : ""}${snippet}`,
       });
     }
 
-    const summary = body.pageContent?.trim()
-      ? body.pageContent.split(/(?<=[.!?])\s+/)[0].slice(0, 160)
-      : `Item "${body.pageTitle}" registrado no banco relacional.`;
+    const summary = pageContent.trim()
+      ? pageContent.split(/(?<=[.!?])\s+/)[0].slice(0, 160)
+      : `Item "${pageTitle}" registrado no banco relacional.`;
 
     return NextResponse.json({ result: summary });
   } catch (err) {

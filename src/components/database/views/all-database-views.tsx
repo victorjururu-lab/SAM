@@ -133,21 +133,37 @@ export function DatabaseTableView({
     window.addEventListener("mouseup", onUp);
   };
 
-  // Organiza hierarquia de Sub-itens (pais seguidos imediatamente por seus filhos)
+  // Organiza hierarquia de Sub-itens (com proteção contra ciclos de referência)
   const hierarchicalRows = useMemo(() => {
     const itemIds = new Set(items.map((i) => i.id));
+    const childrenByParent = new Map<string, SamPage[]>();
+    for (const it of items) {
+      if (it.parentItemPageId && itemIds.has(it.parentItemPageId)) {
+        const list = childrenByParent.get(it.parentItemPageId);
+        if (list) list.push(it);
+        else childrenByParent.set(it.parentItemPageId, [it]);
+      }
+    }
+
     const roots = items.filter(
       (i) => !i.parentItemPageId || !itemIds.has(i.parentItemPageId)
     );
     const acc: Array<{ item: SamPage; depth: number }> = [];
+    const visited = new Set<string>();
 
     const visit = (node: SamPage, depth: number) => {
+      if (visited.has(node.id) || depth > 12) return;
+      visited.add(node.id);
       acc.push({ item: node, depth });
-      const subs = items.filter((c) => c.parentItemPageId === node.id);
+      const subs = childrenByParent.get(node.id) ?? [];
       subs.forEach((s) => visit(s, depth + 1));
     };
 
     roots.forEach((r) => visit(r, 0));
+    // Garante que itens envolvidos em ciclo nunca sumam da tabela
+    for (const it of items) {
+      if (!visited.has(it.id)) visit(it, 0);
+    }
     return acc;
   }, [items]);
 
@@ -752,6 +768,12 @@ export function DatabaseTimelineView({
     };
   });
 
+  const parseSafeDateMs = (raw?: string | null): number | null => {
+    if (!raw) return null;
+    const ms = new Date(raw).getTime();
+    return Number.isFinite(ms) ? ms : null;
+  };
+
   const startDragBar = (
     item: SamPage,
     mode: "MOVE" | "RESIZE_END",
@@ -761,12 +783,8 @@ export function DatabaseTimelineView({
     e.stopPropagation();
     const startX = e.clientX;
     const curr = cellValues[item.id]?.[dateProp.id];
-    const baseStart = curr?.dateStart
-      ? new Date(curr.dateStart).getTime()
-      : anchorMs + 3 * 86400000;
-    const baseEnd = curr?.dateEnd
-      ? new Date(curr.dateEnd).getTime()
-      : baseStart + 2 * 86400000;
+    const baseStart = parseSafeDateMs(curr?.dateStart) ?? anchorMs + 3 * 86400000;
+    const baseEnd = parseSafeDateMs(curr?.dateEnd) ?? baseStart + 2 * 86400000;
     let lastDiffDays = 0;
 
     const onMove = (ev: MouseEvent) => {
@@ -778,6 +796,7 @@ export function DatabaseTimelineView({
       const deltaEnd = diffDays;
       const nextStartMs = baseStart + deltaStart * 86400000;
       const nextEndMs = Math.max(nextStartMs, baseEnd + deltaEnd * 86400000);
+      if (!Number.isFinite(nextStartMs) || !Number.isFinite(nextEndMs)) return;
       updateCellValue(item.id, dateProp.id, {
         dateStart: new Date(nextStartMs).toISOString().slice(0, 10),
         dateEnd: new Date(nextEndMs).toISOString().slice(0, 10),
@@ -899,12 +918,8 @@ export function DatabaseTimelineView({
 
             {items.map((item) => {
               const cell = cellValues[item.id]?.[dateProp.id];
-              const sMs = cell?.dateStart
-                ? new Date(cell.dateStart).getTime()
-                : null;
-              const eMs = cell?.dateEnd
-                ? new Date(cell.dateEnd).getTime()
-                : sMs;
+              const sMs = parseSafeDateMs(cell?.dateStart);
+              const eMs = parseSafeDateMs(cell?.dateEnd) ?? sMs;
 
               // Verifica bloqueio de prazo nas dependências
               const depIds =
@@ -915,9 +930,10 @@ export function DatabaseTimelineView({
                 sMs !== null &&
                 depIds.some((did) => {
                   const depCell = cellValues[did]?.[dateProp.id];
-                  const depEndStr = depCell?.dateEnd || depCell?.dateStart;
-                  if (!depEndStr) return false;
-                  return new Date(depEndStr).getTime() > sMs;
+                  const depEndMs =
+                    parseSafeDateMs(depCell?.dateEnd) ??
+                    parseSafeDateMs(depCell?.dateStart);
+                  return depEndMs !== null && depEndMs > sMs;
                 });
 
               const offsetDays =
@@ -1282,6 +1298,32 @@ export function DatabaseListView({
 // ============================================================================
 // 6. GALERIA VISUAL (Preview da Capa ou Conteúdo da Página)
 // ============================================================================
+function GalleryCoverImage({
+  src,
+  alt,
+}: {
+  src: string;
+  alt: string;
+}) {
+  const resolved = useResolvedMediaUrl(src);
+  const safeSrc = sanitizeHrefUrl(resolved);
+  if (!safeSrc || safeSrc === "#") {
+    return (
+      <div className="w-full h-full bg-sam-surface flex items-center justify-center text-[11px] text-sam-ink-faint">
+        Sem prévia
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={safeSrc}
+      alt={alt}
+      className="w-full h-full object-cover"
+    />
+  );
+}
+
 export function DatabaseGalleryView({
   database,
   view,
@@ -1293,6 +1335,18 @@ export function DatabaseGalleryView({
   const previewMode =
     (view.layoutOptions?.cardPreview as "PAGE_COVER" | "PAGE_CONTENT") ||
     "PAGE_COVER";
+
+  const snippetsByPageId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of blocks) {
+      const txt = b.plainText.trim();
+      if (!txt) continue;
+      const cur = map.get(b.pageId) ?? "";
+      if (cur.length >= 165) continue;
+      map.set(b.pageId, (cur ? `${cur} ${txt}` : txt).slice(0, 165));
+    }
+    return map;
+  }, [blocks]);
 
   const chipProps = properties
     .filter(
@@ -1327,11 +1381,7 @@ export function DatabaseGalleryView({
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         {items.map((item) => {
-          const contentSnippet = blocks
-            .filter((b) => b.pageId === item.id && b.plainText.trim())
-            .map((b) => b.plainText)
-            .join(" ")
-            .slice(0, 160);
+          const contentSnippet = (snippetsByPageId.get(item.id) ?? "").slice(0, 160);
 
           return (
             <div
@@ -1345,11 +1395,9 @@ export function DatabaseGalleryView({
                 item.coverType !== "NONE" &&
                 item.coverValue ? (
                   item.coverType === "IMAGE" ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
+                    <GalleryCoverImage
                       src={item.coverValue}
-                      alt={item.title}
-                      className="w-full h-full object-cover"
+                      alt={item.title || "Capa"}
                     />
                   ) : (
                     <div

@@ -9,7 +9,22 @@ export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
     const { effective: cfg } = await getEffectiveAiConfigForUser(user.uid);
-    const { texts } = (await request.json()) as { texts: string[] };
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de requisição inválido." },
+        { status: 400 }
+      );
+    }
+    const { texts } = rawBody as { texts?: unknown };
     if (!Array.isArray(texts) || texts.length === 0) {
       return NextResponse.json({ embeddings: [] });
     }

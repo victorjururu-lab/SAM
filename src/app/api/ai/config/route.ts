@@ -115,7 +115,22 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
-    const body = (await request.json()) as {
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de configuração inválido." },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as {
       provider?: SamAiProvider;
       apiKey?: string;
       clearApiKey?: boolean;
@@ -131,13 +146,18 @@ export async function PUT(request: Request) {
 
     const next = await updateUserAiConfigFile(user.uid, (cur) => {
       const updated = { ...cur };
-      if (body.provider) updated.provider = body.provider;
+      if (typeof body.provider === "string" && body.provider) {
+        updated.provider = body.provider;
+      }
 
-      const targetProvider = body.provider ?? updated.provider ?? "auto";
+      const targetProvider =
+        (typeof body.provider === "string" ? body.provider : undefined) ??
+        updated.provider ??
+        "auto";
       if (body.clearApiKey && targetProvider !== "ollama" && targetProvider !== "auto") {
         updated.keys = { ...(updated.keys ?? {}), [targetProvider]: "" };
       } else if (
-        body.apiKey &&
+        typeof body.apiKey === "string" &&
         body.apiKey.trim() &&
         targetProvider !== "ollama" &&
         targetProvider !== "auto"
@@ -148,11 +168,16 @@ export async function PUT(request: Request) {
         };
       }
 
-      if (body.chatModel !== undefined) updated.chatModel = body.chatModel.trim() || undefined;
-      if (body.fastModel !== undefined) updated.fastModel = body.fastModel.trim() || undefined;
-      if (body.embeddingModel !== undefined)
+      if (typeof body.chatModel === "string") {
+        updated.chatModel = body.chatModel.trim() || undefined;
+      }
+      if (typeof body.fastModel === "string") {
+        updated.fastModel = body.fastModel.trim() || undefined;
+      }
+      if (typeof body.embeddingModel === "string") {
         updated.embeddingModel = body.embeddingModel.trim() || undefined;
-      if (body.ollamaBaseUrl !== undefined) {
+      }
+      if (typeof body.ollamaBaseUrl === "string") {
         if (!isAllowedOllamaUrl(body.ollamaBaseUrl)) {
           throw new SamAuthError(
             "O provedor Ollama local só pode apontar para localhost quando o SAM está rodando no seu computador.",
