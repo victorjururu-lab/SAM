@@ -55,6 +55,11 @@ import {
   saveOfflineSyncCache,
 } from "@/lib/storage/offline-sync-cache";
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
+import {
+  collectLocalMediaUrlsFromSnapshots,
+  syncLocalMediaUrlsToCloud,
+} from "@/lib/upload/upload-media";
+import { getValidGoogleDriveToken } from "@/lib/storage/google-drive-storage";
 
 export interface WorkspaceUiState {
   hydrated: boolean;
@@ -116,6 +121,7 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   importGuestVaults: (
     guestStorage: SamMultiVaultStorage
   ) => Promise<{ importedVaults: number; importedNotes: number }>;
+  replaceMediaUrlsInAllVaults: (urlMap: Record<string, string>) => number;
 
   // Cofres (Vaults) & Nota Diária
   switchVault: (vaultId: string) => void;
@@ -1534,7 +1540,119 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     get().showToast(
       `Importado${importedVaults > 1 ? "s" : ""} ${importedVaults} cofre${importedVaults > 1 ? "s" : ""} (${importedNotes} nota${importedNotes === 1 ? "" : "s"})!`
     );
+
+    // Sincroniza automaticamente arquivos locais (sam-local-media://) que o convidado havia enviado
+    const localUrls = collectLocalMediaUrlsFromSnapshots(
+      Object.values(mergedSnapshots)
+    );
+    if (localUrls.length > 0) {
+      const target = getValidGoogleDriveToken()
+        ? "GOOGLE_DRIVE"
+        : "FIREBASE_CLOUD";
+      void syncLocalMediaUrlsToCloud({ localUrls, target }).then((syncRes) => {
+        if (syncRes.synced > 0) {
+          get().replaceMediaUrlsInAllVaults(syncRes.urlMap);
+          get().showToast(
+            `${syncRes.synced} arquivo(s) locais sincronizado(s) com a nuvem!`
+          );
+        } else if (syncRes.quotaExceeded) {
+          get().showToast(
+            "Limite de 500 MB atingido — conecte seu Google Drive em Cofres → Arquivos para sincronizar os arquivos restantes."
+          );
+        }
+      });
+    }
+
     return { importedVaults, importedNotes };
+  },
+
+  replaceMediaUrlsInAllVaults: (urlMap) => {
+    const entries = Object.entries(urlMap);
+    if (entries.length === 0) return 0;
+
+    let replacements = 0;
+    const mapUrl = (u?: string | null): string | null | undefined => {
+      if (!u) return u;
+      if (urlMap[u]) {
+        replacements++;
+        return urlMap[u];
+      }
+      return u;
+    };
+
+    const patchSnap = (snap: SamWorkspaceSnapshot): SamWorkspaceSnapshot => {
+      const pages = snap.pages.map((p) => {
+        const nextCover = mapUrl(p.coverValue);
+        return nextCover !== p.coverValue
+          ? { ...p, coverValue: nextCover ?? null }
+          : p;
+      });
+      const blocks = snap.blocks.map((b) => {
+        const nextUrl = mapUrl(b.props?.url);
+        return nextUrl !== b.props?.url
+          ? { ...b, props: { ...b.props, url: nextUrl ?? undefined } }
+          : b;
+      });
+      const canvases = snap.canvases
+        ? Object.fromEntries(
+            Object.entries(snap.canvases).map(([cid, board]) => [
+              cid,
+              {
+                ...board,
+                nodes: board.nodes.map((n) => {
+                  const nextUrl = mapUrl(n.url);
+                  return nextUrl !== n.url
+                    ? { ...n, url: nextUrl ?? undefined }
+                    : n;
+                }),
+              },
+            ])
+          )
+        : undefined;
+      const cellValues = Object.fromEntries(
+        Object.entries(snap.cellValues).map(([pid, row]) => [
+          pid,
+          Object.fromEntries(
+            Object.entries(row).map(([propId, cell]) => {
+              if (!cell?.files?.length) return [propId, cell];
+              let changed = false;
+              const nextFiles = cell.files.map((f) => {
+                const nextUrl = mapUrl(f.url);
+                if (nextUrl && nextUrl !== f.url) {
+                  changed = true;
+                  return { ...f, url: nextUrl };
+                }
+                return f;
+              });
+              return [propId, changed ? { ...cell, files: nextFiles } : cell];
+            })
+          ),
+        ])
+      );
+      return { ...snap, pages, blocks, canvases, cellValues };
+    };
+
+    const state = get();
+    const livePatched = patchSnap(extractSnapshotFromStore(state));
+    const nextVaultSnapshots: Record<string, SamWorkspaceSnapshot> = {};
+    for (const [vid, snap] of Object.entries(state.vaultSnapshots)) {
+      nextVaultSnapshots[vid] =
+        vid === state.activeVaultId ? livePatched : patchSnap(snap);
+    }
+
+    if (replacements > 0) {
+      withHistoryPaused(() => {
+        rawSet({
+          pages: livePatched.pages,
+          blocks: livePatched.blocks,
+          canvases: livePatched.canvases ?? {},
+          cellValues: livePatched.cellValues,
+          vaultSnapshots: nextVaultSnapshots,
+        });
+      });
+      get().persistToServer();
+    }
+    return replacements;
   },
 
   // ==========================================================================

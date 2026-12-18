@@ -7,6 +7,9 @@ import {
 import { isGuestModeActive } from "@/lib/storage/guest-storage";
 import {
   compressImageInBrowser,
+  deleteLocalMediaByUrl,
+  getLocalMediaRecord,
+  LOCAL_MEDIA_PREFIX,
   saveLocalMediaBlob,
 } from "@/lib/storage/local-media-store";
 import {
@@ -15,6 +18,7 @@ import {
   getValidGoogleDriveToken,
   uploadFileToGoogleDrive,
 } from "@/lib/storage/google-drive-storage";
+import type { SamWorkspaceSnapshot } from "@/types/workspace";
 
 const MAX_LOCAL_FILE_BYTES = 50 * 1024 * 1024; // 50 MB no IndexedDB do aparelho
 const MAX_DRIVE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB no Google Drive do usuário
@@ -27,8 +31,110 @@ export type SamUploadResult =
       mimeType: string;
       sizeBytes: number;
       destination: "local-device" | "google-drive" | "firebase-cloud";
+      usedBytes?: number;
+      limitBytes?: number;
     }
-  | { ok: false; error: string };
+  | { ok: false; error: string; quotaExceeded?: boolean };
+
+async function uploadToGoogleDriveWithReauth(
+  file: File
+): Promise<SamUploadResult> {
+  if (file.size > MAX_DRIVE_FILE_BYTES) {
+    return {
+      ok: false,
+      error: "Arquivo muito grande (limite de 50 MB por upload no Google Drive).",
+    };
+  }
+
+  let token = getValidGoogleDriveToken();
+  if (!token) {
+    const reauth = await connectGoogleDriveWithPopup();
+    if (!reauth.ok || !reauth.accessToken) {
+      return {
+        ok: false,
+        error:
+          reauth.error ||
+          "Sessão do Google Drive expirada. Reconecte em Cofres → Arquivos.",
+      };
+    }
+    token = reauth.accessToken;
+  }
+
+  try {
+    const uploaded = await uploadFileToGoogleDrive(file, token);
+    return {
+      ok: true,
+      url: uploaded.url,
+      fileName: uploaded.fileName,
+      mimeType: uploaded.mimeType,
+      sizeBytes: uploaded.sizeBytes,
+      destination: "google-drive",
+    };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "";
+    if (msg === "DRIVE_TOKEN_EXPIRED") {
+      const reauth = await connectGoogleDriveWithPopup();
+      if (reauth.ok && reauth.accessToken) {
+        try {
+          const retried = await uploadFileToGoogleDrive(file, reauth.accessToken);
+          return {
+            ok: true,
+            url: retried.url,
+            fileName: retried.fileName,
+            mimeType: retried.mimeType,
+            sizeBytes: retried.sizeBytes,
+            destination: "google-drive",
+          };
+        } catch (retryErr) {
+          return {
+            ok: false,
+            error:
+              retryErr instanceof Error
+                ? retryErr.message
+                : "Falha ao enviar para o Google Drive.",
+          };
+        }
+      }
+    }
+    return {
+      ok: false,
+      error: msg || "Não foi possível enviar o arquivo para o seu Google Drive.",
+    };
+  }
+}
+
+async function uploadToFirebaseCloud(file: File): Promise<SamUploadResult> {
+  const form = new FormData();
+  form.append("file", file);
+  try {
+    const res = await samFetch("/api/import-export", {
+      method: "POST",
+      body: form,
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+      };
+      return {
+        ok: false,
+        error: errBody.error || "Não foi possível enviar este arquivo.",
+        quotaExceeded: errBody.code === "FIREBASE_QUOTA_EXCEEDED",
+      };
+    }
+    const data = (await res.json()) as {
+      url: string;
+      fileName: string;
+      mimeType: string;
+      sizeBytes: number;
+      usedBytes?: number;
+      limitBytes?: number;
+    };
+    return { ok: true, ...data, destination: "firebase-cloud" };
+  } catch {
+    return { ok: false, error: "Falha de conexão ao enviar o arquivo." };
+  }
+}
 
 export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
   // 1. Compressão automática inteligente de fotos (ex: 5 MB -> ~200 KB)
@@ -38,8 +144,19 @@ export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
 
   const isGuest = isGuestModeActive();
   const preferredMode = getMediaStorageMode();
+  const validDriveToken = getValidGoogleDriveToken();
 
-  // 2. Modo Convidado OU usuário escolheu salvar no próprio aparelho (IndexedDB binário — $0 nuvem!)
+  // 2. Google Drive pessoal (permitido tanto para Convidados quanto para usuários logados — 15 GB grátis, $0 Firebase!)
+  const shouldUseDrive =
+    preferredMode === "GOOGLE_DRIVE" ||
+    (preferredMode === "AUTO" && Boolean(validDriveToken));
+
+  if (shouldUseDrive) {
+    return uploadToGoogleDriveWithReauth(file);
+  }
+
+  // 3. Convidados (sem Google Drive) OU quem escolheu "Somente neste aparelho":
+  //    salva 100% no IndexedDB binário local — NUNCA consome o Firebase Storage!
   if (isGuest || preferredMode === "LOCAL_DEVICE") {
     if (file.size > MAX_LOCAL_FILE_BYTES) {
       return {
@@ -72,102 +189,95 @@ export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
     }
   }
 
-  // 3. Google Drive pessoal do usuário (15 GB grátis da conta Google dele — $0 no Firebase Storage!)
-  const validDriveToken = getValidGoogleDriveToken();
-  const shouldUseDrive =
-    preferredMode === "GOOGLE_DRIVE" ||
-    (preferredMode === "AUTO" && Boolean(validDriveToken));
+  // 4. Usuário logado na Nuvem do SAM (Firebase Storage — limite de 500 MB por usuário)
+  return uploadToFirebaseCloud(file);
+}
 
-  if (shouldUseDrive) {
-    if (file.size > MAX_DRIVE_FILE_BYTES) {
-      return {
-        ok: false,
-        error: "Arquivo muito grande (limite de 50 MB por upload no Google Drive).",
-      };
+/** Coleta todas as URLs locais (`sam-local-media://`) usadas em todos os cofres */
+export function collectLocalMediaUrlsFromSnapshots(
+  snapshots: Array<
+    Pick<SamWorkspaceSnapshot, "pages" | "blocks" | "canvases" | "cellValues">
+  >
+): string[] {
+  const found = new Set<string>();
+  const addIfLocal = (val?: string | null) => {
+    if (val && val.startsWith(LOCAL_MEDIA_PREFIX)) found.add(val);
+  };
+
+  for (const snap of snapshots) {
+    for (const p of snap.pages ?? []) addIfLocal(p.coverValue);
+    for (const b of snap.blocks ?? []) addIfLocal(b.props?.url);
+    for (const board of Object.values(snap.canvases ?? {})) {
+      for (const node of board?.nodes ?? []) addIfLocal(node.url);
     }
-
-    let token = validDriveToken;
-    if (!token) {
-      const reauth = await connectGoogleDriveWithPopup();
-      if (!reauth.ok || !reauth.accessToken) {
-        return {
-          ok: false,
-          error:
-            reauth.error ||
-            "Sessão do Google Drive expirada. Reconecte em Cofres → Armazenamento.",
-        };
+    for (const row of Object.values(snap.cellValues ?? {})) {
+      for (const cell of Object.values(row ?? {})) {
+        for (const f of cell?.files ?? []) addIfLocal(f.url);
       }
-      token = reauth.accessToken;
-    }
-
-    try {
-      const uploaded = await uploadFileToGoogleDrive(file, token);
-      return {
-        ok: true,
-        url: uploaded.url,
-        fileName: uploaded.fileName,
-        mimeType: uploaded.mimeType,
-        sizeBytes: uploaded.sizeBytes,
-        destination: "google-drive",
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg === "DRIVE_TOKEN_EXPIRED") {
-        const reauth = await connectGoogleDriveWithPopup();
-        if (reauth.ok && reauth.accessToken) {
-          try {
-            const retried = await uploadFileToGoogleDrive(file, reauth.accessToken);
-            return {
-              ok: true,
-              url: retried.url,
-              fileName: retried.fileName,
-              mimeType: retried.mimeType,
-              sizeBytes: retried.sizeBytes,
-              destination: "google-drive",
-            };
-          } catch (retryErr) {
-            return {
-              ok: false,
-              error:
-                retryErr instanceof Error
-                  ? retryErr.message
-                  : "Falha ao enviar para o Google Drive.",
-            };
-          }
-        }
-      }
-      return {
-        ok: false,
-        error: msg || "Não foi possível enviar o arquivo para o seu Google Drive.",
-      };
     }
   }
 
-  // 4. Nuvem do SAM (Firebase Storage ou Disco X: local)
-  const form = new FormData();
-  form.append("file", file);
-  try {
-    const res = await samFetch("/api/import-export", {
-      method: "POST",
-      body: form,
+  return Array.from(found);
+}
+
+/**
+ * Sincroniza automaticamente todos os arquivos já enviados localmente (`sam-local-media://`)
+ * para o Google Drive pessoal do usuário ou para a Nuvem do SAM (Firebase, até 500 MB).
+ */
+export async function syncLocalMediaUrlsToCloud(params: {
+  localUrls: string[];
+  target: "GOOGLE_DRIVE" | "FIREBASE_CLOUD";
+  onProgress?: (done: number, total: number) => void;
+}): Promise<{
+  urlMap: Record<string, string>;
+  synced: number;
+  failed: number;
+  quotaExceeded: boolean;
+  lastError: string | null;
+}> {
+  const { localUrls, target, onProgress } = params;
+  const uniqueUrls = Array.from(new Set(localUrls));
+  const urlMap: Record<string, string> = {};
+  let synced = 0;
+  let failed = 0;
+  let quotaExceeded = false;
+  let lastError: string | null = null;
+
+  for (let i = 0; i < uniqueUrls.length; i++) {
+    const localUrl = uniqueUrls[i];
+    onProgress?.(i, uniqueUrls.length);
+
+    const rec = await getLocalMediaRecord(localUrl);
+    if (!rec?.blob) {
+      failed++;
+      continue;
+    }
+
+    const file = new File([rec.blob], rec.fileName || "arquivo", {
+      type: rec.mimeType || rec.blob.type || "application/octet-stream",
     });
-    if (!res.ok) {
-      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-      return {
-        ok: false,
-        error: errBody.error || "Não foi possível enviar este arquivo.",
-      };
+
+    const uploadRes =
+      target === "GOOGLE_DRIVE"
+        ? await uploadToGoogleDriveWithReauth(file)
+        : await uploadToFirebaseCloud(file);
+
+    if (uploadRes.ok) {
+      urlMap[localUrl] = uploadRes.url;
+      synced++;
+      await deleteLocalMediaByUrl(localUrl).catch(() => {});
+    } else {
+      failed++;
+      lastError = uploadRes.error;
+      if (uploadRes.quotaExceeded) {
+        quotaExceeded = true;
+        break; // Atingiu 500 MB no Firebase — interrompe para não repetir erros
+      }
     }
-    const data = (await res.json()) as {
-      url: string;
-      fileName: string;
-      mimeType: string;
-      sizeBytes: number;
-    };
-    return { ok: true, ...data, destination: "firebase-cloud" };
-  } catch {
-    return { ok: false, error: "Falha de conexão ao enviar o arquivo." };
   }
+
+  onProgress?.(uniqueUrls.length, uniqueUrls.length);
+  return { urlMap, synced, failed, quotaExceeded, lastError };
 }
 
 export function inferBlockTypeForFile(

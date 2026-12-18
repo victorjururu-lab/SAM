@@ -5,8 +5,10 @@ import {
   getAuth,
   getRedirectResult,
   GoogleAuthProvider,
+  inMemoryPersistence,
   onAuthStateChanged,
   reauthenticateWithPopup,
+  setPersistence,
   signInWithPopup,
   signInWithRedirect,
   signOut,
@@ -86,8 +88,10 @@ export async function consumeGoogleRedirectResult(): Promise<void> {
 }
 
 /**
- * Conecta o Google Drive pessoal do usuário autenticado usando o escopo seguro `drive.file`
+ * Conecta o Google Drive pessoal do usuário usando o escopo seguro `drive.file`
  * (acessa apenas a pasta `SAM - Arquivos` criada pelo próprio SAM — 15 GB grátis do usuário!).
+ * Funciona tanto para usuários logados quanto para Convidados (usando uma instância isolada
+ * em memória que NÃO altera a sessão do Modo Convidado!).
  */
 export async function connectGoogleDriveWithPopup(): Promise<{
   ok: boolean;
@@ -111,9 +115,20 @@ export async function connectGoogleDriveWithPopup(): Promise<{
   });
 
   try {
-    const cred = auth.currentUser
-      ? await reauthenticateWithPopup(auth.currentUser, provider)
-      : await signInWithPopup(auth, provider);
+    let cred;
+    if (auth.currentUser) {
+      cred = await reauthenticateWithPopup(auth.currentUser, provider);
+    } else {
+      // Usuário Convidado: usa instância Firebase secundária isolada em memória para obter apenas o token OAuth do Google Drive
+      // sem tirar o usuário do Modo Convidado nem disparar login no Firestore!
+      const driveApp =
+        getApps().find((a) => a.name === "sam-drive-oauth") ??
+        initializeApp(firebaseConfig, "sam-drive-oauth");
+      const driveAuth = getAuth(driveApp);
+      await setPersistence(driveAuth, inMemoryPersistence);
+      cred = await signInWithPopup(driveAuth, provider);
+      await signOut(driveAuth).catch(() => {});
+    }
     const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
     if (!oauthCred?.accessToken) {
       return {

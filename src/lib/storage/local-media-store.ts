@@ -8,7 +8,7 @@ export const LOCAL_MEDIA_PREFIX = "sam-local-media://";
 const DB_NAME = "sam_local_media_v1";
 const STORE_NAME = "blobs";
 
-interface StoredMediaRecord {
+export interface StoredMediaRecord {
   id: string;
   fileName: string;
   mimeType: string;
@@ -91,6 +91,61 @@ export async function saveLocalMediaBlob(
   resolvedUrlCache.set(url, objectUrl);
 
   return { id, url, sizeBytes: blob.size };
+}
+
+export async function getLocalMediaRecord(
+  rawUrl: string
+): Promise<StoredMediaRecord | null> {
+  if (!isLocalMediaUrl(rawUrl)) return null;
+  const db = await openLocalMediaDb();
+  if (!db) return null;
+  const id = extractLocalMediaId(rawUrl);
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readonly");
+      const req = tx.objectStore(STORE_NAME).get(id);
+      req.onsuccess = () => {
+        db.close();
+        resolve((req.result as StoredMediaRecord | undefined) ?? null);
+      };
+      req.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      db.close();
+      resolve(null);
+    }
+  });
+}
+
+export async function deleteLocalMediaByUrl(rawUrl: string): Promise<void> {
+  if (!isLocalMediaUrl(rawUrl)) return;
+  const db = await openLocalMediaDb();
+  if (!db) return;
+  const id = extractLocalMediaId(rawUrl);
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      tx.objectStore(STORE_NAME).delete(id);
+      tx.oncomplete = () => {
+        db.close();
+        const cached = resolvedUrlCache.get(rawUrl);
+        if (cached) {
+          URL.revokeObjectURL(cached);
+          resolvedUrlCache.delete(rawUrl);
+        }
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
 }
 
 export async function resolveLocalMediaUrl(rawUrl: string): Promise<string> {
