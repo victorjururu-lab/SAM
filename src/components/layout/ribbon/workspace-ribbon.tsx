@@ -10,6 +10,7 @@ import {
   FileUp,
   FolderOpen,
   FolderSync,
+  HardDrive,
   LayoutGrid,
   LayoutTemplate,
   Moon,
@@ -45,6 +46,7 @@ import {
 } from "@/lib/import-export/zip-backup";
 import { parseMarkdownToBlocks } from "@/lib/import-export/converters";
 import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
+import { SamStorageSettingsPanel } from "@/components/storage/sam-storage-settings-panel";
 import { cn } from "@/lib/utils/cn";
 
 const VAULT_ICONS = [...SAM_VAULT_ICON_KEYS];
@@ -97,7 +99,7 @@ export function WorkspaceIconRibbon({
   const isDark = appearance.isDark;
   const isHoriz = orientation === "horizontal";
 
-  const [tabMode, setTabMode] = useState<"LIST" | "NEW" | "OPEN_FOLDER">("LIST");
+  const [tabMode, setTabMode] = useState<"LIST" | "NEW" | "OPEN_FOLDER" | "STORAGE">("LIST");
   const [newVaultName, setNewVaultName] = useState("");
   const [newVaultIcon, setNewVaultIcon] = useState("book");
   const [externalFolderPath, setExternalFolderPath] = useState("X:\\sam\\Cofres");
@@ -324,6 +326,19 @@ export function WorkspaceIconRibbon({
               )}
               <button
                 type="button"
+                onClick={() => setTabMode("STORAGE")}
+                className={cn(
+                  "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1",
+                  tabMode === "STORAGE"
+                    ? "border-sam-accent text-sam-accent"
+                    : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
+                )}
+              >
+                <HardDrive className="w-3.5 h-3.5" />
+                Arquivos
+              </button>
+              <button
+                type="button"
                 onClick={() => setTabMode("NEW")}
                 className={cn(
                   "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1",
@@ -337,7 +352,9 @@ export function WorkspaceIconRibbon({
               </button>
             </div>
 
-            <div className="p-4">
+            <div className="p-4 max-h-[75vh] overflow-y-auto">
+              {tabMode === "STORAGE" && <SamStorageSettingsPanel />}
+
               {tabMode === "LIST" && (
                 <div className="space-y-2">
                   <p className="text-[11px] text-sam-ink-muted mb-2">

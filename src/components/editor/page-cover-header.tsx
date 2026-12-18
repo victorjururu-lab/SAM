@@ -14,6 +14,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamPage } from "@/types/workspace";
 import { uploadSamFile } from "@/lib/upload/upload-media";
+import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 const COVER_GRADIENTS = [
@@ -81,6 +82,9 @@ export function PageCoverHeader({
   const [isRepositioning, setIsRepositioning] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [draftPosY, setDraftPosY] = useState<number>(page.coverPositionY ?? 50);
+  const resolvedCoverImg = useResolvedMediaUrl(
+    page.coverType === "IMAGE" ? page.coverValue : null
+  );
 
   useEffect(() => {
     setDraftPosY(page.coverPositionY ?? 50);
@@ -116,7 +120,7 @@ export function PageCoverHeader({
   if (page.coverType === "NONE" || !page.coverValue) return null;
 
   const isImage = page.coverType === "IMAGE";
-  const safeImageUrl = isImage ? sanitizeHrefUrl(page.coverValue) : "";
+  const safeImageUrl = isImage ? sanitizeHrefUrl(resolvedCoverImg) : "";
   const effectivePosY = isRepositioning ? draftPosY : page.coverPositionY ?? 50;
 
   const handleUploadCoverFile = async (file: File) => {

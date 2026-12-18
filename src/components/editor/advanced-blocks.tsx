@@ -27,8 +27,8 @@ import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamBlock } from "@/types/workspace";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn, escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
-import { samFetch } from "@/lib/firebase/client";
-import { isGuestModeActive } from "@/lib/storage/guest-storage";
+import { uploadSamFile } from "@/lib/upload/upload-media";
+import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 
 // 1. BLOCO SINCRONIZADO
 export function SyncedBlockRenderer({
@@ -610,6 +610,7 @@ export function MediaAndEmbedBlockRenderer({
   const { updateBlock, pages, openPageInTab, showToast } = useWorkspaceStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [urlInput, setUrlInput] = useState(block.props.url || "");
+  const resolvedMediaUrl = useResolvedMediaUrl(block.props.url);
 
   if (block.type === "SUBPAGE") {
     const sub = pages.find((p) => p.id === block.targetPageId);
@@ -639,63 +640,29 @@ export function MediaAndEmbedBlockRenderer({
     e.target.value = "";
     if (!file) return;
 
-    if (isGuestModeActive()) {
-      const allowedImage = /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
-      if (!allowedImage || file.size > 450 * 1024) {
-        showToast(
-          "No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB ou cole um link."
-        );
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result !== "string") return;
-        updateBlock(block.id, {
-          plainText: file.name,
-          props: {
-            url: reader.result,
-            fileName: file.name,
-            fileSizeBytes: file.size,
-            mimeType: file.type,
-            widthPercent: 85,
-          },
-        });
-      };
-      reader.readAsDataURL(file);
+    showToast(`Enviando "${file.name}"...`);
+    const uploaded = await uploadSamFile(file);
+    if (!uploaded.ok) {
+      showToast(uploaded.error);
       return;
     }
-
-    const form = new FormData();
-    form.append("file", file);
-    try {
-      const res = await samFetch("/api/import-export", {
-        method: "POST",
-        body: form,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          url: string;
-          fileName: string;
-          sizeBytes: number;
-          mimeType: string;
-        };
-        updateBlock(block.id, {
-          plainText: data.fileName,
-          props: {
-            url: data.url,
-            fileName: data.fileName,
-            fileSizeBytes: data.sizeBytes,
-            mimeType: data.mimeType,
-            widthPercent: 85,
-          },
-        });
-      } else {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        showToast(errBody.error || "Não foi possível enviar este arquivo.");
-      }
-    } catch {
-      showToast("Falha de conexão ao enviar o arquivo.");
-    }
+    updateBlock(block.id, {
+      plainText: uploaded.fileName,
+      props: {
+        url: uploaded.url,
+        fileName: uploaded.fileName,
+        fileSizeBytes: uploaded.sizeBytes,
+        mimeType: uploaded.mimeType,
+        widthPercent: 85,
+      },
+    });
+    showToast(
+      uploaded.destination === "google-drive"
+        ? `"${uploaded.fileName}" salvo no seu Google Drive!`
+        : uploaded.destination === "local-device"
+          ? `"${uploaded.fileName}" salvo neste aparelho!`
+          : `"${uploaded.fileName}" enviado com sucesso!`
+    );
   };
 
   const friendlyLabels: Record<string, { title: string; accept?: string; icon: React.ReactNode }> = {
@@ -800,7 +767,7 @@ export function MediaAndEmbedBlockRenderer({
     );
   }
 
-  const safeMediaUrl = sanitizeHrefUrl(block.props.url);
+  const safeMediaUrl = sanitizeHrefUrl(resolvedMediaUrl);
 
   // Visualizador Incorporado de PDF
   if (block.type === "PDF_EMBED") {
@@ -843,7 +810,7 @@ export function MediaAndEmbedBlockRenderer({
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src={block.props.url}
+            src={safeMediaUrl}
             alt={block.props.caption || "Imagem"}
             className="w-full h-auto block"
           />
@@ -882,7 +849,7 @@ export function MediaAndEmbedBlockRenderer({
   if (block.type === "VIDEO") {
     return (
       <div className="my-2 rounded-sam-md overflow-hidden border border-sam-border bg-black">
-        <video src={block.props.url} controls className="w-full max-h-[420px]" />
+        <video src={safeMediaUrl} controls className="w-full max-h-[420px]" />
       </div>
     );
   }
@@ -890,7 +857,7 @@ export function MediaAndEmbedBlockRenderer({
   if (block.type === "AUDIO") {
     return (
       <div className="my-2 p-3 rounded-sam-md bg-sam-surface border border-sam-border">
-        <audio src={block.props.url} controls className="w-full" />
+        <audio src={safeMediaUrl} controls className="w-full" />
       </div>
     );
   }

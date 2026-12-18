@@ -6,12 +6,17 @@ import {
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   signInWithPopup,
   signInWithRedirect,
   signOut,
   type Auth,
   type User,
 } from "firebase/auth";
+import {
+  disconnectGoogleDrive,
+  saveGoogleDriveToken,
+} from "@/lib/storage/google-drive-storage";
 
 const firebaseConfig = {
   apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY ?? "",
@@ -68,13 +73,83 @@ export async function consumeGoogleRedirectResult(): Promise<void> {
   const auth = getFirebaseClientAuth();
   if (!auth) return;
   try {
-    await getRedirectResult(auth);
+    const res = await getRedirectResult(auth);
+    if (res) {
+      const oauthCred = GoogleAuthProvider.credentialFromResult(res);
+      if (oauthCred?.accessToken) {
+        saveGoogleDriveToken(oauthCred.accessToken, res.user?.email);
+      }
+    }
   } catch {
     // Ignora caso não haja redirecionamento pendente
   }
 }
 
+/**
+ * Conecta o Google Drive pessoal do usuário autenticado usando o escopo seguro `drive.file`
+ * (acessa apenas a pasta `SAM - Arquivos` criada pelo próprio SAM — 15 GB grátis do usuário!).
+ */
+export async function connectGoogleDriveWithPopup(): Promise<{
+  ok: boolean;
+  accessToken?: string;
+  email?: string | null;
+  error?: string;
+}> {
+  const auth = getFirebaseClientAuth();
+  if (!auth) {
+    return {
+      ok: false,
+      error: "Login com Google não está configurado neste ambiente.",
+    };
+  }
+  const provider = new GoogleAuthProvider();
+  provider.addScope("https://www.googleapis.com/auth/drive.file");
+  const hintEmail = auth.currentUser?.email;
+  provider.setCustomParameters({
+    ...(hintEmail ? { login_hint: hintEmail } : { prompt: "select_account" }),
+    include_granted_scopes: "true",
+  });
+
+  try {
+    const cred = auth.currentUser
+      ? await reauthenticateWithPopup(auth.currentUser, provider)
+      : await signInWithPopup(auth, provider);
+    const oauthCred = GoogleAuthProvider.credentialFromResult(cred);
+    if (!oauthCred?.accessToken) {
+      return {
+        ok: false,
+        error: "Não foi possível obter a permissão do Google Drive.",
+      };
+    }
+    saveGoogleDriveToken(oauthCred.accessToken, cred.user?.email);
+    return {
+      ok: true,
+      accessToken: oauthCred.accessToken,
+      email: cred.user?.email,
+    };
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? "";
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      return { ok: false, error: "Conexão com Google Drive cancelada." };
+    }
+    if (code === "auth/popup-blocked") {
+      return {
+        ok: false,
+        error: "O navegador bloqueou o popup do Google. Permita popups e tente novamente.",
+      };
+    }
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? err.message
+          : "Não foi possível conectar ao Google Drive.",
+    };
+  }
+}
+
 export async function signOutFromSam(): Promise<void> {
+  disconnectGoogleDrive();
   const auth = getFirebaseClientAuth();
   if (auth) await signOut(auth);
 }

@@ -35,6 +35,7 @@ import {
 } from "@/components/database/properties/property-cell-editor";
 import { computeAggregation } from "@/lib/database-engine/rollups/calculator";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
+import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 export interface SharedViewProps {
@@ -607,6 +608,9 @@ function KanbanDraggableCard({
 }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } =
     useDraggable({ id: page.id });
+  const resolvedCover = useResolvedMediaUrl(
+    page.coverType === "IMAGE" ? page.coverValue : null
+  );
 
   const style = transform
     ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
@@ -645,9 +649,9 @@ function KanbanDraggableCard({
               : page.coverType === "COLOR"
                 ? { backgroundColor: page.coverValue }
                 : page.coverType === "IMAGE" &&
-                    sanitizeHrefUrl(page.coverValue) !== "#"
+                    sanitizeHrefUrl(resolvedCover) !== "#"
                   ? {
-                      backgroundImage: `url("${sanitizeHrefUrl(page.coverValue).replace(/["\\()\r\n]/g, "")}")`,
+                      backgroundImage: `url("${sanitizeHrefUrl(resolvedCover).replace(/["\\()\r\n]/g, "")}")`,
                     }
                   : undefined
           }

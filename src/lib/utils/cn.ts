@@ -60,6 +60,8 @@ export function sanitizeHrefUrl(raw?: string | null): string {
   if (
     trimmed.startsWith("/") ||
     trimmed.startsWith("#") ||
+    trimmed.startsWith("blob:") ||
+    trimmed.startsWith("sam-local-media://") ||
     /^https?:\/\//i.test(trimmed) ||
     /^mailto:/i.test(trimmed) ||
     /^tel:/i.test(trimmed) ||

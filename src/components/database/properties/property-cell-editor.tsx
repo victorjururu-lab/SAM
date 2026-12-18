@@ -17,6 +17,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samPrompt } from "@/stores/dialog-store";
 import { uploadSamFile } from "@/lib/upload/upload-media";
+import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import type {
   SamCellValue,
   SamDatabase,
@@ -898,32 +899,16 @@ export function PropertyCellEditor({
     return (
       <div className="flex items-center gap-1 flex-wrap">
         {files.map((f) => (
-          <span
+          <DatabaseFileChip
             key={f.id}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-subtle text-[10px] text-sam-accent"
-          >
-            <a
-              href={sanitizeHrefUrl(f.url)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 hover:underline"
-            >
-              <Paperclip className="w-2.5 h-2.5 shrink-0" />
-              <span className="max-w-[90px] truncate">{f.name}</span>
-            </a>
-            <button
-              type="button"
-              onClick={() =>
-                updateCellValue(page.id, property.id, {
-                  files: files.filter((x) => x.id !== f.id),
-                })
-              }
-              className="text-sam-ink-muted hover:text-sam-danger"
-              title="Remover anexo"
-            >
-              <X className="w-2.5 h-2.5" />
-            </button>
-          </span>
+            name={f.name}
+            url={f.url}
+            onRemove={() =>
+              updateCellValue(page.id, property.id, {
+                files: files.filter((x) => x.id !== f.id),
+              })
+            }
+          />
         ))}
         <button
           type="button"
@@ -1034,5 +1019,38 @@ export function PropertyCellEditor({
         </a>
       )}
     </div>
+  );
+}
+
+function DatabaseFileChip({
+  name,
+  url,
+  onRemove,
+}: {
+  name: string;
+  url: string;
+  onRemove: () => void;
+}) {
+  const resolved = useResolvedMediaUrl(url);
+  return (
+    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-subtle text-[10px] text-sam-accent">
+      <a
+        href={sanitizeHrefUrl(resolved || url)}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="inline-flex items-center gap-1 hover:underline"
+      >
+        <Paperclip className="w-2.5 h-2.5 shrink-0" />
+        <span className="max-w-[90px] truncate">{name}</span>
+      </a>
+      <button
+        type="button"
+        onClick={onRemove}
+        className="text-sam-ink-muted hover:text-sam-danger"
+        title="Remover anexo"
+      >
+        <X className="w-2.5 h-2.5" />
+      </button>
+    </span>
   );
 }

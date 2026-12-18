@@ -36,6 +36,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samPrompt } from "@/stores/dialog-store";
 import { uploadSamFile } from "@/lib/upload/upload-media";
+import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import type {
   CanvasAnchorSide,
@@ -2437,12 +2438,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
                 {node.type === "IMAGE_CARD" &&
                   (node.url ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={node.url}
+                    <CanvasMediaImage
+                      url={node.url}
                       alt={node.title || "Imagem"}
-                      draggable={false}
-                      className="w-full h-full object-cover rounded"
                     />
                   ) : (
                     <input
@@ -2460,11 +2458,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
                 {node.type === "PDF_CARD" &&
                   (node.url ? (
-                    <iframe
-                      src={sanitizeHrefUrl(node.url)}
+                    <CanvasMediaPdf
+                      url={node.url}
                       title={node.title || "PDF"}
-                      sandbox="allow-scripts allow-popups"
-                      className="w-full h-full border-0 rounded bg-white"
                     />
                   ) : (
                     <span className="text-sam-ink-muted">PDF sem arquivo</span>
@@ -2867,6 +2863,45 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         </button>
       </div>
     </div>
+  );
+}
+
+function CanvasMediaImage({ url, alt }: { url: string; alt: string }) {
+  const resolved = useResolvedMediaUrl(url);
+  if (!resolved) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[11px] text-sam-ink-muted">
+        Carregando imagem...
+      </div>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={sanitizeHrefUrl(resolved)}
+      alt={alt}
+      draggable={false}
+      className="w-full h-full object-cover rounded"
+    />
+  );
+}
+
+function CanvasMediaPdf({ url, title }: { url: string; title: string }) {
+  const resolved = useResolvedMediaUrl(url);
+  if (!resolved) {
+    return (
+      <div className="w-full h-full flex items-center justify-center text-[11px] text-sam-ink-muted">
+        Carregando PDF...
+      </div>
+    );
+  }
+  return (
+    <iframe
+      src={sanitizeHrefUrl(resolved)}
+      title={title}
+      sandbox="allow-scripts allow-popups"
+      className="w-full h-full border-0 rounded bg-white"
+    />
   );
 }
 
