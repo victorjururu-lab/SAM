@@ -20,9 +20,6 @@ import {
 } from "@/lib/storage/google-drive-storage";
 import type { SamWorkspaceSnapshot } from "@/types/workspace";
 
-const MAX_LOCAL_FILE_BYTES = 50 * 1024 * 1024; // 50 MB no IndexedDB do aparelho
-const MAX_DRIVE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB no Google Drive do usuário
-
 export type SamUploadResult =
   | {
       ok: true;
@@ -39,13 +36,6 @@ export type SamUploadResult =
 async function uploadToGoogleDriveWithReauth(
   file: File
 ): Promise<SamUploadResult> {
-  if (file.size > MAX_DRIVE_FILE_BYTES) {
-    return {
-      ok: false,
-      error: "Arquivo muito grande (limite de 50 MB por upload no Google Drive).",
-    };
-  }
-
   let token = getValidGoogleDriveToken();
   if (!token) {
     const reauth = await connectGoogleDriveWithPopup();
@@ -158,14 +148,8 @@ export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
   }
 
   // 3. Convidados (sem Google Drive) OU quem escolheu "Somente neste aparelho":
-  //    salva 100% no IndexedDB binário local — NUNCA consome o Firebase Storage!
+  //    salva 100% no IndexedDB binário local (até o máximo livre no aparelho) — NUNCA consome o Firebase Storage!
   if (isGuest || preferredMode === "LOCAL_DEVICE") {
-    if (file.size > MAX_LOCAL_FILE_BYTES) {
-      return {
-        ok: false,
-        error: "Arquivo muito grande para salvar no navegador (limite de 50 MB por arquivo).",
-      };
-    }
     try {
       const saved = await saveLocalMediaBlob(
         file,

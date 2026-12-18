@@ -124,7 +124,10 @@ export async function POST(request: Request) {
     }
     if (file.size > MAX_UPLOAD_BYTES) {
       return NextResponse.json(
-        { error: "Arquivo muito grande (limite de 15 MB por arquivo)." },
+        {
+          error:
+            "Arquivo muito grande para a Nuvem do SAM (limite de 15 MB por arquivo). Para arquivos maiores sem limite, use o Google Drive ou o armazenamento no aparelho em Cofres → Arquivos.",
+        },
         { status: 413 }
       );
     }
@@ -132,7 +135,10 @@ export async function POST(request: Request) {
     const bytes = Buffer.from(await file.arrayBuffer());
     if (bytes.length > MAX_UPLOAD_BYTES) {
       return NextResponse.json(
-        { error: "Arquivo muito grande (limite de 15 MB por arquivo)." },
+        {
+          error:
+            "Arquivo muito grande para a Nuvem do SAM (limite de 15 MB por arquivo). Para arquivos maiores sem limite, use o Google Drive ou o armazenamento no aparelho em Cofres → Arquivos.",
+        },
         { status: 413 }
       );
     }

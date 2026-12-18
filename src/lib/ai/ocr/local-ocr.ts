@@ -26,7 +26,12 @@ type TesseractModule = {
 
 type PdfJsRenderModule = {
   GlobalWorkerOptions?: { workerSrc: string };
-  getDocument: (src: { data: Uint8Array }) => {
+  getDocument: (src: {
+    data?: Uint8Array;
+    url?: string;
+    disableAutoFetch?: boolean;
+    disableStream?: boolean;
+  }) => {
     promise: Promise<{
       numPages: number;
       getPage: (n: number) => Promise<{
@@ -35,6 +40,7 @@ type PdfJsRenderModule = {
           canvasContext: CanvasRenderingContext2D;
           viewport: { width: number; height: number };
         }) => { promise: Promise<void> };
+        cleanup?: () => boolean | void;
       }>;
       destroy?: () => Promise<void> | void;
     }>;
@@ -111,8 +117,12 @@ export async function extractTextFromScannedPdfOffline(
     pdfjs.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_URL;
   }
 
-  const buffer = await file.arrayBuffer();
-  const pdfDoc = await pdfjs.getDocument({ data: new Uint8Array(buffer) }).promise;
+  const tempUrl = URL.createObjectURL(file);
+  const pdfDoc = await pdfjs.getDocument({
+    url: tempUrl,
+    disableAutoFetch: true,
+    disableStream: false,
+  }).promise;
   const totalPages = pdfDoc.numPages;
   const limit = Math.min(totalPages, maxPages);
 
@@ -129,15 +139,23 @@ export async function extractTextFromScannedPdfOffline(
     for (let pageNum = 1; pageNum <= limit; pageNum++) {
       opts?.onProgress?.(pageNum, limit);
       const page = await pdfDoc.getPage(pageNum);
-      const viewport = page.getViewport({ scale: 1.5 });
-      canvas.width = Math.min(2200, Math.round(viewport.width));
-      canvas.height = Math.min(3000, Math.round(viewport.height));
+      try {
+        const viewport = page.getViewport({ scale: 1.5 });
+        canvas.width = Math.min(2200, Math.round(viewport.width));
+        canvas.height = Math.min(3000, Math.round(viewport.height));
 
-      await page.render({ canvasContext: ctx, viewport }).promise;
-      const res = await worker.recognize(canvas);
-      const text = cleanOcrText(res?.data?.text ?? "");
-      if (text.length > 0) {
-        pages.push({ pageNumber: pageNum, text });
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        const res = await worker.recognize(canvas);
+        const text = cleanOcrText(res?.data?.text ?? "");
+        if (text.length > 0) {
+          pages.push({ pageNumber: pageNum, text });
+        }
+      } finally {
+        try {
+          page.cleanup?.();
+        } catch {
+          /* ignora */
+        }
       }
       await new Promise((r) => setTimeout(r, 0));
     }
@@ -148,6 +166,7 @@ export async function extractTextFromScannedPdfOffline(
     } catch {
       /* ignora */
     }
+    URL.revokeObjectURL(tempUrl);
   }
 
   return { totalPages, pages };

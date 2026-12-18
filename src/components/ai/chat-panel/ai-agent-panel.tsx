@@ -359,10 +359,6 @@ export function AiAgentSidePanel({
         file.name.toLowerCase().endsWith(".pdf");
 
       if (isPdf) {
-        if (file.size > 50 * 1024 * 1024) {
-          showToast(`"${file.name}" passa de 50 MB.`);
-          continue;
-        }
         try {
           let lastToastAt = 0;
           const pdfBlockId = `chat_pdf_${simpleHash(`${file.name}:${file.size}`)}`;

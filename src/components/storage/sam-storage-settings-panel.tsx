@@ -324,7 +324,7 @@ export function SamStorageSettingsPanel() {
               </span>
             </div>
             <p className="text-[11px] text-sam-ink-muted mt-0.5 leading-snug">
-              Salva fotos, PDFs e anexos no IndexedDB do aparelho (até 50 MB por arquivo), sem usar nuvem. Não sincroniza entre aparelhos.
+              Salva fotos, PDFs e anexos no IndexedDB do aparelho (até o máximo livre no dispositivo), sem usar nuvem. Não sincroniza entre aparelhos.
             </p>
           </div>
         </div>
@@ -366,7 +366,7 @@ export function SamStorageSettingsPanel() {
                   </span>
                 </div>
                 <p className="text-[11px] text-sam-ink-muted mt-0.5 leading-snug">
-                  Salva na pasta <code>SAM - Arquivos</code> do seu Google Drive pessoal (sem limite de 500 MB e sincronizado entre PC e celular).
+                  Salva na pasta <code>SAM - Arquivos</code> do seu Google Drive pessoal (sem limite de tamanho por arquivo e sincronizado entre PC e celular).
                 </p>
                 {driveConnected && driveEmail && (
                   <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium mt-1">

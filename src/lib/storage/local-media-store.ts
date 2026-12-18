@@ -50,13 +50,36 @@ export function extractLocalMediaId(url: string): string {
 
 /**
  * Salva um arquivo binário (imagem, PDF, áudio, vídeo, anexo) 100% localmente no IndexedDB
- * do dispositivo do usuário — consumo ZERO do Firebase Storage.
+ * do dispositivo do usuário — sem limite artificial (até o máximo que o navegador liberar no aparelho)
+ * e com consumo ZERO do Firebase Storage.
  */
 export async function saveLocalMediaBlob(
   blob: Blob,
   fileName: string,
   mimeType: string
 ): Promise<{ id: string; url: string; sizeBytes: number }> {
+  // Solicita armazenamento persistente (evita limpeza automática de arquivos grandes) e verifica espaço livre
+  if (typeof navigator !== "undefined" && navigator.storage) {
+    void navigator.storage.persist?.().catch(() => {});
+    try {
+      const est = await navigator.storage.estimate?.();
+      if (est && typeof est.quota === "number" && typeof est.usage === "number") {
+        const available = est.quota - est.usage;
+        if (available > 0 && blob.size > available - 8 * 1024 * 1024) {
+          const availMb = Math.max(0, Math.floor(available / (1024 * 1024)));
+          const fileMb = Math.ceil(blob.size / (1024 * 1024));
+          throw new Error(
+            `Espaço livre insuficiente no navegador (arquivo tem ${fileMb} MB, disponível cerca de ${availMb} MB). Libere espaço ou use o Google Drive.`
+          );
+        }
+      }
+    } catch (estErr) {
+      if (estErr instanceof Error && estErr.message.startsWith("Espaço livre insuficiente")) {
+        throw estErr;
+      }
+    }
+  }
+
   const db = await openLocalMediaDb();
   if (!db) {
     throw new Error("Armazenamento local (IndexedDB) indisponível neste navegador.");
@@ -80,8 +103,15 @@ export async function saveLocalMediaBlob(
       resolve();
     };
     tx.onerror = () => {
+      const errName = tx.error?.name || "";
       db.close();
-      reject(new Error("Espaço local insuficiente ou erro ao gravar arquivo."));
+      reject(
+        new Error(
+          errName === "QuotaExceededError"
+            ? "O armazenamento local do navegador atingiu o limite deste aparelho. Libere espaço ou conecte seu Google Drive."
+            : "Espaço local insuficiente ou erro ao gravar arquivo neste aparelho."
+        )
+      );
     };
   });
 

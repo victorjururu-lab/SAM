@@ -63,6 +63,7 @@ type PdfDocHandle = {
     getTextContent: () => Promise<{
       items: PdfTextItem[];
     }>;
+    cleanup?: () => boolean | void;
   }>;
   getOutline?: () => Promise<PdfOutlineItem[] | null>;
   getDestination?: (dest: string) => Promise<unknown[] | null>;
@@ -72,7 +73,13 @@ type PdfDocHandle = {
 
 type PdfJsModule = {
   GlobalWorkerOptions: { workerSrc: string };
-  getDocument: (src: { data: Uint8Array; useWorkerFetch?: boolean }) => {
+  getDocument: (src: {
+    data?: Uint8Array;
+    url?: string;
+    useWorkerFetch?: boolean;
+    disableAutoFetch?: boolean;
+    disableStream?: boolean;
+  }) => {
     promise: Promise<PdfDocHandle>;
   };
 };
@@ -407,51 +414,81 @@ function splitPageIntoChunks(
 }
 
 /**
- * Extrai o texto de todas as páginas de um PDF localmente no navegador (suporta livros de 300–500+ páginas).
+ * Extrai o texto de todas as páginas de um PDF localmente no navegador sem limite artificial de tamanho:
+ * - Para `File`/`Blob`, abre por `ObjectURL` em streaming (evita duplicar 200 MB+ na RAM).
+ * - Libera cada página da memória (`page.cleanup()`) imediatamente após ler o texto.
  */
 export async function extractPdfPagesText(
-  input: File | ArrayBuffer,
+  input: File | Blob | ArrayBuffer,
   onProgress?: (currentPage: number, totalPages: number) => void
 ): Promise<{
   totalPages: number;
   pages: Array<{ pageNumber: number; text: string; sectionPath?: string | null }>;
 }> {
   const pdfjs = await loadPdfJs();
-  const buffer = input instanceof File ? await input.arrayBuffer() : input;
-  const loadingTask = pdfjs.getDocument({
-    data: new Uint8Array(buffer),
-  });
-  const pdfDoc = await loadingTask.promise;
-  const totalPages = pdfDoc.numPages;
+  let tempObjectUrl: string | null = null;
+  let loadingTask: { promise: Promise<PdfDocHandle> };
+
+  if (input instanceof Blob && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+    tempObjectUrl = URL.createObjectURL(input);
+    loadingTask = pdfjs.getDocument({
+      url: tempObjectUrl,
+      disableAutoFetch: true,
+      disableStream: false,
+    });
+  } else {
+    const buffer = input instanceof Blob ? await input.arrayBuffer() : input;
+    loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(buffer),
+    });
+  }
+
+  let pdfDoc: PdfDocHandle | null = null;
+  let totalPages = 0;
   const rawPages: Array<{ pageNumber: number; text: string }> = [];
   let outlineSections: Array<{ startPage: number; sectionPath: string }> = [];
 
   try {
+    pdfDoc = await loadingTask.promise;
+    totalPages = pdfDoc.numPages;
     outlineSections = await extractPdfOutlineSections(pdfDoc);
 
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
-      const viewport = page.getViewport?.({ scale: 1 });
-      const textContent = await page.getTextContent();
-      const text = assemblePageText(
-        textContent.items ?? [],
-        viewport?.width ?? 612,
-        viewport?.height ?? 792
-      );
-      if (text.length > 0) {
-        rawPages.push({ pageNumber: pageNum, text });
+      try {
+        const viewport = page.getViewport?.({ scale: 1 });
+        const textContent = await page.getTextContent();
+        const text = assemblePageText(
+          textContent.items ?? [],
+          viewport?.width ?? 612,
+          viewport?.height ?? 792
+        );
+        if (text.length > 0) {
+          rawPages.push({ pageNumber: pageNum, text });
+        }
+      } finally {
+        // Libera imediatamente imagens/fontes da página da memória RAM
+        try {
+          page.cleanup?.();
+        } catch {
+          /* ignora */
+        }
       }
+
       if (pageNum === 1 || pageNum % 10 === 0 || pageNum === totalPages) {
         onProgress?.(pageNum, totalPages);
-        // Cede controle ao navegador para nunca travar a interface em livros grandes
+        // Cede controle ao navegador para nunca travar a interface em livros gigantes
         await new Promise((r) => setTimeout(r, 0));
       }
     }
   } finally {
     try {
-      await pdfDoc.destroy?.();
+      await pdfDoc?.destroy?.();
     } catch {
       /* ignora */
+    }
+    if (tempObjectUrl) {
+      URL.revokeObjectURL(tempObjectUrl);
     }
   }
 
@@ -583,7 +620,7 @@ export async function indexExtractedPdfPagesForAi(params: {
  * tornando todas as páginas pesquisáveis tanto pela IA na nuvem quanto pela IA local.
  */
 export async function indexPdfFileForAi(params: {
-  file: File | ArrayBuffer;
+  file: File | Blob | ArrayBuffer;
   workspaceId: string;
   pageId: string;
   blockId: string;
@@ -607,14 +644,14 @@ export async function indexPdfFromUrlForAi(params: {
   onProgress?: (currentPage: number, totalPages: number) => void;
 }): Promise<PdfIndexMeta> {
   const { url, ...rest } = params;
-  let buffer: ArrayBuffer;
+  let source: Blob | ArrayBuffer;
 
   if (isLocalMediaUrl(url)) {
     const rec = await getLocalMediaRecord(url);
     if (!rec?.blob) {
       throw new Error("Arquivo PDF local não encontrado neste aparelho.");
     }
-    buffer = await rec.blob.arrayBuffer();
+    source = rec.blob;
   } else {
     const res = await fetch(url);
     if (!res.ok) {
@@ -622,10 +659,10 @@ export async function indexPdfFromUrlForAi(params: {
         "Não foi possível baixar o PDF para leitura (verifique se o link permite acesso direto)."
       );
     }
-    buffer = await res.arrayBuffer();
+    source = await res.blob();
   }
 
-  return indexPdfFileForAi({ ...rest, file: buffer });
+  return indexPdfFileForAi({ ...rest, file: source });
 }
 
 export async function getIndexedPdfDocsForWorkspace(
