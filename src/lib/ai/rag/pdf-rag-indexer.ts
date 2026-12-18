@@ -472,29 +472,27 @@ function notifyPdfIndexUpdated(blockId: string) {
 }
 
 /**
- * Indexa um PDF completo página por página no IndexedDB dedicado do SAM (`sam_pdf_rag_index_v1`),
- * tornando todas as páginas pesquisáveis tanto pela IA na nuvem quanto pela IA local.
+ * Salva páginas já extraídas (por pdf.js ou por OCR local) no IndexedDB `sam_pdf_rag_index_v1`.
  */
-export async function indexPdfFileForAi(params: {
-  file: File | ArrayBuffer;
+export async function indexExtractedPdfPagesForAi(params: {
   workspaceId: string;
   pageId: string;
   blockId: string;
   ancestryPath?: string;
   fileName: string;
-  onProgress?: (currentPage: number, totalPages: number) => void;
+  totalPages: number;
+  pages: Array<{ pageNumber: number; text: string; sectionPath?: string | null }>;
 }): Promise<PdfIndexMeta> {
   const {
-    file,
     workspaceId,
     pageId,
     blockId,
     ancestryPath = "/",
     fileName,
-    onProgress,
+    totalPages,
+    pages,
   } = params;
 
-  const { totalPages, pages } = await extractPdfPagesText(file, onProgress);
   const now = new Date().toISOString();
   const chunks: RagChunkLite[] = [];
 
@@ -578,6 +576,24 @@ export async function indexPdfFileForAi(params: {
     chunkCount: chunks.length,
     indexedAt: now,
   };
+}
+
+/**
+ * Indexa um PDF completo página por página no IndexedDB dedicado do SAM (`sam_pdf_rag_index_v1`),
+ * tornando todas as páginas pesquisáveis tanto pela IA na nuvem quanto pela IA local.
+ */
+export async function indexPdfFileForAi(params: {
+  file: File | ArrayBuffer;
+  workspaceId: string;
+  pageId: string;
+  blockId: string;
+  ancestryPath?: string;
+  fileName: string;
+  onProgress?: (currentPage: number, totalPages: number) => void;
+}): Promise<PdfIndexMeta> {
+  const { file, onProgress, ...rest } = params;
+  const { totalPages, pages } = await extractPdfPagesText(file, onProgress);
+  return indexExtractedPdfPagesForAi({ ...rest, totalPages, pages });
 }
 
 /** Carrega um PDF a partir de URL (`sam-local-media://`, Firebase Storage ou local) e o indexa para a IA */

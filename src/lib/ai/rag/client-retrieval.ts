@@ -3,6 +3,7 @@
 import type { SamAiCitationItem, SamAiConfidence, SamPage } from "@/types/workspace";
 import {
   buildCanvasSearchChunks,
+  buildDatabaseSearchChunks,
   buildSmartContextForLlm,
   getPageMarkdown,
   type SamAiHistoryTurn,
@@ -129,8 +130,132 @@ function localSentenceRerank(
 }
 
 /**
+ * Expansão por Grafo (1 salto via [[Wikilinks]]):
+ * Quando uma nota principal encontrada aponta para outra nota conectada cujo título ou conteúdo
+ * complementa a pergunta, traz automaticamente o trecho relevante dessa nota conectada.
+ */
+function expandHitsWithWikilinks(params: {
+  hits: RetrievalHit[];
+  payload: SamAiPayload;
+  analysis: RetrievalResult["analysis"];
+  maxExtra?: number;
+}): { extraHits: RetrievalHit[]; followedTitles: string[] } {
+  const { hits, payload, analysis, maxExtra = 2 } = params;
+  if (hits.length === 0) return { extraHits: [], followedTitles: [] };
+
+  const activeById = new Map<string, SamPage>();
+  const activeByTitle = new Map<string, SamPage>();
+  for (const p of payload.pages) {
+    if (p.isInTrash || p.kind === "FOLDER") continue;
+    activeById.set(p.id, p);
+    const normTitle = normalizeText(p.title);
+    if (normTitle) activeByTitle.set(normTitle, p);
+    for (const al of p.aliases ?? []) {
+      const na = normalizeText(al);
+      if (na && !activeByTitle.has(na)) activeByTitle.set(na, p);
+    }
+  }
+
+  const alreadyIncludedPageIds = new Set(hits.map((h) => h.page.id));
+  const queryStems = new Set([
+    ...analysis.coreStems,
+    ...analysis.synonymStems,
+    ...analysis.extraStems,
+  ]);
+
+  const seedPages = hits.slice(0, 2);
+  const candidates: Array<{ linkedPage: SamPage; sourceTitle: string; relevance: number }> = [];
+  const seenLinkedIds = new Set<string>();
+
+  for (const seed of seedPages) {
+    const linkedPageIds: string[] = [];
+
+    // 1) [[Wikilinks]] nos blocos da nota
+    for (const blk of payload.blocks) {
+      if (blk.pageId !== seed.page.id || !blk.linkTargets?.length) continue;
+      for (const target of blk.linkTargets) {
+        const byId = activeById.get(target);
+        const byName = activeByTitle.get(normalizeText(target));
+        const resolved = byId ?? byName;
+        if (resolved) linkedPageIds.push(resolved.id);
+      }
+    }
+
+    // 2) Cartões vinculados em Quadros Brancos (Canvas)
+    const board = payload.canvases?.[seed.page.id];
+    if (board?.nodes?.length) {
+      for (const n of board.nodes) {
+        if (n.linkedPageId && activeById.has(n.linkedPageId)) {
+          linkedPageIds.push(n.linkedPageId);
+        }
+      }
+    }
+
+    for (const lid of linkedPageIds) {
+      if (alreadyIncludedPageIds.has(lid) || seenLinkedIds.has(lid)) continue;
+      seenLinkedIds.add(lid);
+      const linkedPage = activeById.get(lid);
+      if (!linkedPage) continue;
+
+      const md = getPageMarkdown(payload, linkedPage.id, 650).trim();
+      if (!md) continue;
+
+      const linkedStems = stemTokens(`${linkedPage.title} ${md}`);
+      let overlap = 0;
+      for (const st of linkedStems) {
+        if (queryStems.has(st)) overlap++;
+      }
+
+      // Inclui se compartilha termos com a pergunta OU se o título está citado na pergunta
+      const titleInQuery = analysis.mentionedPageIds.includes(linkedPage.id);
+      if (overlap > 0 || titleInQuery) {
+        candidates.push({
+          linkedPage,
+          sourceTitle: seed.page.title,
+          relevance: overlap + (titleInQuery ? 4 : 0),
+        });
+      }
+    }
+  }
+
+  candidates.sort((a, b) => b.relevance - a.relevance);
+  const picked = candidates.slice(0, maxExtra);
+  const extraHits: RetrievalHit[] = [];
+  const followedTitles: string[] = [];
+
+  for (const item of picked) {
+    const md = getPageMarkdown(payload, item.linkedPage.id, 700).trim();
+    if (!md) continue;
+    followedTitles.push(item.linkedPage.title);
+    extraHits.push({
+      chunk: {
+        id: `graph_hop_${item.linkedPage.id}`,
+        workspaceId: payload.vaultId,
+        pageId: item.linkedPage.id,
+        blockId: null,
+        databaseId: item.linkedPage.parentDatabaseId ?? null,
+        ancestryPath: item.linkedPage.ancestryPath,
+        headingBreadcrumb: `Via [[${item.sourceTitle}]] › ${item.linkedPage.title}`,
+        content: md,
+        contentHash: `${item.linkedPage.id}:${md.length}`,
+        updatedAt: item.linkedPage.updatedAt,
+      },
+      page: item.linkedPage,
+      score: Math.max(0.02, (hits[hits.length - 1]?.score ?? 0.03) * 0.85),
+      bm25: 0,
+      semantic: 0,
+      coverage: 0.25,
+      matchedTerms: [],
+      contextText: md.slice(0, 420),
+    });
+  }
+
+  return { extraHits, followedTitles };
+}
+
+/**
  * Busca híbrida 100% no navegador (versão síncrona) cobrindo
- * notas de texto, coleções e todos os Quadros Brancos (Canvas).
+ * notas de texto, propriedades de coleções, conexões [[wikilinks]] e todos os Quadros Brancos (Canvas).
  */
 export function runClientPrecisionRetrieval(params: {
   question: string;
@@ -151,10 +276,12 @@ export function runClientPrecisionRetrieval(params: {
   }
 
   const canvasChunks = buildCanvasSearchChunks(payload);
-  const allSearchChunks =
-    canvasChunks.length > 0
-      ? [...payload.ragChunks, ...canvasChunks]
-      : payload.ragChunks;
+  const dbChunks = buildDatabaseSearchChunks(payload);
+  const allSearchChunks = [
+    ...payload.ragChunks,
+    ...canvasChunks,
+    ...dbChunks,
+  ];
 
   const stage1 = retrieveRelevant({
     query: standaloneQuestion,
@@ -182,7 +309,20 @@ export function runClientPrecisionRetrieval(params: {
     };
   }
 
-  const finalHits = localSentenceRerank(stage1.hits, stage1.analysis, topK);
+  const rankedHits = localSentenceRerank(stage1.hits, stage1.analysis, topK);
+  const graphExp = expandHitsWithWikilinks({
+    hits: rankedHits,
+    payload,
+    analysis: stage1.analysis,
+    maxExtra: 2,
+  });
+  const finalHits = [...rankedHits, ...graphExp.extraHits].slice(0, topK + 1);
+  if (graphExp.followedTitles.length > 0) {
+    reasoningSteps.push(
+      `Segui conexões [[wikilinks]] até: ${graphExp.followedTitles.map((t) => `"${t}"`).join(", ")}.`
+    );
+  }
+
   const citations = hitsToCitations(finalHits, Math.min(topK, 5));
   if (citations.length > 0) {
     const uniqueTitles = [...new Set(citations.map((c) => `"${c.pageTitle}"`))].slice(0, 4);
@@ -217,10 +357,12 @@ export async function runClientPrecisionRetrievalAsync(params: {
   }
 
   const canvasChunks = buildCanvasSearchChunks(payload);
-  const allSearchChunks =
-    canvasChunks.length > 0
-      ? [...payload.ragChunks, ...canvasChunks]
-      : payload.ragChunks;
+  const dbChunks = buildDatabaseSearchChunks(payload);
+  const allSearchChunks = [
+    ...payload.ragChunks,
+    ...canvasChunks,
+    ...dbChunks,
+  ];
 
   const pageMap = new Map<string, SamPage>();
   for (const p of payload.pages) {
@@ -512,4 +654,69 @@ export function buildSurgicalContextForLocalLlm(params: {
     maxTotalChars,
     maxPerPageChars: maxPerChunkChars,
   });
+}
+
+/**
+ * Sintetizador Extrativo Inteligente (0 GPU, <15 ms):
+ * Para aparelhos sem WebGPU (ex.: iPhones/navegadores antigos) ou quando a IA Local ainda não foi baixada,
+ * organiza os trechos exatos mais relevantes de notas, coleções e páginas de PDF com formatação clara.
+ */
+export function buildSmartExtractiveAnswer(params: {
+  question: string;
+  retrieval: ClientRetrievalOutput;
+  isGuest: boolean;
+  hasWebGpu: boolean;
+}): string {
+  const { question, retrieval, isGuest, hasWebGpu } = params;
+  if (retrieval.hits.length === 0) {
+    return isGuest
+      ? `Não encontrei nada sobre isso nas suas notas ou PDFs locais.\n\n_Dica: ${
+          hasWebGpu
+            ? "ative a **IA Offline no aparelho** nas configurações (⚙️) para respostas conversacionais completas, ou clique em **Entrar com Google** para liberar a nuvem gratuita."
+            : "neste aparelho sem WebGPU, a busca extrativa funciona 100% offline. Para respostas geradas por IA, clique em **Entrar com Google** na barra lateral."
+        }_`
+      : `Não encontrei nada diretamente relacionado nas suas notas ou PDFs.`;
+  }
+
+  const coreStems = new Set([
+    ...retrieval.analysis.coreStems,
+    ...stemTokens(question),
+  ]);
+  const synStems = new Set([
+    ...retrieval.analysis.synonymStems,
+    ...retrieval.analysis.extraStems,
+  ]);
+
+  const sections: string[] = [];
+  const seenSources = new Set<string>();
+
+  for (const hit of retrieval.hits.slice(0, 4)) {
+    const isPdf = hit.chunk.id.startsWith("pdf_chunk_");
+    const sourceLabel = isPdf
+      ? `📄 **${hit.chunk.headingBreadcrumb}**`
+      : `📝 **${hit.page.title}**${
+          hit.chunk.headingBreadcrumb && hit.chunk.headingBreadcrumb !== hit.page.title
+            ? ` _(${hit.chunk.headingBreadcrumb})_`
+            : ""
+        }`;
+    const excerpt = compressChunkAroundKeySentences({
+      content: hit.chunk.content,
+      coreStems: new Set([...coreStems, ...(hit.matchedTerms ?? [])]),
+      synStems,
+      questionType: retrieval.analysis.questionType,
+      maxChars: 360,
+    });
+    const dedup = `${sourceLabel}:${excerpt.slice(0, 60)}`;
+    if (seenSources.has(dedup)) continue;
+    seenSources.add(dedup);
+    sections.push(`${sourceLabel}\n> ${excerpt.replace(/\n+/g, "\n> ")}`);
+  }
+
+  const footer = !hasWebGpu
+    ? "_Respondido via **Síntese Extrativa Instantânea** (este navegador não possui WebGPU para modelos locais)._"
+    : isGuest
+      ? "_Respondido via **Síntese Extrativa Instantânea**. Ative a **IA Offline** no cartão acima (ou em ⚙️) para respostas geradas por IA._"
+      : "_Respondido via **Síntese Extrativa Instantânea** (0 GPU)._";
+
+  return `Encontrei estes trechos diretos para sua pergunta:\n\n${sections.join("\n\n")}\n\n${footer}`;
 }

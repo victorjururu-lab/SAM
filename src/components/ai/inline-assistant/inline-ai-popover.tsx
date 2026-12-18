@@ -18,6 +18,9 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { retrieveRelevant } from "@/lib/ai/rag/retrieval";
 import { samFetch } from "@/lib/firebase/client";
+import { useSamAuth } from "@/components/auth/sam-auth-gate";
+import { samBrowserLlm, useBrowserLlmState } from "@/lib/ai/browser-llm";
+import { splitSentences } from "@/lib/ai/rag/text-analysis";
 
 interface InlineAiPopoverProps {
   pageId: string;
@@ -34,9 +37,12 @@ export function InlineAiPopover({
   onClose,
 }: InlineAiPopoverProps) {
   const { pages, blocks, ragChunks } = useWorkspaceStore();
+  const { isGuest } = useSamAuth();
+  const browserLlm = useBrowserLlmState();
   const [customPrompt, setCustomPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [preview, setPreview] = useState<string | null>(null);
+  const [usedEngine, setUsedEngine] = useState<"local" | "cloud" | null>(null);
   const [isTodoOutput, setIsTodoOutput] = useState(false);
 
   const page = pages.find((p) => p.id === pageId);
@@ -47,6 +53,94 @@ export function InlineAiPopover({
     .join("\n");
 
   const contextText = selectedText?.trim() ? selectedText : fullPageText;
+
+  const buildLocalInlinePrompt = (
+    action: string,
+    opts?: { tone?: string; targetLanguage?: string },
+    ragContext?: string
+  ): { system: string; user: string } => {
+    const snippet = contextText.slice(0, browserLlm.isMobile ? 1600 : 3200);
+    const system =
+      "Você é o assistente de escrita do SAM. Responda em português do Brasil, de forma limpa e direta, devolvendo apenas o texto pronto para colar na nota (sem introduções como 'Aqui está').";
+
+    switch (action) {
+      case "SUMMARIZE_PAGE":
+        return {
+          system,
+          user: `Resuma o texto abaixo em tópicos claros e objetivos:\n\n${snippet}`,
+        };
+      case "EXTRACT_TODOS":
+        return {
+          system,
+          user: `Extraia uma lista enxuta de tarefas práticas (1 tarefa por linha, começando com "- ") a partir do texto:\n\n${snippet}`,
+        };
+      case "FIX_GRAMMAR":
+        return {
+          system,
+          user: `Corrija erros de ortografia, pontuação e clareza mantendo o sentido original:\n\n${snippet}`,
+        };
+      case "REWRITE_TONE":
+        return {
+          system,
+          user: `Reescreva o texto com tom ${opts?.tone || "mais claro e profissional"}:\n\n${snippet}`,
+        };
+      case "TRANSLATE":
+        return {
+          system,
+          user: `Traduza o texto abaixo para ${opts?.targetLanguage || "inglês"} preservando o sentido:\n\n${snippet}`,
+        };
+      case "CONTINUE_WRITING":
+        return {
+          system,
+          user: `Continue escrevendo de forma natural e coerente a partir do final deste texto:\n\n${snippet}`,
+        };
+      case "EXPLAIN_SIMPLE":
+        return {
+          system,
+          user: `Explique o conteúdo abaixo em linguagem bem simples e fácil de entender:\n\n${snippet}`,
+        };
+      case "FLASHCARDS":
+        return {
+          system,
+          user: `Crie de 4 a 6 cartões de estudo (formato "P: ... / R: ...") com base neste conteúdo:\n\n${snippet}`,
+        };
+      case "ORGANIZE_NOTES":
+        return {
+          system,
+          user: `Organize o texto abaixo com subtítulos claros e tópicos limpos:\n\n${snippet}`,
+        };
+      default:
+        return {
+          system,
+          user: `${customPrompt.trim() || "Melhore este texto."}${
+            ragContext ? `\n\nNotas relacionadas:\n${ragContext.slice(0, 1200)}` : ""
+          }\n\nTexto da nota (${page?.title || "Nota"}):\n${snippet}`,
+        };
+    }
+  };
+
+  const buildDeterministicInlineFallback = (action: string): string => {
+    const sents = splitSentences(contextText).filter((s) => s.trim().length > 10);
+    if (sents.length === 0) {
+      return "Escreva um pouco mais na nota para gerar sugestões offline.";
+    }
+    if (action === "EXTRACT_TODOS") {
+      return sents
+        .slice(0, 6)
+        .map((s) => `- ${s.replace(/^[-•*]\s*/, "")}`)
+        .join("\n");
+    }
+    if (action === "FLASHCARDS") {
+      return sents
+        .slice(0, 5)
+        .map((s, i) => `**Cartão ${i + 1}**\n- P: Qual é o ponto-chave sobre "${page?.title || "este tema"}"?\n- R: ${s}`)
+        .join("\n\n");
+    }
+    return `**Resumo rápido (${page?.title || "Nota"}):**\n${sents
+      .slice(0, 5)
+      .map((s) => `- ${s}`)
+      .join("\n")}`;
+  };
 
   const runAction = async (
     action:
@@ -63,6 +157,7 @@ export function InlineAiPopover({
     opts?: { tone?: string; targetLanguage?: string }
   ) => {
     setLoading(true);
+    setPreview(null);
     setIsTodoOutput(action === "EXTRACT_TODOS");
 
     let ragContext = "";
@@ -79,7 +174,38 @@ export function InlineAiPopover({
         .join("\n");
     }
 
+    const preferLocal =
+      isGuest ||
+      (typeof navigator !== "undefined" && !navigator.onLine) ||
+      (browserLlm.prefs.preferLocalEngine && samBrowserLlm.canRunLocallyNow());
+
+    if (preferLocal) {
+      setUsedEngine("local");
+      if (samBrowserLlm.canRunLocallyNow()) {
+        try {
+          const prompt = buildLocalInlinePrompt(action, opts, ragContext);
+          const result = await samBrowserLlm.generateDirectText({
+            systemPrompt: prompt.system,
+            userPrompt: prompt.user,
+            temperature: action === "FIX_GRAMMAR" || action === "EXTRACT_TODOS" ? 0.12 : 0.28,
+            onToken: (partial) => setPreview(partial),
+          });
+          setPreview(result || buildDeterministicInlineFallback(action));
+          setLoading(false);
+          return;
+        } catch {
+          // Fallback local extrativo caso GPU falhe
+        }
+      }
+      if (isGuest || (typeof navigator !== "undefined" && !navigator.onLine)) {
+        setPreview(buildDeterministicInlineFallback(action));
+        setLoading(false);
+        return;
+      }
+    }
+
     try {
+      setUsedEngine("cloud");
       const res = await samFetch("/api/ai/inline", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -93,10 +219,27 @@ export function InlineAiPopover({
           ragContext,
         }),
       });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { output?: string };
       setPreview(data.output ?? "Sem resposta gerada.");
     } catch {
-      setPreview("Não foi possível concluir a geração agora.");
+      // Se a nuvem falhar e houver IA Local pronta, tenta localmente automaticamente!
+      if (samBrowserLlm.canRunLocallyNow()) {
+        try {
+          setUsedEngine("local");
+          const prompt = buildLocalInlinePrompt(action, opts, ragContext);
+          const result = await samBrowserLlm.generateDirectText({
+            systemPrompt: prompt.system,
+            userPrompt: prompt.user,
+            onToken: (partial) => setPreview(partial),
+          });
+          setPreview(result || buildDeterministicInlineFallback(action));
+          return;
+        } catch {
+          // cai no fallback determinístico abaixo
+        }
+      }
+      setPreview(buildDeterministicInlineFallback(action));
     } finally {
       setLoading(false);
     }
@@ -111,6 +254,11 @@ export function InlineAiPopover({
           <span className="font-normal text-sam-ink-muted">
             {selectedText ? "(texto selecionado)" : "(usando esta nota)"}
           </span>
+          {usedEngine && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted font-normal">
+              {usedEngine === "local" ? "IA Local" : "Nuvem"}
+            </span>
+          )}
         </span>
         <button
           type="button"

@@ -11,9 +11,11 @@ import {
   ChevronUp,
   Cloud,
   Copy,
+  CornerDownLeft,
   Cpu,
   Download,
   Eye,
+  FilePlus2,
   FileText,
   GraduationCap,
   History,
@@ -57,12 +59,23 @@ import {
   type SamAiBlockLite,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
-import { runClientPrecisionRetrievalAsync } from "@/lib/ai/rag/client-retrieval";
 import {
+  buildSmartExtractiveAnswer,
+  runClientPrecisionRetrievalAsync,
+} from "@/lib/ai/rag/client-retrieval";
+import {
+  indexExtractedPdfPagesForAi,
   indexPdfFileForAi,
   selectRelevantPdfChunksForQuestion,
 } from "@/lib/ai/rag/pdf-rag-indexer";
-import { tryClientInstantResponse } from "@/lib/ai/agent/client-instant-actions";
+import {
+  extractTextFromImageOffline,
+  extractTextFromScannedPdfOffline,
+} from "@/lib/ai/ocr/local-ocr";
+import {
+  buildHybridLocalProposal,
+  tryClientInstantResponse,
+} from "@/lib/ai/agent/client-instant-actions";
 import {
   BROWSER_LLM_TIERS,
   samBrowserLlm,
@@ -72,7 +85,10 @@ import {
 import { cn, generateId, simpleHash } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
 import { useSamAuth } from "@/components/auth/sam-auth-gate";
-import { loadGuestAiPreferences } from "@/lib/storage/guest-storage";
+import {
+  loadGuestAiPreferences,
+  saveGuestAiPreferences,
+} from "@/lib/storage/guest-storage";
 import { AiMarkdown } from "@/components/ai/chat-panel/ai-markdown";
 import { SamLogo } from "@/components/brand/sam-logo";
 import { useAppearanceStore } from "@/stores/appearance-store";
@@ -178,6 +194,8 @@ export function AiAgentSidePanel({
     rejectAiToolProposal,
     setAiMessageFeedback,
     openPageInTab,
+    createPage,
+    addBlock,
     showToast,
   } = useWorkspaceStore();
 
@@ -329,6 +347,12 @@ export function AiAgentSidePanel({
   const handleAttachFiles = async (files: FileList | null) => {
     if (!files) return;
     const added: SamAiAttachment[] = [];
+    const preferOfflineOcr =
+      isGuest ||
+      !aiConfig.configured ||
+      browserLlm.prefs.preferLocalEngine ||
+      (typeof navigator !== "undefined" && !navigator.onLine);
+
     for (const file of Array.from(files).slice(0, 3)) {
       const isPdf =
         file.type === "application/pdf" ||
@@ -341,12 +365,13 @@ export function AiAgentSidePanel({
         }
         try {
           let lastToastAt = 0;
+          const pdfBlockId = `chat_pdf_${simpleHash(`${file.name}:${file.size}`)}`;
           showToast(`Indexando PDF "${file.name}" para a IA...`);
           const indexed = await indexPdfFileForAi({
             file,
             workspaceId: activeVaultId,
             pageId: "__chat_attachment__",
-            blockId: `chat_pdf_${simpleHash(`${file.name}:${file.size}`)}`,
+            blockId: pdfBlockId,
             ancestryPath: "/",
             fileName: file.name,
             onProgress: (cur, total) => {
@@ -367,8 +392,37 @@ export function AiAgentSidePanel({
               mimeType: "application/pdf",
               text: `[PDF "${file.name}" indexado com ${indexed.totalPages} páginas (${indexed.pagesWithText} com texto). Os trechos exatos mais relevantes são carregados automaticamente a cada pergunta.]`,
             });
-          } else if (file.size <= 6 * 1024 * 1024) {
-            // PDF escaneado como imagem (sem camada de texto): envia base64 para IA multimodal na nuvem
+          } else if (preferOfflineOcr || file.size > 6 * 1024 * 1024) {
+            // PDF escaneado como imagem: roda OCR offline no navegador (Tesseract.js PT+EN)!
+            showToast(`"${file.name}" é escaneado — iniciando OCR offline no aparelho...`);
+            const ocrRes = await extractTextFromScannedPdfOffline(file, {
+              maxPages: 10,
+              onProgress: (cur, lim) =>
+                showToast(`OCR offline em "${file.name}" (pág. ${cur}/${lim})...`),
+            });
+            if (ocrRes.pages.length > 0) {
+              await indexExtractedPdfPagesForAi({
+                workspaceId: activeVaultId,
+                pageId: "__chat_attachment__",
+                blockId: pdfBlockId,
+                ancestryPath: "/",
+                fileName: file.name,
+                totalPages: ocrRes.totalPages,
+                pages: ocrRes.pages,
+              });
+              showToast(
+                `OCR concluído em "${file.name}" (${ocrRes.pages.length} págs. lidas offline)!`
+              );
+              added.push({
+                name: file.name,
+                mimeType: "application/pdf",
+                text: `[PDF escaneado "${file.name}" lido via OCR offline (${ocrRes.pages.length}/${ocrRes.totalPages} páginas indexadas).]`,
+              });
+            } else {
+              showToast(`Não encontrei texto legível em "${file.name}".`);
+            }
+          } else {
+            // Logado na nuvem com PDF escaneado <= 6 MB: envia base64 para IA multimodal
             const dataUrl = await new Promise<string>((resolve) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result ?? ""));
@@ -377,13 +431,9 @@ export function AiAgentSidePanel({
             const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
             showToast(`"${file.name}" parece escaneado — será lido por visão na nuvem.`);
             added.push({ name: file.name, mimeType: "application/pdf", dataBase64: base64 });
-          } else {
-            showToast(
-              `"${file.name}" parece conter apenas imagens escaneadas (sem texto selecionável) e passa de 6 MB.`
-            );
           }
         } catch {
-          if (file.size <= 6 * 1024 * 1024) {
+          if (!isGuest && file.size <= 6 * 1024 * 1024) {
             const dataUrl = await new Promise<string>((resolve) => {
               const reader = new FileReader();
               reader.onload = () => resolve(String(reader.result ?? ""));
@@ -403,13 +453,40 @@ export function AiAgentSidePanel({
         continue;
       }
       if (file.type.startsWith("image/")) {
-        const dataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ""));
-          reader.readAsDataURL(file);
-        });
-        const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
-        added.push({ name: file.name, mimeType: file.type, dataBase64: base64 });
+        if (preferOfflineOcr) {
+          // OCR 100% offline no navegador para fotos de caderno, lousa, recibos e livros!
+          try {
+            let lastOcrToast = 0;
+            showToast(`Lendo texto da imagem "${file.name}" offline...`);
+            const ocrText = await extractTextFromImageOffline(file, (pct) => {
+              const nowMs = Date.now();
+              if (nowMs - lastOcrToast > 1100 || pct >= 100) {
+                lastOcrToast = nowMs;
+                showToast(`OCR offline em "${file.name}" (${pct}%)...`);
+              }
+            });
+            if (ocrText.trim()) {
+              showToast(`Texto extraído de "${file.name}" com sucesso!`);
+              added.push({
+                name: `${file.name} (OCR)`,
+                mimeType: "text/plain",
+                text: ocrText.slice(0, 12000),
+              });
+            } else {
+              showToast(`Não encontrei texto legível na imagem "${file.name}".`);
+            }
+          } catch {
+            showToast(`Não foi possível ler o texto de "${file.name}" offline.`);
+          }
+        } else {
+          const dataUrl = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result ?? ""));
+            reader.readAsDataURL(file);
+          });
+          const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+          added.push({ name: file.name, mimeType: file.type, dataBase64: base64 });
+        }
       } else {
         const text = await file.text();
         added.push({ name: file.name, mimeType: file.type || "text/plain", text: text.slice(0, 15000) });
@@ -470,11 +547,57 @@ export function AiAgentSidePanel({
     });
   };
 
+  const saveAnswerAsNewNote = (content: string, fallbackTitle?: string) => {
+    const clean = content.trim();
+    if (!clean) return;
+    const headingLine = clean
+      .split("\n")
+      .map((l) => l.replace(/^[#>*\-\s]+/, "").replace(/\*\*/g, "").trim())
+      .find((l) => l.length >= 4 && l.length <= 65);
+    const title =
+      fallbackTitle?.slice(0, 60) ||
+      headingLine ||
+      `Nota do SAM · ${new Date().toLocaleDateString("pt-BR")}`;
+
+    const created = createPage({ title, tags: ["sam-ia"], navigate: true });
+    const paragraphs = clean
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    let cursorId: string | null = null;
+    for (const para of paragraphs) {
+      const blk = addBlock(created.id, cursorId, "PARAGRAPH", {}, null, para);
+      cursorId = blk.id;
+    }
+    showToast(`Salvo na nova nota "${created.title}"!`);
+  };
+
+  const appendAnswerToActiveNote = (content: string) => {
+    const clean = content.trim();
+    if (!clean || !currentPage || currentPage.kind === "FOLDER" || currentPage.isLocked) {
+      return;
+    }
+    const pageBlks = blocks
+      .filter((b) => b.pageId === currentPage.id && !b.parentBlockId)
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    let cursorId: string | null = pageBlks[pageBlks.length - 1]?.id ?? null;
+    const paragraphs = clean
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    for (const para of paragraphs) {
+      const blk = addBlock(currentPage.id, cursorId, "PARAGRAPH", {}, null, para);
+      cursorId = blk.id;
+    }
+    showToast(`Inserido em "${currentPage.title}"!`);
+  };
+
   const sendQuestion = async (
     questionText: string,
     opts?: {
       mode?: "CHAT" | "MEETING_SUMMARY" | "DAILY_BRIEFING" | "WEEKLY_REVIEW" | "VAULT_CLEANUP";
       extraAttachments?: SamAiAttachment[];
+      forceEngine?: "cloud" | "local";
     }
   ) => {
     const trimmed = questionText.trim();
@@ -606,10 +729,15 @@ export function AiAgentSidePanel({
         mode: opts?.mode ?? "CHAT",
       };
 
+      const isOfflineNow =
+        typeof navigator !== "undefined" && !navigator.onLine;
       const useCloudLlm =
         !isGuest &&
+        !isOfflineNow &&
         aiConfig.configured &&
-        (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu);
+        (opts?.forceEngine === "cloud" ||
+          (opts?.forceEngine !== "local" &&
+            (!browserLlm.prefs.preferLocalEngine || !browserLlm.hasWebGpu)));
       const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
       const localTier = browserLlm.loadedTier ?? browserLlm.prefs.selectedTier;
 
@@ -633,7 +761,7 @@ export function AiAgentSidePanel({
           id: generateId("msg"),
           role: "assistant",
           content:
-            "Para analisar fotos ou PDFs escaneados por visão na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o assistente lê PDFs com texto e todas as suas anotações 100% offline no aparelho.",
+            "Para analisar imagens por visão na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o SAM usa OCR offline para fotos/PDFs escaneados e lê PDFs com texto 100% no aparelho.",
           groundedFound: false,
           confidence: "NONE",
           engineLabel: "Modo Convidado",
@@ -650,7 +778,7 @@ export function AiAgentSidePanel({
           topK: 6,
         });
 
-        // Otimização #4: Atalho instantâneo (0ms GPU) + Ações seguras do Cofre 100% offline!
+        // Otimização #4: Atalho instantâneo (0ms GPU) + Ações seguras + Memória Pessoal 100% offline!
         const instant = tryClientInstantResponse({
           question: effectiveQ,
           payload: fullPayload,
@@ -658,6 +786,34 @@ export function AiAgentSidePanel({
           readOnly: aiConfig.preferences.readOnly,
         });
         if (instant) {
+          // Persiste memória pessoal offline (Convidado ou Logado)
+          if (instant.savedMemory) {
+            const newMem = {
+              id: generateId("mem"),
+              text: instant.savedMemory,
+              createdAt: new Date().toISOString(),
+            };
+            const nextMemories = [
+              ...aiConfig.memories.filter(
+                (m) => m.text.toLowerCase() !== instant.savedMemory!.toLowerCase()
+              ),
+              newMem,
+            ];
+            setAiConfig((prev) => ({ ...prev, memories: nextMemories }));
+            if (isGuest) {
+              saveGuestAiPreferences({
+                preferences: aiConfig.preferences,
+                memories: nextMemories,
+              });
+            } else {
+              void samFetch("/api/ai/config", {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ addMemory: instant.savedMemory }),
+              }).catch(() => {});
+            }
+          }
+
           appendAiChatMessage(activeConv.id, {
             id: generateId("msg"),
             role: "assistant",
@@ -676,21 +832,22 @@ export function AiAgentSidePanel({
           return;
         }
 
-        const canUseBrowserLlm =
-          browserLlm.hasWebGpu &&
-          browserLlm.status !== "downloading" &&
-          (browserLlm.status === "ready" ||
-            (browserLlm.prefs.hasActivatedBefore &&
-              browserLlm.cachedTiers[localTier]));
+        const canUseBrowserLlm = samBrowserLlm.canRunLocallyNow(localTier);
 
         if (canUseBrowserLlm) {
           const replyMsgId = generateId("msg");
           const tierLabel = BROWSER_LLM_TIERS[localTier].shortLabel;
+          const initialStageText =
+            browserLlm.status !== "ready"
+              ? "Aquecendo a IA local no aparelho..."
+              : retrieval.hits.length > 0
+                ? `Encontrei ${retrieval.hits.length} trecho${retrieval.hits.length > 1 ? "s" : ""} relevante${retrieval.hits.length > 1 ? "s" : ""} · Escrevendo...`
+                : "Analisando suas anotações · Escrevendo...";
 
           appendAiChatMessage(activeConv.id, {
             id: replyMsgId,
             role: "assistant",
-            content: "Pensando...",
+            content: initialStageText,
             citations: retrieval.citations,
             toolProposals: [],
             groundedFound: retrieval.hits.length > 0,
@@ -768,6 +925,15 @@ export function AiAgentSidePanel({
                   .replace(/[\u0300-\u036f]/g, "")
               );
 
+            const hybridProposals = generated.interrupted
+              ? []
+              : buildHybridLocalProposal({
+                  question: effectiveQ,
+                  generatedAnswer: generated.text,
+                  activePage: currentPage,
+                  readOnly: aiConfig.preferences.readOnly,
+                });
+
             const extraSteps = [...retrieval.reasoningSteps];
             if (generated.fromCache) {
               extraSteps.push("Resposta instantânea do cache local (0 ms, sem usar a GPU).");
@@ -779,6 +945,7 @@ export function AiAgentSidePanel({
               {
                 content: finalText,
                 citations: admitsNotFound ? [] : retrieval.citations,
+                toolProposals: hybridProposals,
                 groundedFound: !admitsNotFound && retrieval.hits.length > 0,
                 confidence: admitsNotFound ? "NONE" : retrieval.confidence,
                 reasoningSteps: extraSteps,
@@ -797,8 +964,8 @@ export function AiAgentSidePanel({
               localErr instanceof Error ? localErr.message : String(localErr);
             console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
 
-            // Em conta logada, se a IA local falhar por memória/GPU, faz fallback automático para o servidor
-            if (!isGuest) {
+            // Em conta logada online, se a IA local falhar por memória/GPU, faz fallback automático para o servidor
+            if (!isGuest && !isOfflineNow) {
               try {
                 const fallbackRes = await samFetch("/api/ai/chat", {
                   method: "POST",
@@ -842,18 +1009,29 @@ export function AiAgentSidePanel({
                   return;
                 }
               } catch {
-                // Cai na mensagem de erro real abaixo
+                // Cai no sintetizador extrativo abaixo
               }
             }
 
+            // Fallback offline/sem servidor: entrega síntese extrativa limpa dos trechos em vez de erro seco!
+            const extractive = buildSmartExtractiveAnswer({
+              question: effectiveQ,
+              retrieval,
+              isGuest,
+              hasWebGpu: browserLlm.hasWebGpu,
+            });
             updateAiChatMessage(
               activeConv.id,
               replyMsgId,
               {
-                content: `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Ativar** novamente nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
-                groundedFound: false,
-                confidence: "NONE",
-                engineLabel: "Erro IA Local",
+                content:
+                  retrieval.hits.length > 0
+                    ? `${extractive}\n\n_(A IA Local teve um limite temporário: \`${reason.slice(0, 90)}\`.)_`
+                    : `A IA Local encontrou um erro neste aparelho: \`${reason.slice(0, 140)}\`.\n\nTente clicar em **Ativar** novamente nas configurações (**⚙️**) ou testar a **Versão Leve**.`,
+                citations: retrieval.citations,
+                groundedFound: retrieval.hits.length > 0,
+                confidence: retrieval.confidence,
+                engineLabel: "Síntese Extrativa",
                 pending: false,
               },
               true
@@ -862,33 +1040,38 @@ export function AiAgentSidePanel({
           }
         }
 
-        // Modo Convidado sem modelo WebGPU baixado/suportado: responde localmente sem chamar API do servidor!
-        if (isGuest) {
-          const topSnippets = retrieval.hits
-            .slice(0, 3)
-            .map(
-              (h) =>
-                `- Em **${h.page.title}**: ${h.chunk.content.trim().slice(0, 260)}${h.chunk.content.length > 260 ? "…" : ""}`
-            );
-
-          const guestAnswer =
-            topSnippets.length > 0
-              ? `Encontrei estes trechos nas suas anotações locais:\n\n${topSnippets.join("\n\n")}\n\n_Dica: no **Modo Convidado**, ative a **IA Offline no aparelho** acima (ou em ⚙️) para respostas completas, ou clique em **Entrar com Google** para liberar a nuvem gratuita._`
-              : `Não encontrei isso nas suas anotações locais.\n\n_Dica: no **Modo Convidado**, o assistente usa busca rápida e a **IA Offline no aparelho** (ative no cartão acima ou em ⚙️). Se quiser usar a nuvem gratuita do SAM, clique em **Entrar com Google** na barra lateral._`;
-
+        // Sintetizador Extrativo Inteligente (0 GPU): Convidado, Offline ou aparelho sem WebGPU!
+        if (isGuest || isOfflineNow || !browserLlm.hasWebGpu) {
+          const extractiveAnswer = buildSmartExtractiveAnswer({
+            question: effectiveQ,
+            retrieval,
+            isGuest,
+            hasWebGpu: browserLlm.hasWebGpu,
+          });
           appendAiChatMessage(activeConv.id, {
             id: generateId("msg"),
             role: "assistant",
-            content: guestAnswer,
+            content: extractiveAnswer,
             citations: retrieval.citations,
-            toolProposals: [],
-            groundedFound: topSnippets.length > 0,
+            toolProposals: buildHybridLocalProposal({
+              question: effectiveQ,
+              generatedAnswer: extractiveAnswer,
+              activePage: currentPage,
+              readOnly: aiConfig.preferences.readOnly,
+            }),
+            groundedFound: retrieval.hits.length > 0,
             confidence: retrieval.confidence,
             reasoningSteps: [
               ...retrieval.reasoningSteps,
-              "Modo Convidado: busca 100% local neste dispositivo (sem chamadas ao servidor).",
+              !browserLlm.hasWebGpu
+                ? "Síntese extrativa 0-GPU (navegador sem suporte a WebGPU)."
+                : "Síntese extrativa 100% local (sem chamadas ao servidor).",
             ],
-            engineLabel: "Busca Local · Convidado",
+            engineLabel: !browserLlm.hasWebGpu
+              ? "Síntese Local (sem WebGPU)"
+              : isGuest
+                ? "Síntese Local · Convidado"
+                : "Síntese Local · Offline",
             createdAt: new Date().toISOString(),
           });
           return;
@@ -1615,8 +1798,18 @@ export function AiAgentSidePanel({
                     )}
 
                     {/* Linha discreta de ações da resposta (limpa e sem poluição) */}
-                    {msg.role === "assistant" && !msg.pending && (
-                      <div className="flex items-center gap-1 px-1 text-[10px] text-sam-ink-faint">
+                    {msg.role === "assistant" && !msg.pending && (() => {
+                      const prevUserMsg = [...(activeConv?.messages.slice(0, msgIdx) ?? [])]
+                        .reverse()
+                        .find((m) => m.role === "user");
+                      const isLocalReply = Boolean(
+                        msg.engineLabel &&
+                          /(IA Local|Síntese|Instantâneo|Offline|Convidado|Busca Local)/i.test(
+                            msg.engineLabel
+                          )
+                      );
+                      return (
+                      <div className="flex flex-wrap items-center gap-1 px-1 text-[10px] text-sam-ink-faint">
                         <button
                           type="button"
                           onClick={() => {
@@ -1633,6 +1826,67 @@ export function AiAgentSidePanel({
                             <Copy className="w-3.5 h-3.5 md:w-3 md:h-3" />
                           )}
                         </button>
+
+                        {!aiConfig.preferences.readOnly && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              saveAnswerAsNewNote(msg.content, prevUserMsg?.content)
+                            }
+                            className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
+                            title="Salvar resposta como nova nota"
+                          >
+                            <FilePlus2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                          </button>
+                        )}
+
+                        {!aiConfig.preferences.readOnly &&
+                          currentPage &&
+                          currentPage.kind !== "FOLDER" &&
+                          !currentPage.isLocked && (
+                            <button
+                              type="button"
+                              onClick={() => appendAnswerToActiveNote(msg.content)}
+                              className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
+                              title={`Inserir na nota "${currentPage.title}"`}
+                            >
+                              <CornerDownLeft className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                            </button>
+                          )}
+
+                        {prevUserMsg && !loading && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              samBrowserLlm.clearReplyCache();
+                              void sendQuestion(prevUserMsg.content);
+                            }}
+                            className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
+                            title="Refazer resposta"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                          </button>
+                        )}
+
+                        {prevUserMsg &&
+                          !loading &&
+                          isLocalReply &&
+                          !isGuest &&
+                          aiConfig.configured && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void sendQuestion(prevUserMsg.content, {
+                                  forceEngine: "cloud",
+                                })
+                              }
+                              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-sam-accent-soft/60 text-sam-accent transition-colors"
+                              title="Tentar esta mesma pergunta na IA na Nuvem"
+                            >
+                              <Cloud className="w-3 h-3" />
+                              <span>Nuvem</span>
+                            </button>
+                          )}
 
                         <button
                           type="button"
@@ -1718,7 +1972,8 @@ export function AiAgentSidePanel({
                           </span>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Detalhes expansíveis sob demanda */}
                     {showReason && msg.reasoningSteps && (

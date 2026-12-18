@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import type { MLCEngineInterface } from "@mlc-ai/web-llm";
 import {
+  getPageMarkdown,
   type SamAiHistoryTurn,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
@@ -535,6 +536,17 @@ class SamBrowserLlmManager {
     }
   }
 
+  /** Indica se a IA Local pode executar agora (já carregada ou modelo em cache no aparelho) */
+  canRunLocallyNow(tier?: BrowserLlmTier): boolean {
+    if (!this.state.hasWebGpu) return false;
+    if (this.state.status === "downloading") return false;
+    const target = tier ?? this.state.loadedTier ?? this.state.prefs.selectedTier;
+    return (
+      this.state.status === "ready" ||
+      (this.state.prefs.hasActivatedBefore && Boolean(this.state.cachedTiers[target]))
+    );
+  }
+
   /**
    * Pré-aquecimento silencioso da GPU ao abrir o painel do Assistente.
    * Nunca dispara downloads: só acorda modelos que JÁ estão no cache do aparelho.
@@ -650,6 +662,126 @@ class SamBrowserLlmManager {
   }
 
   /**
+   * Compacta turnos antigos (além da janela recente) em 1 linha leve para evitar
+   * "amnésia" em conversas longas no celular sem estourar o orçamento de tokens.
+   */
+  private buildOlderHistorySummary(
+    rawHistory: SamAiHistoryTurn[],
+    keepRecentPairs: number
+  ): string {
+    const cleaned = rawHistory
+      .map((h) => ({ role: h.role, content: (h.content ?? "").trim() }))
+      .filter(
+        (h) =>
+          h.content.length > 0 &&
+          !h.content.startsWith("Olá! Sou o") &&
+          !h.content.startsWith("Tive um probleminha")
+      );
+    const keepCount = keepRecentPairs * 2;
+    if (cleaned.length <= keepCount) return "";
+
+    const older = cleaned.slice(0, cleaned.length - keepCount).slice(-6);
+    const bits = older.map((m) => {
+      const cleanOneLine = m.content.replace(/\s+/g, " ").slice(0, 75);
+      return `${m.role === "user" ? "U" : "SAM"}: ${cleanOneLine}`;
+    });
+    return bits.join(" | ").slice(0, 320);
+  }
+
+  /**
+   * Amostragem balanceada da nota inteira (início + títulos + meio + fim) para que pedidos
+   * como "resuma esta nota inteira" não fiquem presos só ao comecinho no celular!
+   */
+  private buildWholeNoteSampledContext(
+    pageTitle: string,
+    fullMd: string,
+    maxChars: number
+  ): string {
+    const clean = fullMd.trim();
+    if (clean.length <= maxChars) {
+      return `### ${pageTitle} (Nota completa)\n${clean}`;
+    }
+
+    const lines = clean.split("\n").filter((l) => l.trim().length > 0);
+    const headings = lines.filter((l) => /^#{1,4}\s+/.test(l)).slice(0, 12);
+    const headingsBlock =
+      headings.length > 0 ? `Seções: ${headings.map((h) => h.replace(/^#+\s*/, "")).join(" · ")}\n` : "";
+
+    const remaining = Math.max(400, maxChars - headingsBlock.length - 80);
+    const sliceLen = Math.floor(remaining / 3);
+    const startPart = clean.slice(0, sliceLen).trim();
+    const midPos = Math.max(sliceLen, Math.floor((clean.length - sliceLen) / 2));
+    const midPart = clean.slice(midPos, midPos + sliceLen).trim();
+    const endPart = clean.slice(Math.max(midPos + sliceLen, clean.length - sliceLen)).trim();
+
+    return `### ${pageTitle} (Visão completa da nota longa)\n${headingsBlock}[Início]\n${startPart}\n\n[Meio]\n${midPart}\n\n[Final]\n${endPart}`;
+  }
+
+  /**
+   * Geração direta de texto na IA Local (usada pelo Assistente de Escrita Inline `/`
+   * e pelo Preenchimento Automático de Coleções, 100% offline/local via WebGPU!).
+   */
+  async generateDirectText(params: {
+    systemPrompt: string;
+    userPrompt: string;
+    maxTokens?: number;
+    temperature?: number;
+    onToken?: (partialText: string) => void;
+  }): Promise<string> {
+    const tier = this.state.loadedTier ?? this.state.prefs.selectedTier;
+    if (!this.engine || this.state.status !== "ready") {
+      const ok = await this.loadTier(tier);
+      if (!ok || !this.engine) {
+        throw new Error(this.state.errorMessage || "IA Local indisponível.");
+      }
+    }
+
+    const loadedTier = this.state.loadedTier ?? tier;
+    const activeModelId = this.getModelIdForTier(loadedTier);
+    const isQwen3 = /^Qwen3/i.test(activeModelId);
+    const stripThink = (raw: string) =>
+      raw.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<\/?think>/gi, "").trim();
+
+    this.clearIdleTimer();
+    this.interruptedByUser = false;
+    this.setState({ isGenerating: true });
+
+    try {
+      const stream = await this.engine.chat.completions.create({
+        messages: [
+          { role: "system", content: params.systemPrompt },
+          {
+            role: "user",
+            content: isQwen3 ? `/no_think\n${params.userPrompt}` : params.userPrompt,
+          },
+        ],
+        temperature: params.temperature ?? 0.25,
+        top_p: 0.9,
+        frequency_penalty: 0.12,
+        max_tokens: params.maxTokens ?? (this.state.isMobile ? 320 : 480),
+        stream: true,
+        ...(isQwen3 ? { extra_body: { enable_thinking: false } } : {}),
+      });
+
+      let full = "";
+      for await (const chunk of stream) {
+        if (this.interruptedByUser) break;
+        const delta = chunk.choices?.[0]?.delta?.content ?? "";
+        if (delta) {
+          full += delta;
+          const visible = isQwen3 ? stripThink(full) : full;
+          if (visible) params.onToken?.(visible);
+        }
+      }
+      return (isQwen3 ? stripThink(full) : full).trim();
+    } finally {
+      this.interruptedByUser = false;
+      this.setState({ isGenerating: false });
+      this.scheduleIdleUnload();
+    }
+  }
+
+  /**
    * Gera resposta em streaming no navegador com:
    * - Cache local instantâneo (0ms quando nenhuma nota mudou)
    * - System prompt 100% fixo para reaproveitar KV-cache do WebLLM
@@ -729,15 +861,41 @@ class SamBrowserLlmManager {
           ? loadedMeta.mobileMaxPerPageChars
           : loadedMeta.maxPerPageChars;
 
-      // Otimização #2 + Compressão por Frase-Chave: recorta janela cirúrgica ao redor da frase exata
-      const surgicalContext = buildSurgicalContextForLocalLlm({
-        payload: params.payload,
-        hits: params.retrieval.hits,
-        analysis: params.retrieval.analysis,
-        question: params.question,
-        maxTotalChars: maxChars,
-        maxPerChunkChars: maxPerChunk,
-      });
+      // Detecta pedidos de resumo/análise da nota inteira (cobre início, meio e fim de notas longas!)
+      const isWholeNoteAsk =
+        Boolean(params.payload.activePageId) &&
+        /\b(resum[aoe]|pontos principais|vis[aã]o geral|sintetiz|analis[ae]|o que diz (?:esta|essa) nota|desta nota|nesta nota|nota inteira|ata da reuni[aã]o)\b/i.test(
+          params.question
+        );
+
+      let surgicalContext = "";
+      if (isWholeNoteAsk && params.payload.activePageId) {
+        const activePage = params.payload.pages.find(
+          (p) => p.id === params.payload.activePageId && !p.isInTrash && p.kind !== "FOLDER"
+        );
+        if (activePage) {
+          const fullMd = getPageMarkdown(params.payload, activePage.id, 24000).trim();
+          if (fullMd.length > maxChars) {
+            surgicalContext = this.buildWholeNoteSampledContext(
+              activePage.title || "Nota aberta",
+              fullMd,
+              maxChars
+            );
+          }
+        }
+      }
+
+      if (!surgicalContext) {
+        // Otimização #2 + Compressão por Frase-Chave: recorta janela cirúrgica ao redor da frase exata
+        surgicalContext = buildSurgicalContextForLocalLlm({
+          payload: params.payload,
+          hits: params.retrieval.hits,
+          analysis: params.retrieval.analysis,
+          question: params.question,
+          maxTotalChars: maxChars,
+          maxPerChunkChars: maxPerChunk,
+        });
+      }
 
       const memoryLine =
         params.memories.length > 0
@@ -760,18 +918,25 @@ Regras:
 2. Nunca invente fatos, datas ou nomes. Se não estiver escrito nos trechos, diga: "Não encontrei isso nas suas anotações."
 3. Cite o nome da nota ou do PDF e página em negrito (ex: **Minha Nota** ou **Livro.pdf · Pág. 195**).${memoryLine}`;
 
+      const recentPairs = isMobile ? 1 : 2;
       const safeHistory = compact
         ? []
         : this.buildSafeAlternatingHistory(
             params.payload.history ?? [],
-            isMobile ? 1 : 2
+            recentPairs
           );
+      const olderSummary = compact
+        ? ""
+        : this.buildOlderHistorySummary(params.payload.history ?? [], recentPairs);
 
       const safeQuestion =
         params.question.trim().slice(0, compact ? 400 : 1000) ||
         "Resuma minhas anotações principais.";
 
-      const groundedUserPrompt = `TRECHOS RELEVANTES DO COFRE:\n${surgicalContext}\n\nPERGUNTA DO USUÁRIO:\n${safeQuestion}`;
+      const olderHint = olderSummary
+        ? `\nCONTEXTO ANTERIOR DA CONVERSA: ${olderSummary}\n`
+        : "";
+      const groundedUserPrompt = `TRECHOS RELEVANTES DO COFRE:\n${surgicalContext}${olderHint}\nPERGUNTA DO USUÁRIO:\n${safeQuestion}`;
 
       return [
         { role: "system" as const, content: fixedSystemPrompt },

@@ -4999,13 +4999,61 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         .filter(Boolean)
         .join("\n");
 
+      const mode = prop.aiConfig?.mode ?? "SUMMARY";
+      const customPrompt = prop.aiConfig?.customPrompt;
+
+      const buildLocalAutofill = async (): Promise<string> => {
+        const { samBrowserLlm } = await import("@/lib/ai/browser-llm");
+        const cleanBody = itemBlocksText.slice(0, 1800) || itemPage.title;
+        if (samBrowserLlm.canRunLocallyNow()) {
+          const instruction =
+            mode === "KEYWORDS"
+              ? "Extraia de 3 a 5 palavras-chave separadas por vírgula."
+              : mode === "CUSTOM_PROMPT" && customPrompt
+                ? customPrompt
+                : "Resuma este item em 1 frase clara e objetiva.";
+          const out = await samBrowserLlm.generateDirectText({
+            systemPrompt:
+              "Responda em português do Brasil em no máximo 2 frases curtas, sem introdução.",
+            userPrompt: `${instruction}\n\nTítulo: ${itemPage.title}\nConteúdo: ${cleanBody}`,
+            maxTokens: 120,
+            temperature: 0.15,
+          });
+          if (out.trim()) return out.trim();
+        }
+        // Fallback extrativo imediato (0 GPU)
+        const firstLine = cleanBody
+          .split(/\n+/)
+          .map((l) => l.trim())
+          .find((l) => l.length > 8);
+        return firstLine ? firstLine.slice(0, 180) : itemPage.title;
+      };
+
       try {
+        const { samBrowserLlm } = await import("@/lib/ai/browser-llm");
+        const { isGuestModeActive } = await import("@/lib/storage/guest-storage");
+        const preferLocal =
+          isGuestModeActive() ||
+          (typeof navigator !== "undefined" && !navigator.onLine) ||
+          (samBrowserLlm.getState().prefs.preferLocalEngine &&
+            samBrowserLlm.canRunLocallyNow());
+
+        if (preferLocal) {
+          const localText = await buildLocalAutofill();
+          get().updateCellValue(itemPage.id, propertyId, {
+            text: localText,
+            aiStatus: "COMPLETED",
+            aiGeneratedAt: new Date().toISOString(),
+          });
+          continue;
+        }
+
         const res = await samFetch("/api/ai/autofill", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            mode: prop.aiConfig?.mode ?? "SUMMARY",
-            customPrompt: prop.aiConfig?.customPrompt,
+            mode,
+            customPrompt,
             pageTitle: itemPage.title,
             pageContent: itemBlocksText,
           }),
@@ -5018,12 +5066,26 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             aiGeneratedAt: new Date().toISOString(),
           });
         } else {
-          throw new Error("Erro ao preencher com IA");
+          const localText = await buildLocalAutofill();
+          get().updateCellValue(itemPage.id, propertyId, {
+            text: localText,
+            aiStatus: "COMPLETED",
+            aiGeneratedAt: new Date().toISOString(),
+          });
         }
       } catch {
-        get().updateCellValue(itemPage.id, propertyId, {
-          aiStatus: "ERROR",
-        });
+        try {
+          const localText = await buildLocalAutofill();
+          get().updateCellValue(itemPage.id, propertyId, {
+            text: localText,
+            aiStatus: "COMPLETED",
+            aiGeneratedAt: new Date().toISOString(),
+          });
+        } catch {
+          get().updateCellValue(itemPage.id, propertyId, {
+            aiStatus: "ERROR",
+          });
+        }
       }
     }
   },

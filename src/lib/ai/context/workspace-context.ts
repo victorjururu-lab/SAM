@@ -270,6 +270,57 @@ export function buildCanvasSearchChunks(
 }
 
 /**
+ * Converte itens de Coleções (Tabelas / Kanban / Calendário) e suas propriedades
+ * (Status, Prazo, Prioridade, Seleção, Checkbox, Números) em trechos pesquisáveis.
+ */
+export function buildDatabaseSearchChunks(
+  payload: SamAiPayload
+): Array<Omit<SamRagChunk, "embedding">> {
+  const out: Array<Omit<SamRagChunk, "embedding">> = [];
+  if (!payload.databases?.length) return out;
+
+  const dbMap = new Map(payload.databases.map((d) => [d.id, d]));
+  const propsByDb = new Map<string, SamAiPayload["properties"]>();
+  for (const prop of payload.properties ?? []) {
+    const arr = propsByDb.get(prop.databaseId) ?? [];
+    arr.push(prop);
+    propsByDb.set(prop.databaseId, arr);
+  }
+
+  for (const page of payload.pages) {
+    if (page.isInTrash || !page.parentDatabaseId) continue;
+    const db = dbMap.get(page.parentDatabaseId);
+    if (!db) continue;
+    const props = propsByDb.get(db.id) ?? [];
+    const cells = payload.cellValues?.[page.id] ?? {};
+    const fields: string[] = [];
+
+    for (const prop of props) {
+      if (prop.type === "TITLE") continue;
+      const val = formatCell(prop, cells[prop.id]);
+      if (val) fields.push(`${prop.name}: ${val}`);
+    }
+    if (fields.length === 0) continue;
+
+    const content = `Item "${page.title}" na coleção "${db.name}" — ${fields.join(" | ")}`;
+    out.push({
+      id: `db_prop_chunk_${page.id}`,
+      workspaceId: payload.vaultId,
+      pageId: page.id,
+      blockId: null,
+      databaseId: db.id,
+      ancestryPath: page.ancestryPath,
+      headingBreadcrumb: `Coleção ${db.name}`,
+      content,
+      contentHash: simpleHash(content),
+      updatedAt: page.updatedAt,
+    });
+  }
+
+  return out;
+}
+
+/**
  * Monta um pacote de contexto limpo e coerente (notas e quadros completos em vez de migalhas soltas)
  * ajustado ao limite de tamanho do motor (Nuvem vs. IA Local no navegador).
  */

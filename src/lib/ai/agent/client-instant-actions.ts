@@ -32,6 +32,7 @@ export interface ClientInstantResult {
   confidence: SamAiConfidence;
   reasoningSteps: string[];
   engineLabel: string;
+  savedMemory?: string;
 }
 
 const HELP_TOPICS: Array<{ keywords: string[]; answer: string }> = [
@@ -71,6 +72,35 @@ export function tryClientInstantResponse(params: {
   const { question, payload, retrieval, readOnly } = params;
   const qNorm = normalizeText(question);
   const now = payload.nowIso ? new Date(payload.nowIso) : new Date();
+
+  // 0) Memória Pessoal Offline ("lembre que...", "meu nome é...", "prefiro respostas...")
+  const memMatch =
+    question.match(
+      /^(?:lembre(?:-se)?(?:\s+sempre)?\s+que|guarde\s+que|saiba\s+que|anote\s+na\s+sua\s+mem[oó]ria\s+que)\s+(.{4,180})$/i
+    ) ||
+    question.match(
+      /^(?:meu nome [ée]|pode me chamar de|me chame de)\s+([A-ZÀ-Úa-zà-ú][A-ZÀ-Úa-zà-ú\s'-]{1,40})$/i
+    ) ||
+    question.match(
+      /^(?:prefiro\s+(?:que\s+voc[eê]\s+)?(?:responda|respostas|explica[cç][oõ]es)\s+.{4,140})$/i
+    );
+
+  if (memMatch && !/\b(amanh[aã]|hoje|daqui a|\d{1,2}h|\d{1,2}:\d{2})\b/i.test(question)) {
+    const rawMem = (memMatch[1] || memMatch[0]).trim().replace(/[.!?]+$/, "");
+    const memoryText = /^(?:meu nome|pode me chamar|me chame)/i.test(question)
+      ? `Chamar o usuário de ${rawMem}`
+      : rawMem.charAt(0).toUpperCase() + rawMem.slice(1);
+    return {
+      answer: `Anotado na minha memória! 🧠\n\nVou lembrar sempre: **${memoryText}**.\n\n_(Você pode ver ou apagar memórias salvas a qualquer momento no ícone ⚙️.)_`,
+      citations: [],
+      toolProposals: [],
+      groundedFound: true,
+      confidence: "HIGH",
+      reasoningSteps: ["Salvei sua preferência diretamente na memória local do Assistente."],
+      engineLabel: "Memória · Offline",
+      savedMemory: memoryText,
+    };
+  }
 
   // 1) Tarefas pendentes / Resumo do Dia
   if (
@@ -470,4 +500,82 @@ export function tryClientInstantResponse(params: {
   }
 
   return null;
+}
+
+/**
+ * Detecta pedidos híbridos na IA Local ("resuma X e salve em uma nota chamada Y" /
+ * "...e adicione na nota aberta") e anexa uma prévia segura de 1 clique com o texto gerado!
+ */
+export function buildHybridLocalProposal(params: {
+  question: string;
+  generatedAnswer: string;
+  activePage?: { id: string; title: string; kind?: string } | null;
+  readOnly: boolean;
+}): SamAiToolProposal[] {
+  const { question, generatedAnswer, activePage, readOnly } = params;
+  if (readOnly || !generatedAnswer.trim()) return [];
+  const qNorm = normalizeText(question);
+
+  // Pediu para inserir/adicionar na nota aberta
+  if (
+    activePage &&
+    activePage.kind !== "FOLDER" &&
+    /\b(adicion[ae]|insir[ae]|coloque|salve)\b.*\b(nesta nota|nessa nota|nota aberta|aqui na nota)\b/i.test(
+      qNorm
+    )
+  ) {
+    const paragraphs = generatedAnswer
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .slice(0, 12);
+    return [
+      {
+        id: generateId("tool"),
+        toolName: "APPEND_TO_NOTE",
+        previewSummary: `Adicionar resposta gerada em "${activePage.title}"`,
+        arguments: {
+          pageId: activePage.id,
+          pageTitle: activePage.title,
+          paragraphs,
+        },
+        status: "AWAITING_CONFIRMATION",
+      },
+    ];
+  }
+
+  // Pediu para salvar o resultado em uma nova nota
+  if (
+    /\b(salv[ae]|cri[ae]|transform[ae]|guard[ae])\b.*\b(em (?:uma )?nova nota|numa nota|como nota|em uma nota)\b/i.test(
+      qNorm
+    )
+  ) {
+    const titleMatch = question.match(
+      /(?:chamada|intitulada|com t[ií]tulo|sobre)\s+["“']?([^"”'\n.,!?]{3,60})["”']?/i
+    );
+    const title =
+      titleMatch?.[1]?.trim() ||
+      `Nota do SAM · ${new Date().toLocaleDateString("pt-BR")}`;
+    const paragraphs = generatedAnswer
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .slice(0, 14);
+    return [
+      {
+        id: generateId("tool"),
+        toolName: "CREATE_PAGE",
+        previewSummary: `Criar nova nota "${title}" com esta resposta`,
+        arguments: {
+          title,
+          icon: "file",
+          paragraphs,
+          tags: ["sam-ia"],
+        },
+        status: "AWAITING_CONFIRMATION",
+      },
+    ];
+  }
+
+  return [];
 }
