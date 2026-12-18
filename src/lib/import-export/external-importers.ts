@@ -1816,7 +1816,26 @@ export async function importObsidianOrNotionAsVault(params: {
     versions: [],
     reminders: [],
     ragChunks,
-    aiConversations: [],
+    aiConversations: [
+      {
+        id: generateId("conv"),
+        title: "Conversa com o Assistente",
+        scopeType: "WORKSPACE",
+        scopePageId: null,
+        scopeDatabaseId: null,
+        updatedAt: now,
+        messages: [
+          {
+            id: "msg_init_imported",
+            role: "assistant",
+            content:
+              "Oi! Seu cofre foi importado e já está pronto — pode perguntar qualquer coisa sobre suas notas ou arquivos daqui.",
+            groundedFound: true,
+            createdAt: now,
+          },
+        ],
+      },
+    ],
   };
 
   return { snapshot, vaultName, stats };

@@ -598,13 +598,17 @@ export function AiAgentSidePanel({
   ) => {
     const trimmed = questionText.trim();
     const allAttachments = [...attachments, ...(opts?.extraAttachments ?? [])];
-    if ((!trimmed && allAttachments.length === 0) || !activeConv || loading) return;
+    if ((!trimmed && allAttachments.length === 0) || loading) return;
+
+    // Garante sempre uma conversa ativa (mesmo em cofres recém-importados ou sem histórico prévio)
+    const convId = activeConv?.id ?? createAiConversation();
+    const prevConvMessages = activeConv?.messages ?? [];
 
     const now = new Date().toISOString();
     const displayText =
       trimmed || `Analisar ${allAttachments.map((a) => a.name).join(", ")}`;
 
-    appendAiChatMessage(activeConv.id, {
+    appendAiChatMessage(convId, {
       id: generateId("msg"),
       role: "user",
       content: displayText,
@@ -633,7 +637,7 @@ export function AiAgentSidePanel({
       }));
 
       // Histórico recente desta conversa para perguntas de continuação ("e o dela?")
-      const history = activeConv.messages.slice(-8).map((m) => ({
+      const history = prevConvMessages.slice(-8).map((m) => ({
         role: m.role,
         content: m.content.slice(0, 700),
       }));
@@ -651,7 +655,7 @@ export function AiAgentSidePanel({
         scopeType,
         scopePageId: effectiveScopePageId,
         topK: 12,
-      });
+      }).catch(() => ({ chunks: [], indexedDocs: [] }));
       const liteChunks = [...baseChunks, ...pdfRetrieval.chunks];
 
       const pagesForPayload =
@@ -739,7 +743,7 @@ export function AiAgentSidePanel({
 
       // Em modo Convidado, se enviou imagem/PDF ou cofre está privado, resolve localmente sem chamar servidor
       if (isGuest && isVaultPrivate) {
-        appendAiChatMessage(activeConv.id, {
+        appendAiChatMessage(convId, {
           id: generateId("msg"),
           role: "assistant",
           content:
@@ -753,7 +757,7 @@ export function AiAgentSidePanel({
       }
 
       if (isGuest && hasVisualAttachments) {
-        appendAiChatMessage(activeConv.id, {
+        appendAiChatMessage(convId, {
           id: generateId("msg"),
           role: "assistant",
           content:
@@ -810,7 +814,7 @@ export function AiAgentSidePanel({
             }
           }
 
-          appendAiChatMessage(activeConv.id, {
+          appendAiChatMessage(convId, {
             id: generateId("msg"),
             role: "assistant",
             content: instant.answer,
@@ -840,7 +844,7 @@ export function AiAgentSidePanel({
                 ? `Encontrei ${retrieval.hits.length} trecho${retrieval.hits.length > 1 ? "s" : ""} relevante${retrieval.hits.length > 1 ? "s" : ""} · Escrevendo...`
                 : "Analisando suas anotações · Escrevendo...";
 
-          appendAiChatMessage(activeConv.id, {
+          appendAiChatMessage(convId, {
             id: replyMsgId,
             role: "assistant",
             content: initialStageText,
@@ -866,7 +870,7 @@ export function AiAgentSidePanel({
               pendingPartialText = null;
               lastUiFlushAt = Date.now();
               updateAiChatMessage(
-                activeConv.id,
+                convId,
                 replyMsgId,
                 { content: textToPaint, pending: true },
                 false
@@ -936,7 +940,7 @@ export function AiAgentSidePanel({
             }
 
             updateAiChatMessage(
-              activeConv.id,
+              convId,
               replyMsgId,
               {
                 content: finalText,
@@ -985,7 +989,7 @@ export function AiAgentSidePanel({
                       ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
                       : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
                   updateAiChatMessage(
-                    activeConv.id,
+                    convId,
                     replyMsgId,
                     {
                       content: `${fb.answer || "Não consegui responder agora."}\n\n_${noteHint}_`,
@@ -1017,7 +1021,7 @@ export function AiAgentSidePanel({
               hasWebGpu: browserLlm.hasWebGpu,
             });
             updateAiChatMessage(
-              activeConv.id,
+              convId,
               replyMsgId,
               {
                 content:
@@ -1044,7 +1048,7 @@ export function AiAgentSidePanel({
             isGuest,
             hasWebGpu: browserLlm.hasWebGpu,
           });
-          appendAiChatMessage(activeConv.id, {
+          appendAiChatMessage(convId, {
             id: generateId("msg"),
             role: "assistant",
             content: extractiveAnswer,
@@ -1132,7 +1136,7 @@ export function AiAgentSidePanel({
                               ? "Cofre Privado"
                               : "Busca Rápida";
 
-      appendAiChatMessage(activeConv.id, {
+      appendAiChatMessage(convId, {
         id: generateId("msg"),
         role: "assistant",
         content: answerText,
@@ -1153,7 +1157,7 @@ export function AiAgentSidePanel({
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        appendAiChatMessage(activeConv.id, {
+        appendAiChatMessage(convId, {
           id: generateId("msg"),
           role: "assistant",
           content: "_(Resposta interrompida.)_",
@@ -1163,7 +1167,7 @@ export function AiAgentSidePanel({
         });
       } else {
         const detail = err instanceof Error ? err.message : "";
-        appendAiChatMessage(activeConv.id, {
+        appendAiChatMessage(convId, {
           id: generateId("msg"),
           role: "assistant",
           content: detail

@@ -750,8 +750,33 @@ function hydrateVaultFields(snap: SamWorkspaceSnapshot) {
   const focusedPaneId =
     snap.windowState?.focusedPaneId ?? defaultPanes[0]?.id ?? "pane_primary";
 
+  const hydratedConversations: SamAiConversationSession[] =
+    Array.isArray(snap.aiConversations) && snap.aiConversations.length > 0
+      ? snap.aiConversations
+      : [
+          {
+            id: "conv_default",
+            title: "Conversa com o Assistente",
+            scopeType: "WORKSPACE",
+            scopePageId: null,
+            scopeDatabaseId: null,
+            updatedAt: new Date().toISOString(),
+            messages: [
+              {
+                id: "msg_init_default",
+                role: "assistant",
+                content:
+                  "Oi! Pode perguntar qualquer coisa sobre suas notas deste cofre ou tirar dúvidas sobre como usar o SAM.",
+                groundedFound: true,
+                createdAt: new Date().toISOString(),
+              },
+            ],
+          },
+        ];
+
   return {
     ...snap,
+    aiConversations: hydratedConversations,
     canvases: snap.canvases ?? {},
     splitDirection: snap.windowState?.splitDirection ?? ("NONE" as SplitDirection),
     splitRatio: snap.windowState?.splitRatio ?? 0.5,
@@ -766,7 +791,7 @@ function hydrateVaultFields(snap: SamWorkspaceSnapshot) {
     activeTagFilter: null,
     selectedBlockIds: [],
     sidePeekPageId: null,
-    activeAiConversationId: snap.aiConversations[0]?.id ?? "conv_default",
+    activeAiConversationId: hydratedConversations[0].id,
   };
 }
 
