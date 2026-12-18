@@ -73,15 +73,32 @@ export function sanitizeHrefUrl(raw?: string | null): string {
 }
 
 /**
- * Remove scripts, iframes, manipuladores de evento (`on*=`) e URLs `javascript:`
- * antes de injetar HTML editável (`dangerouslySetInnerHTML`), preservando negrito, itálico, código e links.
+ * Remove scripts, iframes, manipuladores de evento (`on*=`), `srcdoc` e URLs `javascript:`
+ * antes de injetar HTML editável (`innerHTML` / `dangerouslySetInnerHTML`),
+ * preservando negrito, itálico, código e links seguros.
  */
 export function sanitizeInlineHtml(raw?: string | null): string {
-  const input = String(raw ?? "");
-  if (!input) return "";
-  return input
-    .replace(/<(script|iframe|object|embed|style|svg|math|form|meta|link)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
-    .replace(/<(script|iframe|object|embed|style|svg|math|form|meta|link)\b[^>]*\/?>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s+(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, ' $1="#"');
+  let clean = String(raw ?? "");
+  if (!clean) return "";
+  // Loop até ponto fixo (máx. 4 passadas) para neutralizar tags aninhadas como <scr<script>ipt>
+  for (let pass = 0; pass < 4; pass++) {
+    const prev = clean;
+    clean = clean
+      .replace(
+        /<(script|iframe|object|embed|style|svg|math|form|meta|link|base)\b[^>]*>[\s\S]*?<\/\1>/gi,
+        ""
+      )
+      .replace(
+        /<\/?(script|iframe|object|embed|style|svg|math|form|meta|link|base)\b[^>]*\/?>/gi,
+        ""
+      )
+      .replace(/(?:[\s/]+)on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
+      .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
+      .replace(
+        /(?:[\s/]+)(href|src)\s*=\s*(?:"[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*'|[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^\s>]*)/gi,
+        ' $1="#"'
+      );
+    if (clean === prev) break;
+  }
+  return clean;
 }

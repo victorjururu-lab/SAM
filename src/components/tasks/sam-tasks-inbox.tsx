@@ -118,13 +118,24 @@ export function SamTasksInboxView() {
   const handleAddReminder = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRemLabel.trim()) return;
+    const fallbackDay = new Date().toISOString().slice(0, 10);
+    const chosenDay = /^\d{4}-\d{2}-\d{2}$/.test(newRemDate.trim())
+      ? newRemDate.trim()
+      : fallbackDay;
+    const parsed = new Date(`${chosenDay}T09:00:00`);
+    const safeIso = Number.isNaN(parsed.getTime())
+      ? new Date().toISOString()
+      : parsed.toISOString();
+    if (chosenDay !== newRemDate) {
+      setNewRemDate(chosenDay);
+    }
     const targetPageId =
       useWorkspaceStore.getState().activePageId ||
       pages.find((p) => !p.isInTrash && p.kind !== "FOLDER")?.id ||
       "";
     addReminder({
       pageId: targetPageId,
-      remindAt: new Date(`${newRemDate}T09:00:00`).toISOString(),
+      remindAt: safeIso,
       label: newRemLabel.trim(),
     });
     setNewRemLabel("");

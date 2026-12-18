@@ -70,7 +70,7 @@ import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
-import { cn, stripHtmlToText } from "@/lib/utils/cn";
+import { cn, sanitizeInlineHtml, stripHtmlToText } from "@/lib/utils/cn";
 import {
   inferBlockTypeForFile,
   uploadSamFile,
@@ -586,7 +586,7 @@ export function SamBlockEditor({
                   .replace(/(?:<br\s*\/?>)+$/i, "")
                   .replace(/\[\[[^\]]*$/, "")
                   .replace(/@[^\s@<>]*$/, "");
-                const nextHtml = `${cleanedHtml}${chipHtml}&nbsp;`;
+                const nextHtml = sanitizeInlineHtml(`${cleanedHtml}${chipHtml}&nbsp;`);
                 if (domEl) {
                   domEl.innerHTML = nextHtml;
                   placeCaretAtEnd(domEl);
@@ -1283,15 +1283,16 @@ function SingleBlockRow({
     if (!el) return;
     const isUndoRedoSync = lastUndoRevRef.current !== undoRevision;
     lastUndoRevRef.current = undoRevision;
-    if (el.innerHTML === block.html) return;
+    const safeBlockHtml = sanitizeInlineHtml(block.html);
+    if (el.innerHTML === safeBlockHtml) return;
     const isFocused = document.activeElement === el;
     // Mesmo com o foco no bloco, sincroniza quando houve Ctrl+Z / Ctrl+Y ou inserção externa de link.
     const externalLinkInsert =
-      block.html.includes("sam-wiki-link") &&
+      safeBlockHtml.includes("sam-wiki-link") &&
       (el.innerHTML.match(/sam-wiki-link/g)?.length ?? 0) !==
-        (block.html.match(/sam-wiki-link/g)?.length ?? 0);
+        (safeBlockHtml.match(/sam-wiki-link/g)?.length ?? 0);
     if (!isFocused || externalLinkInsert || isUndoRedoSync) {
-      el.innerHTML = block.html;
+      el.innerHTML = safeBlockHtml;
       if (isFocused) placeCaretAtEnd(el);
     }
   }, [block.html, block.type, undoRevision]);
@@ -1329,10 +1330,11 @@ function SingleBlockRow({
         const m = text.match(rule.regex);
         if (m) {
           const rest = m[1] ?? "";
-          el.innerHTML = rest;
+          el.textContent = rest;
+          const safeRestHtml = sanitizeInlineHtml(el.innerHTML);
           updateBlock(block.id, {
             type: rule.type,
-            html: rest,
+            html: safeRestHtml,
             plainText: rest,
             ...(rule.checked !== undefined
               ? { props: { checked: rule.checked } }
@@ -1356,7 +1358,7 @@ function SingleBlockRow({
         useWorkspaceStore.getState().pages
       );
       if (converted.changed) {
-        const nextHtml = `${converted.html}&nbsp;`;
+        const nextHtml = sanitizeInlineHtml(`${converted.html}&nbsp;`);
         el.innerHTML = nextHtml;
         placeCaretAtEnd(el);
         onCloseMention();
@@ -1365,7 +1367,10 @@ function SingleBlockRow({
       }
     }
 
-    updateBlock(block.id, { html: el.innerHTML, plainText: text });
+    updateBlock(block.id, {
+      html: sanitizeInlineHtml(el.innerHTML),
+      plainText: text,
+    });
 
     const slashMatch = text.match(/(?:^|\s)\/([a-zA-Z0-9À-ÿ_-]*)$/);
     if (slashMatch) onTriggerSlash(slashMatch[1]);
@@ -1466,7 +1471,7 @@ function SingleBlockRow({
           `[data-sam-editable="${created.id}"]`
         );
         if (nextEl) {
-          if (afterHtml) nextEl.innerHTML = afterHtml;
+          if (afterHtml) nextEl.innerHTML = sanitizeInlineHtml(afterHtml);
           placeCaretAtStart(nextEl);
         }
       });
@@ -1497,9 +1502,9 @@ function SingleBlockRow({
             e.preventDefault();
             const joinOffset = prevEl.innerText.length;
             const currentHtml = el.innerHTML;
-            const mergedHtml = currentHtml
-              ? `${prevEl.innerHTML}${currentHtml}`
-              : prevEl.innerHTML;
+            const mergedHtml = sanitizeInlineHtml(
+              currentHtml ? `${prevEl.innerHTML}${currentHtml}` : prevEl.innerHTML
+            );
             const mergedPlain = currentText
               ? `${prevEl.innerText}${currentText}`
               : prevEl.innerText;

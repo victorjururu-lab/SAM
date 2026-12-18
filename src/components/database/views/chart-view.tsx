@@ -111,7 +111,12 @@ export function DatabaseChartView({
   }, [cellValues, groupProp, items, metricMode, metricProp]);
 
   const totalValue = series.reduce((acc, s) => acc + s.value, 0);
+  const totalAbsValue = series.reduce((acc, s) => acc + Math.abs(s.value), 0);
+  const maxAbsValue = Math.max(1, ...series.map((s) => Math.abs(s.value)));
+  const minValue = Math.min(0, ...series.map((s) => s.value));
   const maxValue = Math.max(1, ...series.map((s) => s.value));
+  const valueRange = Math.max(1, maxValue - minValue);
+  const hasNegativeValues = series.some((s) => s.value < 0);
 
   const setOption = (patch: Record<string, unknown>) =>
     updateDatabaseView(view.id, {
@@ -223,9 +228,14 @@ export function DatabaseChartView({
       {chartType === "BAR" && (
         <div className="space-y-3 py-2">
           {series.map((s) => {
-            const widthPct = Math.max(3, Math.round((s.value / maxValue) * 100));
+            const widthPct = Math.max(
+              3,
+              Math.round((Math.abs(s.value) / maxAbsValue) * 100)
+            );
             const sharePct =
-              totalValue > 0 ? Math.round((s.value / totalValue) * 100) : 0;
+              totalAbsValue > 0
+                ? Math.round((Math.abs(s.value) / totalAbsValue) * 100)
+                : 0;
             return (
               <div key={s.label} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
@@ -243,7 +253,7 @@ export function DatabaseChartView({
                   <div
                     style={{
                       width: `${widthPct}%`,
-                      backgroundColor: s.color,
+                      backgroundColor: s.value < 0 ? "#ef4444" : s.color,
                     }}
                     className="h-full rounded-sam-sm transition-all duration-500"
                   />
@@ -262,9 +272,10 @@ export function DatabaseChartView({
               const circ = 2 * Math.PI * r;
               let accOffset = 0;
               return series.map((s) => {
-                const frac = totalValue > 0 ? s.value / totalValue : 0;
-                const seg = frac * circ;
-                const dashArray = `${seg} ${circ - seg}`;
+                const magnitude = Math.abs(s.value);
+                const frac = totalAbsValue > 0 ? magnitude / totalAbsValue : 0;
+                const seg = Math.max(0, Math.min(circ, frac * circ));
+                const dashArray = `${seg} ${Math.max(0, circ - seg)}`;
                 const dashOffset = -accOffset;
                 accOffset += seg;
                 return (
@@ -274,7 +285,7 @@ export function DatabaseChartView({
                     cy="105"
                     r={r}
                     fill="none"
-                    stroke={s.color}
+                    stroke={s.value < 0 ? "#ef4444" : s.color}
                     strokeWidth="26"
                     strokeDasharray={dashArray}
                     strokeDashoffset={dashOffset}
@@ -297,14 +308,16 @@ export function DatabaseChartView({
               textAnchor="middle"
               className="fill-sam-ink-muted text-[11px]"
             >
-              Total
+              {hasNegativeValues ? "Saldo" : "Total"}
             </text>
           </svg>
 
           <div className="space-y-2 text-xs min-w-[200px]">
             {series.map((s) => {
               const pct =
-                totalValue > 0 ? Math.round((s.value / totalValue) * 100) : 0;
+                totalAbsValue > 0
+                  ? Math.round((Math.abs(s.value) / totalAbsValue) * 100)
+                  : 0;
               return (
                 <div
                   key={s.label}
@@ -312,7 +325,9 @@ export function DatabaseChartView({
                 >
                   <span className="flex items-center gap-2 text-sam-ink-primary font-medium">
                     <span
-                      style={{ backgroundColor: s.color }}
+                      style={{
+                        backgroundColor: s.value < 0 ? "#ef4444" : s.color,
+                      }}
                       className="w-3 h-3 rounded-full shrink-0"
                     />
                     {s.label}
@@ -346,6 +361,18 @@ export function DatabaseChartView({
               );
             })}
 
+            {hasNegativeValues && (
+              <line
+                x1="45"
+                y1={195 - ((0 - minValue) / valueRange) * 155}
+                x2="610"
+                y2={195 - ((0 - minValue) / valueRange) * 155}
+                stroke="hsl(var(--sam-ink-muted))"
+                strokeWidth="1"
+                strokeOpacity="0.5"
+              />
+            )}
+
             {(() => {
               if (series.length === 0) return null;
               const pts = series.map((s, idx) => {
@@ -353,7 +380,7 @@ export function DatabaseChartView({
                   series.length === 1
                     ? 325
                     : 65 + (idx / (series.length - 1)) * 520;
-                const y = 195 - (s.value / maxValue) * 155;
+                const y = 195 - ((s.value - minValue) / valueRange) * 155;
                 return { ...s, x, y };
               });
               const poly = pts.map((p) => `${p.x},${p.y}`).join(" ");

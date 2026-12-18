@@ -1577,6 +1577,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   };
 
   // Colar imagem da área de transferência (Ctrl+V) direto no Quadro Canvas
+  const uploadFilesAsCanvasCardsRef = useRef(uploadFilesAsCanvasCards);
+  uploadFilesAsCanvasCardsRef.current = uploadFilesAsCanvasCards;
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1589,11 +1592,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       const files = Array.from(e.clipboardData?.files ?? []);
       if (files.length === 0) return;
       e.preventDefault();
-      void uploadFilesAsCanvasCards(files);
+      void uploadFilesAsCanvasCardsRef.current(files);
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  });
+  }, []);
 
   // Grupos sempre renderizam atrás das notas; dentro de cada faixa respeita zIndex
   const orderedNodes = useMemo(() => {

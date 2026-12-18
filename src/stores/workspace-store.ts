@@ -113,6 +113,7 @@ export interface WorkspaceUiState {
 
 export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiState {
   hydrateFromServer: () => Promise<void>;
+  resetForAccountChange: () => void;
   persistToServer: (opts?: { force?: boolean }) => void;
   setOfflineStatus: (offline: boolean) => void;
   resolveSyncConflict: (
@@ -1311,6 +1312,45 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       }
     }
     set({ hydrated: true });
+  },
+
+  resetForAccountChange: () => {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+    persistDirty = false;
+    for (const key of Object.keys(vaultUndoHistories)) {
+      delete vaultUndoHistories[key];
+    }
+    const freshMulti = createInitialMultiVaultStorage();
+    const freshSnap =
+      freshMulti.vaultSnapshots[freshMulti.activeVaultId] ??
+      Object.values(freshMulti.vaultSnapshots)[0];
+    withHistoryPaused(() => {
+      rawSet({
+        ...hydrateVaultFields(freshSnap),
+        activeVaultId: freshMulti.activeVaultId,
+        vaultsMeta: freshMulti.vaultsMeta,
+        vaultSnapshots: freshMulti.vaultSnapshots,
+        hydrated: false,
+        savingState: "idle",
+        hasPendingOfflineChanges: false,
+        serverRevision: null,
+        syncConflict: null,
+        canUndo: false,
+        canRedo: false,
+        navigationHistory: [],
+        toastMessage: null,
+        isSearchOpen: false,
+        isAiPanelOpen: false,
+        isConnectionsPanelOpen: false,
+        isVaultSwitcherOpen: false,
+        isCommentsOpen: false,
+        isVersionHistoryOpen: false,
+        isTemplatesModalOpen: false,
+      });
+    });
   },
 
   persistToServer: (opts) => {

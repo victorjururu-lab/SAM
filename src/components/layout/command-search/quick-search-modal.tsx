@@ -32,6 +32,20 @@ export function QuickSearchModal() {
     [pages]
   );
 
+  // Pré-indexa blocos por página para busca O(P + B) instantânea mesmo em cofres grandes importados
+  const blocksByPageId = useMemo(() => {
+    const map = new Map<string, typeof blocks>();
+    for (const blk of blocks) {
+      let arr = map.get(blk.pageId);
+      if (!arr) {
+        arr = [];
+        map.set(blk.pageId, arr);
+      }
+      arr.push(blk);
+    }
+    return map;
+  }, [blocks]);
+
   const results = useMemo(() => {
     if (!isSearchOpen) return [];
     const q = normalizeSearchText(query);
@@ -66,7 +80,7 @@ export function QuickSearchModal() {
         if (dateFilter === "30D" && diffDays > 30) continue;
       }
 
-      const pageBlocks = blocks.filter((b) => b.pageId === page.id);
+      const pageBlocks = blocksByPageId.get(page.id) ?? [];
       const aliases = page.aliases ?? [];
       const tags = page.tags ?? [];
 
@@ -134,7 +148,7 @@ export function QuickSearchModal() {
     }
 
     return hits.sort((a, b) => b.score - a.score).slice(0, 20);
-  }, [activeNotes, blocks, dateFilter, folderFilter, isSearchOpen, query]);
+  }, [activeNotes, blocksByPageId, dateFilter, folderFilter, isSearchOpen, query]);
 
   useEffect(() => {
     setSelectedIndex(0);

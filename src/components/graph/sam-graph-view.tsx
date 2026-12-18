@@ -94,28 +94,53 @@ export function SamGraphView({
       };
     });
 
-    // Roda 75 iterações de relaxamento físico imediato para layout limpo e estável
+    // Ajusta iterações dinamicamente para evitar travamento da thread em cofres com centenas de notas
     const nodesCopy = initial.map((n) => ({ ...n }));
     const copyById = new Map(nodesCopy.map((n) => [n.id, n]));
     const idealDist = mode === "LOCAL" ? 85 : 135;
+    const nodeCount = nodesCopy.length;
+    const iterations =
+      nodeCount <= 80 ? 75 : nodeCount <= 160 ? 36 : nodeCount <= 300 ? 16 : 6;
+    const runFullPairwiseRepulsion = nodeCount <= 300;
 
-    for (let iter = 0; iter < 75; iter++) {
-      // Repulsão entre todos os pares
-      for (let i = 0; i < nodesCopy.length; i++) {
-        for (let j = i + 1; j < nodesCopy.length; j++) {
+    for (let iter = 0; iter < iterations; iter++) {
+      // Repulsão entre pares (para grafos gigantes >300 nós usa amostragem por vizinhança para manter fluidez)
+      if (runFullPairwiseRepulsion) {
+        for (let i = 0; i < nodeCount; i++) {
+          for (let j = i + 1; j < nodeCount; j++) {
+            const a = nodesCopy[i];
+            const b = nodesCopy[j];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            const distSq = dx * dx + dy * dy + 0.1;
+            const dist = Math.sqrt(distSq);
+            const force = (idealDist * idealDist * 0.55) / distSq;
+            dx = (dx / dist) * force;
+            dy = (dy / dist) * force;
+            a.vx -= dx;
+            a.vy -= dy;
+            b.vx += dx;
+            b.vy += dy;
+          }
+        }
+      } else {
+        const windowSize = 24;
+        for (let i = 0; i < nodeCount; i++) {
           const a = nodesCopy[i];
-          const b = nodesCopy[j];
-          let dx = b.x - a.x;
-          let dy = b.y - a.y;
-          const distSq = dx * dx + dy * dy + 0.1;
-          const dist = Math.sqrt(distSq);
-          const force = (idealDist * idealDist * 0.55) / distSq;
-          dx = (dx / dist) * force;
-          dy = (dy / dist) * force;
-          a.vx -= dx;
-          a.vy -= dy;
-          b.vx += dx;
-          b.vy += dy;
+          for (let offset = 1; offset <= windowSize; offset++) {
+            const b = nodesCopy[(i + offset) % nodeCount];
+            let dx = b.x - a.x;
+            let dy = b.y - a.y;
+            const distSq = dx * dx + dy * dy + 0.1;
+            const dist = Math.sqrt(distSq);
+            const force = (idealDist * idealDist * 0.45) / distSq;
+            dx = (dx / dist) * force;
+            dy = (dy / dist) * force;
+            a.vx -= dx;
+            a.vy -= dy;
+            b.vx += dx;
+            b.vy += dy;
+          }
         }
       }
 
@@ -246,11 +271,20 @@ export function SamGraphView({
     window.addEventListener("pointercancel", onUp);
   };
 
-  const handleGraphWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.12 : 0.89;
-    setGraphZoom((z) => Number(Math.max(0.4, Math.min(3.2, z * factor)).toFixed(2)));
-  };
+  // Listener wheel não-passivo para dar zoom no grafo sem rolar a página nem gerar aviso no console
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.12 : 0.89;
+      setGraphZoom((z) =>
+        Number(Math.max(0.4, Math.min(3.2, z * factor)).toFixed(2))
+      );
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => svg.removeEventListener("wheel", onWheel);
+  }, []);
 
   const isolatedCount = simNodes.filter((n) => n.degree === 0).length;
 
@@ -391,7 +425,6 @@ export function SamGraphView({
           ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
           onPointerDown={startBgPan}
-          onWheel={handleGraphWheel}
           className={cn(
             "w-full h-full max-h-[640px] select-none touch-none",
             isPanningBg ? "cursor-grabbing" : "cursor-grab"

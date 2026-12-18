@@ -35,6 +35,7 @@ import { SamLogo } from "@/components/brand/sam-logo";
 import { MobileBottomNav } from "@/components/layout/mobile/mobile-bottom-nav";
 import { SamCustomizerDrawer } from "@/components/appearance/sam-customizer-drawer";
 import { SamDialogModal } from "@/components/ui/sam-dialog-modal";
+import { useDialogStore } from "@/stores/dialog-store";
 import { SamSyncConflictModal } from "@/components/sync/sam-sync-conflict-modal";
 import { useAppearanceStore } from "@/stores/appearance-store";
 
@@ -219,9 +220,15 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       suppressHistoryPushRef.current = true;
 
       let handled = false;
+      const dialog = useDialogStore.getState();
 
-      // 1. Fecha primeiro qualquer modal, gaveta ou painel sobreposto aberto
-      if (app.isCustomizerOpen) {
+      // 0. Se houver diálogo de confirmação/prompt aberto, cancela-o primeiro
+      if (dialog.active) {
+        if (dialog.active.kind === "CONFIRM") dialog.closeConfirm(false);
+        else dialog.closePrompt(null);
+        handled = true;
+      } else if (app.isCustomizerOpen) {
+        // 1. Fecha primeiro qualquer modal, gaveta ou painel sobreposto aberto
         app.setCustomizerOpen(false);
         handled = true;
       } else if (ws.isSearchOpen) {
