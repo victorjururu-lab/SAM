@@ -14,7 +14,9 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import {
+  CalendarDays,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -26,6 +28,8 @@ import {
   FolderPlus,
   Hash,
   LayoutGrid,
+  LayoutTemplate,
+  MoreHorizontal,
   Palette,
   Pencil,
   Plus,
@@ -49,6 +53,8 @@ export function WorkspaceSidebar() {
     vaultsMeta,
     setVaultSwitcherOpen,
     pages,
+    blocks,
+    reminders,
     databases,
     activePageId,
     activeTagFilter,
@@ -56,6 +62,9 @@ export function WorkspaceSidebar() {
     isSidebarOpen,
     setSidebarOpen,
     openPageInTab,
+    openTodayDailyNote,
+    openTasksInboxInTab,
+    setTemplatesModalOpen,
     createPage,
     createFolder,
     createCanvasPage,
@@ -97,6 +106,15 @@ export function WorkspaceSidebar() {
     () => pages.filter((p) => !p.isInTrash),
     [pages]
   );
+
+  const pendingTodosCount = useMemo(() => {
+    const activeIds = new Set(activeNonTrashPages.map((p) => p.id));
+    const openBlocks = blocks.filter(
+      (b) => b.type === "TASK_ITEM" && !b.props?.checked && activeIds.has(b.pageId)
+    ).length;
+    const openRems = reminders.filter((r) => !r.triggered).length;
+    return openBlocks + openRems;
+  }, [activeNonTrashPages, blocks, reminders]);
 
   const allTags = useMemo(() => {
     const counts = new Map<string, number>();
@@ -384,6 +402,59 @@ export function WorkspaceSidebar() {
         </div>
       </div>
 
+      {/* Atalhos Rápidos de Produtividade (PC & Mobile): Hoje, Tarefas e Modelos */}
+      <div className="px-2 py-1.5 border-b border-sam-border/70 grid grid-cols-3 gap-1 text-[11px]">
+        <button
+          type="button"
+          onClick={() => {
+            openTodayDailyNote();
+            if (typeof window !== "undefined" && window.innerWidth < 768) {
+              setSidebarOpen(false);
+            }
+          }}
+          className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-sam-sm bg-sam-canvas/70 hover:bg-sam-subtle border border-sam-border/70 text-sam-ink-secondary hover:text-sam-ink-primary font-medium transition-colors"
+          title="Abrir ou criar a Nota de Hoje"
+        >
+          <CalendarDays className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+          <span className="truncate">Hoje</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            openTasksInboxInTab(false);
+            if (typeof window !== "undefined" && window.innerWidth < 768) {
+              setSidebarOpen(false);
+            }
+          }}
+          className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-sam-sm bg-sam-canvas/70 hover:bg-sam-subtle border border-sam-border/70 text-sam-ink-secondary hover:text-sam-ink-primary font-medium transition-colors"
+          title="Central de Tarefas e Lembretes"
+        >
+          <CheckSquare className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+          <span className="truncate">Tarefas</span>
+          {pendingTodosCount > 0 && (
+            <span className="px-1 rounded-full bg-sam-accent text-sam-accent-fg text-[9px] font-semibold leading-tight">
+              {pendingTodosCount > 99 ? "99+" : pendingTodosCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTemplatesModalOpen(true);
+            if (typeof window !== "undefined" && window.innerWidth < 768) {
+              setSidebarOpen(false);
+            }
+          }}
+          className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-sam-sm bg-sam-canvas/70 hover:bg-sam-subtle border border-sam-border/70 text-sam-ink-secondary hover:text-sam-ink-primary font-medium transition-colors"
+          title="Galeria de Modelos Prontos"
+        >
+          <LayoutTemplate className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+          <span className="truncate">Modelos</span>
+        </button>
+      </div>
+
       {/* Lista Principal com Drag & Drop de Notas e Pastas */}
       <DndContext
         sensors={sensors}
@@ -634,6 +705,7 @@ function DraggableExplorerNode({
   useEffect(() => {
     if (isEditing) setDraftTitle(item.title);
   }, [isEditing, item.title]);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const {
     attributes,
@@ -834,15 +906,119 @@ function DraggableExplorerNode({
           </span>
         )}
 
-        {/* Botões rápidos quando não estiver arrastando nem editando */}
+        {/* Menu ⋯ sempre tocável no celular (resolve ausência de hover no touch) */}
         {!isDraggingAny && !isEditing && (
           <div
-            className={cn(
-              "items-center gap-0.5 shrink-0",
-              isFolder
-                ? "flex md:hidden md:group-hover:flex"
-                : "hidden group-hover:flex"
+            className="relative md:hidden shrink-0"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen((v) => !v)}
+              className="p-1 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-ink-primary"
+              aria-label="Ações do item"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+            {mobileMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setMobileMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-7 z-50 w-44 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1 space-y-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onStartRename();
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-sam-ink-muted" />
+                    Renomear
+                  </button>
+                  {isFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onCreateSubfolder();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                    >
+                      <FolderPlus className="w-3.5 h-3.5 text-sam-ink-muted" />
+                      Nova subpasta
+                    </button>
+                  )}
+                  {!isCollection && !isCanvas && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onCreateChildNote();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                    >
+                      <Plus className="w-3.5 h-3.5 text-sam-ink-muted" />
+                      {isFolder ? "Nova nota aqui" : "Nova subnota"}
+                    </button>
+                  )}
+                  {!isFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onToggleFavorite();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                    >
+                      <Star
+                        className={cn(
+                          "w-3.5 h-3.5",
+                          item.isFavorite
+                            ? "fill-amber-400 text-amber-400"
+                            : "text-sam-ink-muted"
+                        )}
+                      />
+                      {item.isFavorite ? "Desfavoritar" : "Favoritar"}
+                    </button>
+                  )}
+                  {!isFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onDuplicate();
+                      }}
+                      className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-sam-ink-muted" />
+                      Duplicar
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onMoveToTrash();
+                    }}
+                    className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-danger"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Mover para Lixeira
+                  </button>
+                </div>
+              </>
             )}
+          </div>
+        )}
+
+        {/* Botões rápidos no desktop (hover) */}
+        {!isDraggingAny && !isEditing && (
+          <div
+            className="hidden md:group-hover:flex items-center gap-0.5 shrink-0"
             onClick={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >

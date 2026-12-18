@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   Bell,
   ExternalLink,
@@ -11,9 +11,12 @@ import {
   Phone,
   Plus,
   Sparkles,
+  Upload,
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samPrompt } from "@/stores/dialog-store";
+import { uploadSamFile } from "@/lib/upload/upload-media";
 import type {
   SamCellValue,
   SamDatabase,
@@ -187,10 +190,12 @@ export function PropertyCellEditor({
     addReminder,
     runAiAutofillProperty,
     setSidePeekPageId,
+    showToast,
   } = useWorkspaceStore();
 
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [newOptionName, setNewOptionName] = useState("");
+  const fileUploadRef = useRef<HTMLInputElement>(null);
 
   const cell = cellValues[page.id]?.[property.id];
 
@@ -435,6 +440,20 @@ export function PropertyCellEditor({
                 </button>
               ))}
 
+              {cell?.optionId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateCellValue(page.id, property.id, { optionId: null });
+                    setPopoverOpen(false);
+                  }}
+                  className="w-full text-left px-2 py-1 rounded hover:bg-sam-subtle text-[11px] text-sam-ink-muted hover:text-sam-danger flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  Limpar seleção
+                </button>
+              )}
+
               <form
                 onSubmit={(e) => {
                   e.preventDefault();
@@ -528,6 +547,19 @@ export function PropertyCellEditor({
                   </button>
                 );
               })}
+
+              {selectedIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateCellValue(page.id, property.id, { optionIds: [] })
+                  }
+                  className="w-full text-left px-2 py-1 rounded hover:bg-sam-subtle text-[11px] text-sam-ink-muted hover:text-sam-danger flex items-center gap-1"
+                >
+                  <X className="w-3 h-3" />
+                  Limpar tudo
+                </button>
+              )}
 
               <form
                 onSubmit={(e) => {
@@ -860,42 +892,102 @@ export function PropertyCellEditor({
     );
   }
 
-  // 13. ARQUIVOS E MÍDIA (FILES)
+  // 13. ARQUIVOS E MÍDIA (FILES — Upload real do aparelho + Link externo)
   if (property.type === "FILES") {
     const files = cell?.files ?? [];
     return (
       <div className="flex items-center gap-1 flex-wrap">
         {files.map((f) => (
-          <a
+          <span
             key={f.id}
-            href={sanitizeHrefUrl(f.url)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-subtle text-[10px] text-sam-accent hover:underline"
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-subtle text-[10px] text-sam-accent"
           >
-            <Paperclip className="w-2.5 h-2.5" />
-            <span className="max-w-[90px] truncate">{f.name}</span>
-          </a>
+            <a
+              href={sanitizeHrefUrl(f.url)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 hover:underline"
+            >
+              <Paperclip className="w-2.5 h-2.5 shrink-0" />
+              <span className="max-w-[90px] truncate">{f.name}</span>
+            </a>
+            <button
+              type="button"
+              onClick={() =>
+                updateCellValue(page.id, property.id, {
+                  files: files.filter((x) => x.id !== f.id),
+                })
+              }
+              className="text-sam-ink-muted hover:text-sam-danger"
+              title="Remover anexo"
+            >
+              <X className="w-2.5 h-2.5" />
+            </button>
+          </span>
         ))}
         <button
           type="button"
-          onClick={() => {
-            const url = window.prompt("URL ou nome do anexo:");
-            if (!url) return;
+          onClick={() => fileUploadRef.current?.click()}
+          className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
+          title="Enviar arquivo do aparelho"
+        >
+          <Upload className="w-3 h-3" />
+        </button>
+        <input
+          ref={fileUploadRef}
+          type="file"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (!file) return;
+            showToast(`Enviando "${file.name}"...`);
+            const uploaded = await uploadSamFile(file);
+            if (!uploaded.ok) {
+              showToast(uploaded.error);
+              return;
+            }
             updateCellValue(page.id, property.id, {
               files: [
                 ...files,
                 {
                   id: generateId("file"),
-                  name: url.split("/").pop() || "anexo",
-                  url,
+                  name: uploaded.fileName,
+                  url: uploaded.url,
+                  mimeType: uploaded.mimeType,
+                  sizeBytes: uploaded.sizeBytes,
+                },
+              ],
+            });
+            showToast(`"${uploaded.fileName}" anexado!`);
+          }}
+        />
+        <button
+          type="button"
+          onClick={async () => {
+            const url = await samPrompt({
+              title: "Anexar link de arquivo",
+              placeholder: "https://...",
+              inputType: "url",
+              confirmLabel: "Anexar",
+            });
+            if (!url?.trim()) return;
+            const safeUrl = sanitizeHrefUrl(url);
+            if (safeUrl === "#") return;
+            updateCellValue(page.id, property.id, {
+              files: [
+                ...files,
+                {
+                  id: generateId("file"),
+                  name: safeUrl.split("/").pop() || "anexo",
+                  url: safeUrl,
                   mimeType: "application/octet-stream",
                 },
               ],
             });
           }}
-          className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted"
-          title="Anexar arquivo"
+          className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
+          title="Anexar por link"
         >
           <Plus className="w-3 h-3" />
         </button>

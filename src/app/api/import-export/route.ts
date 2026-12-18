@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  getAdminStorageBucket,
   isFirebaseServerEnabled,
   resolveAuthenticatedUser,
   SamAuthError,
@@ -15,7 +17,7 @@ const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB
 
 export async function POST(request: Request) {
   try {
-    await resolveAuthenticatedUser(request);
+    const user = await resolveAuthenticatedUser(request);
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
     if (!file) {
@@ -36,23 +38,61 @@ export async function POST(request: Request) {
       );
     }
     const mimeType = file.type || "application/octet-stream";
+    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 
-    // Na nuvem (Cloud Run/Firebase), embute imagens pequenas (exceto SVG ativo) como Data URL
-    if (
-      isFirebaseServerEnabled() &&
-      bytes.length <= 450 * 1024 &&
-      /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mimeType)
-    ) {
-      return NextResponse.json({
-        fileName: file.name,
-        mimeType,
-        sizeBytes: bytes.length,
-        url: `data:${mimeType};base64,${bytes.toString("base64")}`,
-      });
+    // Na nuvem (Firebase App Hosting), tenta primeiro salvar no Firebase Storage (escala sem inflar o Firestore)
+    if (isFirebaseServerEnabled()) {
+      try {
+        const bucket = getAdminStorageBucket();
+        const objectPath = `users/${user.uid}/uploads/${safeName}`;
+        const downloadToken = crypto.randomUUID();
+        const isSvg =
+          mimeType.toLowerCase().includes("svg") ||
+          safeName.toLowerCase().endsWith(".svg");
+
+        await bucket.file(objectPath).save(bytes, {
+          resumable: false,
+          metadata: {
+            contentType: mimeType,
+            cacheControl: "public, max-age=31536000, immutable",
+            ...(isSvg
+              ? { contentDisposition: `attachment; filename="${safeName}"` }
+              : {}),
+            metadata: {
+              firebaseStorageDownloadTokens: downloadToken,
+            },
+          },
+        });
+
+        const publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(
+          objectPath
+        )}?alt=media&token=${downloadToken}`;
+
+        return NextResponse.json({
+          fileName: file.name,
+          mimeType,
+          sizeBytes: bytes.length,
+          url: publicUrl,
+          storage: "firebase-storage",
+        });
+      } catch {
+        // Fallback seguro caso o bucket do Firebase Storage ainda não tenha sido ativado no Console
+        if (
+          bytes.length <= 450 * 1024 &&
+          /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mimeType)
+        ) {
+          return NextResponse.json({
+            fileName: file.name,
+            mimeType,
+            sizeBytes: bytes.length,
+            url: `data:${mimeType};base64,${bytes.toString("base64")}`,
+            storage: "inline-data-url",
+          });
+        }
+      }
     }
 
     await fs.mkdir(UPLOAD_DIR, { recursive: true });
-    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
     const destPath = path.join(UPLOAD_DIR, safeName);
     await fs.writeFile(destPath, bytes);
 
@@ -61,6 +101,7 @@ export async function POST(request: Request) {
       mimeType,
       sizeBytes: bytes.length,
       url: `/api/import-export?file=${encodeURIComponent(safeName)}`,
+      storage: "local-disk",
     });
   } catch (err) {
     if (err instanceof SamAuthError) {

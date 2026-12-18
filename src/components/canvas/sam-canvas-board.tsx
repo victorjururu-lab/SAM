@@ -10,7 +10,10 @@ import {
   AlignStartHorizontal,
   AlignStartVertical,
   AlignVerticalSpaceAround,
+  ArrowDownToLine,
+  ArrowUpToLine,
   ChevronUp,
+  Copy,
   ExternalLink,
   FileText,
   Globe,
@@ -31,8 +34,8 @@ import {
   Upload,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
-import { samFetch } from "@/lib/firebase/client";
-import { isGuestModeActive } from "@/lib/storage/guest-storage";
+import { samPrompt } from "@/stores/dialog-store";
+import { uploadSamFile } from "@/lib/upload/upload-media";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import type {
   CanvasAnchorSide,
@@ -292,6 +295,12 @@ interface DraftConnection {
   hoverTargetSide: CanvasAnchorSide | null;
 }
 
+// Clipboard compartilhado entre quadros Canvas para Copiar/Colar (Ctrl+C / Ctrl+V)
+let canvasClipboardCache: {
+  nodes: SamCanvasNode[];
+  edges: SamCanvasEdge[];
+} | null = null;
+
 export function SamCanvasBoard({ page }: { page: SamPage }) {
   const {
     canvases,
@@ -305,6 +314,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     addCanvasEdge,
     updateCanvasEdge,
     deleteCanvasEdge,
+    setCanvasViewport,
     openPageInTab,
     showToast,
   } = useWorkspaceStore();
@@ -325,6 +335,38 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const zoomRef = useRef(zoom);
   panRef.current = pan;
   zoomRef.current = zoom;
+
+  // Estado local 60 FPS durante arraste/redimensionamento + guias magnéticas de alinhamento
+  const [liveNodeOverrides, setLiveNodeOverrides] = useState<
+    Record<string, Partial<Pick<SamCanvasNode, "x" | "y" | "width" | "height">>>
+  >({});
+  const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number }>({});
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
+
+  const displayNodes = useMemo(
+    () =>
+      board.nodes.map((n) =>
+        liveNodeOverrides[n.id] ? { ...n, ...liveNodeOverrides[n.id] } : n
+      ),
+    [board.nodes, liveNodeOverrides]
+  );
+
+  // Persiste pan e zoom do quadro com debounce (sem poluir o Ctrl+Z)
+  const viewportInitRef = useRef(true);
+  useEffect(() => {
+    if (viewportInitRef.current) {
+      viewportInitRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setCanvasViewport(page.id, {
+        x: Math.round(pan.x),
+        y: Math.round(pan.y),
+        zoom,
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [page.id, pan.x, pan.y, setCanvasViewport, zoom]);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -451,6 +493,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
       if (inInput) return;
 
+      const mod = e.ctrlKey || e.metaKey;
+      const lower = e.key.toLowerCase();
+
       if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
         e.preventDefault();
         deleteCanvasNodes(page.id, selectedIds);
@@ -459,20 +504,115 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         e.preventDefault();
         deleteCanvasEdge(page.id, selectedEdgeId);
         setSelectedEdgeId(null);
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+      } else if (mod && lower === "a") {
         e.preventDefault();
         setSelectedIds(board.nodes.map((n) => n.id));
+      } else if (mod && lower === "c" && selectedIds.length > 0) {
+        e.preventDefault();
+        const selSet = new Set(selectedIds);
+        const nodesToCopy = board.nodes.filter((n) => selSet.has(n.id));
+        const edgesToCopy = board.edges.filter(
+          (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
+        );
+        canvasClipboardCache = {
+          nodes: structuredClone(nodesToCopy),
+          edges: structuredClone(edgesToCopy),
+        };
+        showToast(
+          nodesToCopy.length > 1
+            ? `${nodesToCopy.length} cartões copiados`
+            : "Cartão copiado"
+        );
+      } else if (mod && lower === "d" && selectedIds.length > 0) {
+        e.preventDefault();
+        const selSet = new Set(selectedIds);
+        const srcNodes = board.nodes.filter((n) => selSet.has(n.id));
+        const srcEdges = board.edges.filter(
+          (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
+        );
+        const idMap = new Map<string, string>();
+        const newIds: string[] = [];
+        for (const n of srcNodes) {
+          const created = addCanvasNode(page.id, {
+            type: n.type,
+            x: n.x + 28,
+            y: n.y + 28,
+            width: n.width,
+            height: n.height,
+            color: n.color,
+            title: n.title,
+            hasHeader: n.hasHeader,
+            fontSize: n.fontSize,
+            text: n.text,
+            linkedPageId: n.linkedPageId,
+            url: n.url,
+          });
+          idMap.set(n.id, created.id);
+          newIds.push(created.id);
+        }
+        for (const ed of srcEdges) {
+          const nf = idMap.get(ed.fromNodeId);
+          const nt = idMap.get(ed.toNodeId);
+          if (nf && nt) {
+            addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
+          }
+        }
+        setSelectedIds(newIds);
+        showToast(newIds.length > 1 ? `${newIds.length} cartões duplicados` : "Cartão duplicado");
+      } else if (mod && lower === "v" && canvasClipboardCache?.nodes.length) {
+        e.preventDefault();
+        const idMap = new Map<string, string>();
+        const newIds: string[] = [];
+        for (const n of canvasClipboardCache.nodes) {
+          const created = addCanvasNode(page.id, {
+            type: n.type,
+            x: n.x + 32,
+            y: n.y + 32,
+            width: n.width,
+            height: n.height,
+            color: n.color,
+            title: n.title,
+            hasHeader: n.hasHeader,
+            fontSize: n.fontSize,
+            text: n.text,
+            linkedPageId: n.linkedPageId,
+            url: n.url,
+          });
+          idMap.set(n.id, created.id);
+          newIds.push(created.id);
+        }
+        for (const ed of canvasClipboardCache.edges) {
+          const nf = idMap.get(ed.fromNodeId);
+          const nt = idMap.get(ed.toNodeId);
+          if (nf && nt) {
+            addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
+          }
+        }
+        // Avança o deslocamento para colagens consecutivas
+        canvasClipboardCache = {
+          nodes: canvasClipboardCache.nodes.map((n) => ({
+            ...n,
+            x: n.x + 32,
+            y: n.y + 32,
+          })),
+          edges: canvasClipboardCache.edges,
+        };
+        setSelectedIds(newIds);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    addCanvasEdge,
+    addCanvasNode,
+    board.edges,
     board.nodes,
     deleteCanvasEdge,
     deleteCanvasNodes,
     page.id,
     selectedEdgeId,
     selectedIds,
+    showToast,
   ]);
 
   // Centraliza e amplia o zoom exatamente sobre um conjunto de notas (função "Ampliar na seleção")
@@ -777,32 +917,101 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
     const initialPositions = board.nodes
       .filter((n) => idsToMove.has(n.id))
-      .map((n) => ({ id: n.id, x: n.x, y: n.y }));
+      .map((n) => ({
+        id: n.id,
+        x: n.x,
+        y: n.y,
+        width: n.width,
+        height: n.height,
+      }));
+    const otherNodes = board.nodes.filter((n) => !idsToMove.has(n.id));
 
     let hasMoved = minThreshold <= 0;
+    let latestPositions = initialPositions.map((p) => ({ id: p.id, x: p.x, y: p.y }));
 
     const onMove = (ev: PointerEvent) => {
       if (pinchStateRef.current) return;
-      const dx = (ev.clientX - startClientX) / zoomRef.current;
-      const dy = (ev.clientY - startClientY) / zoomRef.current;
+      let dx = (ev.clientX - startClientX) / zoomRef.current;
+      let dy = (ev.clientY - startClientY) / zoomRef.current;
       if (!hasMoved && Math.hypot(dx, dy) > minThreshold) {
         hasMoved = true;
       }
       if (!hasMoved) return;
 
-      updateCanvasNodesBatch(
-        page.id,
-        initialPositions.map((p) => ({
-          id: p.id,
-          patch: { x: Math.round(p.x + dx), y: Math.round(p.y + dy) },
-        }))
-      );
+      // Guias magnéticas de alinhamento (segure Alt para ignorar o snap)
+      let guideX: number | undefined;
+      let guideY: number | undefined;
+      if (!ev.altKey && initialPositions.length > 0 && otherNodes.length > 0) {
+        const minX = Math.min(...initialPositions.map((p) => p.x)) + dx;
+        const maxX = Math.max(...initialPositions.map((p) => p.x + p.width)) + dx;
+        const midX = (minX + maxX) / 2;
+        const minY = Math.min(...initialPositions.map((p) => p.y)) + dy;
+        const maxY = Math.max(...initialPositions.map((p) => p.y + p.height)) + dy;
+        const midY = (minY + maxY) / 2;
+
+        const SNAP_TOL = 6;
+        let bestDx = SNAP_TOL + 1;
+        let bestDy = SNAP_TOL + 1;
+
+        for (const o of otherNodes) {
+          const oXs = [o.x, o.x + o.width / 2, o.x + o.width];
+          const myXs = [minX, midX, maxX];
+          for (const ox of oXs) {
+            for (const mx of myXs) {
+              const diff = ox - mx;
+              if (Math.abs(diff) < Math.abs(bestDx)) {
+                bestDx = diff;
+                guideX = ox;
+              }
+            }
+          }
+          const oYs = [o.y, o.y + o.height / 2, o.y + o.height];
+          const myYs = [minY, midY, maxY];
+          for (const oy of oYs) {
+            for (const my of myYs) {
+              const diff = oy - my;
+              if (Math.abs(diff) < Math.abs(bestDy)) {
+                bestDy = diff;
+                guideY = oy;
+              }
+            }
+          }
+        }
+        if (Math.abs(bestDx) <= SNAP_TOL) dx += bestDx;
+        else guideX = undefined;
+        if (Math.abs(bestDy) <= SNAP_TOL) dy += bestDy;
+        else guideY = undefined;
+      }
+
+      latestPositions = initialPositions.map((p) => ({
+        id: p.id,
+        x: Math.round(p.x + dx),
+        y: Math.round(p.y + dy),
+      }));
+
+      const overrides: Record<string, Partial<Pick<SamCanvasNode, "x" | "y" | "width" | "height">>> = {};
+      for (const pos of latestPositions) {
+        overrides[pos.id] = { x: pos.x, y: pos.y };
+      }
+      setLiveNodeOverrides(overrides);
+      setSnapGuides({ x: guideX, y: guideY });
     };
 
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      setLiveNodeOverrides({});
+      setSnapGuides({});
+      if (hasMoved) {
+        updateCanvasNodesBatch(
+          page.id,
+          latestPositions.map((p) => ({
+            id: p.id,
+            patch: { x: p.x, y: p.y },
+          }))
+        );
+      }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -990,19 +1199,27 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     const startY = e.clientY;
     const origW = node.width;
     const origH = node.height;
+    let nextW = origW;
+    let nextH = origH;
 
     const onMove = (ev: PointerEvent) => {
       const dw = (ev.clientX - startX) / zoomRef.current;
       const dh = (ev.clientY - startY) / zoomRef.current;
-      updateCanvasNode(page.id, node.id, {
-        width: Math.max(170, Math.round(origW + dw)),
-        height: Math.max(90, Math.round(origH + dh)),
-      });
+      nextW = Math.max(170, Math.round(origW + dw));
+      nextH = Math.max(90, Math.round(origH + dh));
+      setLiveNodeOverrides({ [node.id]: { width: nextW, height: nextH } });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      setLiveNodeOverrides({});
+      if (nextW !== origW || nextH !== origH) {
+        updateCanvasNode(page.id, node.id, {
+          width: nextW,
+          height: nextH,
+        });
+      }
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
@@ -1010,12 +1227,65 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   };
 
   // =========================================================================
-  // AÇÕES DA BARRA DE SELEÇÃO (Apagar, Cor, Ampliar, Grupo, Alinhar)
+  // AÇÕES DA BARRA DE SELEÇÃO (Apagar, Cor, Ampliar, Grupo, Alinhar, Duplicar, Camadas)
   // =========================================================================
   const selectedNodes = useMemo(
-    () => board.nodes.filter((n) => selectedIds.includes(n.id)),
-    [board.nodes, selectedIds]
+    () => displayNodes.filter((n) => selectedIds.includes(n.id)),
+    [displayNodes, selectedIds]
   );
+
+  const handleDuplicateSelected = () => {
+    if (selectedNodes.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const srcEdges = board.edges.filter(
+      (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
+    );
+    const idMap = new Map<string, string>();
+    const newIds: string[] = [];
+    for (const n of selectedNodes) {
+      const created = addCanvasNode(page.id, {
+        type: n.type,
+        x: n.x + 28,
+        y: n.y + 28,
+        width: n.width,
+        height: n.height,
+        color: n.color,
+        title: n.title,
+        hasHeader: n.hasHeader,
+        fontSize: n.fontSize,
+        text: n.text,
+        linkedPageId: n.linkedPageId,
+        url: n.url,
+      });
+      idMap.set(n.id, created.id);
+      newIds.push(created.id);
+    }
+    for (const ed of srcEdges) {
+      const nf = idMap.get(ed.fromNodeId);
+      const nt = idMap.get(ed.toNodeId);
+      if (nf && nt) {
+        addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
+      }
+    }
+    setSelectedIds(newIds);
+    showToast(newIds.length > 1 ? `${newIds.length} cartões duplicados` : "Cartão duplicado");
+  };
+
+  const handleChangeZOrder = (direction: "FRONT" | "BACK") => {
+    if (selectedNodes.length === 0) return;
+    const allZ = board.nodes.map((n) => n.zIndex ?? 0);
+    const maxZ = allZ.length > 0 ? Math.max(...allZ) : 0;
+    const minZ = allZ.length > 0 ? Math.min(...allZ) : 0;
+    updateCanvasNodesBatch(
+      page.id,
+      selectedNodes.map((n, idx) => ({
+        id: n.id,
+        patch: {
+          zIndex: direction === "FRONT" ? maxZ + 1 + idx : minZ - 1 - idx,
+        },
+      }))
+    );
+  };
 
   const selectionBounds = useMemo(() => {
     if (selectedNodes.length === 0) return null;
@@ -1189,6 +1459,38 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     createTextCardAt(false, pt.x - 130, pt.y - 75);
   };
 
+  const uploadFilesAsCanvasCards = async (
+    files: File[],
+    worldPos?: { x: number; y: number }
+  ) => {
+    if (files.length === 0) return;
+    const base = worldPos ?? getViewportCenterWorld();
+    let offset = 0;
+    for (const file of files) {
+      const isPdf =
+        file.type === "application/pdf" ||
+        file.name.toLowerCase().endsWith(".pdf");
+      const cardType: "IMAGE_CARD" | "PDF_CARD" = isPdf
+        ? "PDF_CARD"
+        : "IMAGE_CARD";
+      showToast(`Enviando "${file.name}"...`);
+      const uploaded = await uploadSamFile(file);
+      if (!uploaded.ok) {
+        showToast(uploaded.error);
+        continue;
+      }
+      addCanvasNode(page.id, {
+        type: cardType,
+        x: Math.round(base.x + offset),
+        y: Math.round(base.y + offset),
+        title: uploaded.fileName,
+        url: uploaded.url,
+        color: cardType === "PDF_CARD" ? "rose" : "emerald",
+      });
+      offset += 24;
+    }
+  };
+
   const handleFileUploadCard = async (
     e: React.ChangeEvent<HTMLInputElement>,
     cardType: "IMAGE_CARD" | "PDF_CARD"
@@ -1196,66 +1498,51 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-
-    if (isGuestModeActive()) {
-      const allowedImage =
-        cardType === "IMAGE_CARD" && /^image\/(png|jpe?g|gif|webp)$/i.test(file.type);
-      if (!allowedImage || file.size > 450 * 1024) {
-        showToast(
-          "No modo convidado, envie imagens (PNG/JPG/WebP/GIF) de até 450 KB."
-        );
-        return;
-      }
-      const reader = new FileReader();
-      reader.onload = () => {
-        if (typeof reader.result !== "string") return;
-        const center = getViewportCenterWorld();
-        addCanvasNode(page.id, {
-          type: cardType,
-          x: center.x,
-          y: center.y,
-          title: file.name,
-          url: reader.result,
-          color: "emerald",
-        });
-      };
-      reader.readAsDataURL(file);
+    const uploaded = await uploadSamFile(file);
+    if (!uploaded.ok) {
+      showToast(uploaded.error);
       return;
     }
-
-    const form = new FormData();
-    form.append("file", file);
-    try {
-      const res = await samFetch("/api/import-export", {
-        method: "POST",
-        body: form,
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { url: string; fileName: string };
-        const center = getViewportCenterWorld();
-        addCanvasNode(page.id, {
-          type: cardType,
-          x: center.x,
-          y: center.y,
-          title: data.fileName,
-          url: data.url,
-          color: cardType === "PDF_CARD" ? "rose" : "emerald",
-        });
-      } else {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        showToast(errBody.error || "Não foi possível enviar o arquivo para o quadro.");
-      }
-    } catch {
-      showToast("Falha de conexão ao enviar o arquivo.");
-    }
+    const center = getViewportCenterWorld();
+    addCanvasNode(page.id, {
+      type: cardType,
+      x: center.x,
+      y: center.y,
+      title: uploaded.fileName,
+      url: uploaded.url,
+      color: cardType === "PDF_CARD" ? "rose" : "emerald",
+    });
   };
 
-  // Grupos sempre renderizam atrás das notas
+  // Colar imagem da área de transferência (Ctrl+V) direto no Quadro Canvas
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable);
+      if (inInput) return;
+      const files = Array.from(e.clipboardData?.files ?? []);
+      if (files.length === 0) return;
+      e.preventDefault();
+      void uploadFilesAsCanvasCards(files);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  });
+
+  // Grupos sempre renderizam atrás das notas; dentro de cada faixa respeita zIndex
   const orderedNodes = useMemo(() => {
-    const groups = board.nodes.filter((n) => n.type === "GROUP_CARD");
-    const regular = board.nodes.filter((n) => n.type !== "GROUP_CARD");
+    const groups = displayNodes
+      .filter((n) => n.type === "GROUP_CARD")
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
+    const regular = displayNodes
+      .filter((n) => n.type !== "GROUP_CARD")
+      .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
     return [...groups, ...regular];
-  }, [board.nodes]);
+  }, [displayNodes]);
 
   const marqueeRect = marquee
     ? {
@@ -1271,6 +1558,25 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       ref={boardRef}
       onMouseDown={handleBoardMouseDown}
       onDoubleClick={handleBoardDoubleClick}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes("Files")) {
+          e.preventDefault();
+          if (!isFileDragOver) setIsFileDragOver(true);
+        }
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsFileDragOver(false);
+        }
+      }}
+      onDrop={(e) => {
+        setIsFileDragOver(false);
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        if (files.length === 0) return;
+        e.preventDefault();
+        const pt = screenToWorld(e.clientX, e.clientY);
+        void uploadFilesAsCanvasCards(files, { x: pt.x - 130, y: pt.y - 80 });
+      }}
       onAuxClick={(e) => {
         if (e.button === 1) e.preventDefault();
       }}
@@ -1288,6 +1594,13 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         isPanning ? "cursor-grabbing" : "cursor-default"
       )}
     >
+      {isFileDragOver && (
+        <div className="pointer-events-none absolute inset-4 z-50 rounded-sam-xl border-2 border-dashed border-sam-accent bg-sam-accent-soft/25 flex items-center justify-center">
+          <div className="px-5 py-3 rounded-sam-lg bg-sam-elevated border border-sam-accent shadow-sam-float text-sm font-medium text-sam-accent">
+            Solte imagens ou PDFs para criar cartões neste quadro
+          </div>
+        </div>
+      )}
       {/* Cabeçalho Flutuante Minimalista */}
       <div
         data-canvas-ui
@@ -1439,8 +1752,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           </defs>
 
           {board.edges.map((edge: SamCanvasEdge) => {
-            const from = board.nodes.find((n) => n.id === edge.fromNodeId);
-            const to = board.nodes.find((n) => n.id === edge.toNodeId);
+            const from = displayNodes.find((n) => n.id === edge.fromNodeId);
+            const to = displayNodes.find((n) => n.id === edge.toNodeId);
             if (!from || !to) return null;
 
             const { fromSide, toSide } = chooseAutoSides(
@@ -1552,6 +1865,33 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
               strokeWidth={2.2}
               strokeDasharray="6 4"
               markerEnd="url(#sam-arrow-draft)"
+            />
+          )}
+          {/* Guias magnéticas de alinhamento durante arraste */}
+          {snapGuides.x !== undefined && (
+            <line
+              x1={snapGuides.x}
+              y1={-4000}
+              x2={snapGuides.x}
+              y2={6000}
+              stroke="hsl(var(--sam-accent))"
+              strokeWidth={1.25 / zoom}
+              strokeDasharray="5 4"
+              strokeOpacity={0.75}
+              className="pointer-events-none"
+            />
+          )}
+          {snapGuides.y !== undefined && (
+            <line
+              x1={-4000}
+              y1={snapGuides.y}
+              x2={6000}
+              y2={snapGuides.y}
+              stroke="hsl(var(--sam-accent))"
+              strokeWidth={1.25 / zoom}
+              strokeDasharray="5 4"
+              strokeOpacity={0.75}
+              className="pointer-events-none"
             />
           )}
         </svg>
@@ -1722,6 +2062,24 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 icon={<Group className="w-4 h-4" />}
                 title="Criar grupo"
                 onClick={handleCreateGroupFromSelection}
+              />
+
+              <ToolbarIconBtn
+                icon={<Copy className="w-4 h-4" />}
+                title="Duplicar seleção (Ctrl+D)"
+                onClick={handleDuplicateSelected}
+              />
+
+              <ToolbarIconBtn
+                icon={<ArrowUpToLine className="w-4 h-4" />}
+                title="Trazer para frente"
+                onClick={() => handleChangeZOrder("FRONT")}
+              />
+
+              <ToolbarIconBtn
+                icon={<ArrowDownToLine className="w-4 h-4" />}
+                title="Enviar para trás"
+                onClick={() => handleChangeZOrder("BACK")}
               />
 
               {selectedNodes.length >= 2 && (
@@ -2477,16 +2835,27 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
         <button
           type="button"
-          onClick={() => {
-            const url = window.prompt("Endereço do site (https://...):", "https://");
-            if (!url) return;
+          onClick={async () => {
+            const url = await samPrompt({
+              title: "Adicionar cartão de site",
+              defaultValue: "https://",
+              placeholder: "https://exemplo.com",
+              inputType: "url",
+              confirmLabel: "Adicionar",
+            });
+            if (!url?.trim()) return;
+            const safeUrl = sanitizeHrefUrl(url);
+            if (safeUrl === "#") {
+              showToast("Endereço inválido. Use http:// ou https://.");
+              return;
+            }
             const center = getViewportCenterWorld();
             addCanvasNode(page.id, {
               type: "WEBSITE_CARD",
               x: center.x,
               y: center.y,
-              title: url.replace(/^https?:\/\//, "").split("/")[0],
-              url,
+              title: safeUrl.replace(/^https?:\/\//, "").split("/")[0],
+              url: safeUrl,
               color: "default",
             });
           }}

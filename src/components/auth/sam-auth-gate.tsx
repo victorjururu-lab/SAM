@@ -29,6 +29,7 @@ import {
   type GuestMigrationSummary,
 } from "@/lib/storage/guest-storage";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samConfirm } from "@/stores/dialog-store";
 
 interface SamAuthContextValue {
   cloudEnabled: boolean;
@@ -287,10 +288,14 @@ export function SamRibbonAccountButton() {
   return (
     <button
       type="button"
-      onClick={() => {
-        if (window.confirm(`Sair da conta ${user.email ?? user.displayName ?? ""}?`)) {
-          signOut();
-        }
+      onClick={async () => {
+        const ok = await samConfirm({
+          title: "Sair da conta Google?",
+          message: `Você está conectado como ${user.email ?? user.displayName ?? "sua conta"}. Suas notas sincronizadas continuarão seguras na nuvem.`,
+          confirmLabel: "Sair",
+          danger: true,
+        });
+        if (ok) signOut();
       }}
       title={`Conectado como ${user.displayName || user.email} — clique para sair`}
       className="w-8 h-8 rounded-full bg-sam-accent-soft border border-sam-accent/40 text-sam-accent flex items-center justify-center text-xs font-semibold hover:bg-rose-500/15 hover:text-rose-500 hover:border-rose-500/40 transition-colors group overflow-hidden"

@@ -23,6 +23,8 @@ import {
 import { PropertyCellEditor } from "@/components/database/properties/property-cell-editor";
 import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
+import { SamTasksInboxView } from "@/components/tasks/sam-tasks-inbox";
+import { SamTemplatesModal } from "@/components/templates/sam-templates-modal";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
 import {
   SamAuthGate,
@@ -32,6 +34,8 @@ import {
 import { SamLogo } from "@/components/brand/sam-logo";
 import { MobileBottomNav } from "@/components/layout/mobile/mobile-bottom-nav";
 import { SamCustomizerDrawer } from "@/components/appearance/sam-customizer-drawer";
+import { SamDialogModal } from "@/components/ui/sam-dialog-modal";
+import { SamSyncConflictModal } from "@/components/sync/sam-sync-conflict-modal";
 import { useAppearanceStore } from "@/stores/appearance-store";
 
 export function SamWorkspaceApp({ initialPageId }: { initialPageId?: string }) {
@@ -109,6 +113,19 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       }
     });
   }, [authSessionKey, hydrateFromServer, initialPageId, openPageInTab]);
+
+  // Monitora conexão de internet para ativar fila offline e sincronização automática
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onOffline = () => useWorkspaceStore.getState().setOfflineStatus(true);
+    const onOnline = () => useWorkspaceStore.getState().setOfflineStatus(false);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
 
   useEffect(() => {
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -209,6 +226,9 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
         handled = true;
       } else if (ws.isSearchOpen) {
         ws.setSearchOpen(false);
+        handled = true;
+      } else if (ws.isTemplatesModalOpen) {
+        ws.setTemplatesModalOpen(false);
         handled = true;
       } else if (ws.isVaultSwitcherOpen) {
         ws.setVaultSwitcherOpen(false);
@@ -376,6 +396,10 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
     if (activeTab.kind === "GRAPH_GLOBAL") {
       return <SamGraphView mode="GLOBAL" />;
+    }
+
+    if (activeTab.kind === "TASKS_INBOX") {
+      return <SamTasksInboxView />;
     }
 
     const tabPage =
@@ -653,7 +677,10 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       <VersionHistoryModal />
       <DatabaseItemSidePeekDrawer />
       <SamCustomizerDrawer />
+      <SamTemplatesModal />
       <SamGuestMigrationModal />
+      <SamSyncConflictModal />
+      <SamDialogModal />
 
       {/* Aviso discreto flutuante para Desfazer / Refazer / Navegação */}
       {toastMessage && (

@@ -16,6 +16,7 @@ import {
   Underline,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samPrompt } from "@/stores/dialog-store";
 import { escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 interface FloatingToolbarProps {
@@ -79,9 +80,30 @@ export function FloatingSelectionToolbar({
     );
   };
 
-  const handleInlineEquation = () => {
-    const latex = window.prompt("Equação inline (LaTeX):", selectedText);
-    if (!latex) return;
+  const captureSelectionRange = (): Range | null => {
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return null;
+    return sel.getRangeAt(0).cloneRange();
+  };
+
+  const restoreSelectionRange = (range: Range | null) => {
+    if (!range) return;
+    const sel = window.getSelection();
+    if (!sel) return;
+    sel.removeAllRanges();
+    sel.addRange(range);
+  };
+
+  const handleInlineEquation = async () => {
+    const savedRange = captureSelectionRange();
+    const latex = await samPrompt({
+      title: "Equação matemática inline (LaTeX)",
+      defaultValue: selectedText,
+      placeholder: "Ex: E = mc^2",
+      confirmLabel: "Inserir",
+    });
+    if (!latex?.trim()) return;
+    restoreSelectionRange(savedRange);
     let rendered = escapeHtml(latex);
     try {
       rendered = katex.renderToString(latex, { throwOnError: false });
@@ -93,19 +115,32 @@ export function FloatingSelectionToolbar({
     );
   };
 
-  const handleLink = () => {
-    const url = window.prompt("URL do link:", "https://");
-    if (!url) return;
+  const handleLink = async () => {
+    const savedRange = captureSelectionRange();
+    const url = await samPrompt({
+      title: "Inserir link na seleção",
+      defaultValue: "https://",
+      placeholder: "https://exemplo.com",
+      inputType: "url",
+      confirmLabel: "Aplicar link",
+    });
+    if (!url?.trim()) return;
     const safeUrl = sanitizeHrefUrl(url);
     if (safeUrl === "#") return;
+    restoreSelectionRange(savedRange);
     execFormat("createLink", safeUrl);
   };
 
-  const handleInlineComment = () => {
-    const commentText = window.prompt(
-      `Comentário sobre "${selectedText.slice(0, 40)}":`
-    );
+  const handleInlineComment = async () => {
+    const savedRange = captureSelectionRange();
+    const commentText = await samPrompt({
+      title: "Adicionar comentário",
+      message: `Sobre: "${selectedText.slice(0, 60)}${selectedText.length > 60 ? "…" : ""}"`,
+      placeholder: "Escreva seu comentário...",
+      confirmLabel: "Comentar",
+    });
     if (!commentText?.trim()) return;
+    restoreSelectionRange(savedRange);
     const anchorId = `anc_${Date.now()}`;
     wrapSelectionWithHtml(
       `<mark class="bg-amber-400/25 border-b-2 border-amber-400 text-inherit px-0.5 rounded-xs" data-comment-anchor="${anchorId}">${escapeHtml(selectedText)}</mark>`

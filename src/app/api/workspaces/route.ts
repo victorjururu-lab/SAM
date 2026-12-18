@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import {
   loadMultiVaultStorage,
+  SamSyncConflictError,
   saveMultiVaultStorage,
 } from "@/server/services/workspace-repository";
 import {
@@ -35,9 +36,35 @@ export async function PUT(request: Request) {
         { status: 400 }
       );
     }
-    await saveMultiVaultStorage(body, user.uid);
-    return NextResponse.json({ ok: true, savedAt: new Date().toISOString() });
+
+    const revHeader = request.headers.get("x-sam-expected-revision");
+    const forceHeader = request.headers.get("x-sam-force-sync") === "1";
+    const expectedRevision =
+      revHeader !== null && revHeader !== "" && Number.isFinite(Number(revHeader))
+        ? Number(revHeader)
+        : undefined;
+
+    const result = await saveMultiVaultStorage(body, user.uid, {
+      expectedRevision,
+      force: forceHeader,
+    });
+    return NextResponse.json({
+      ok: true,
+      savedAt: result.savedAt,
+      revision: result.revision,
+    });
   } catch (err) {
+    if (err instanceof SamSyncConflictError) {
+      return NextResponse.json(
+        {
+          conflict: true,
+          error: err.message,
+          serverRevision: err.serverRevision,
+          serverStorage: err.serverStorage,
+        },
+        { status: 409 }
+      );
+    }
     if (err instanceof SamAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

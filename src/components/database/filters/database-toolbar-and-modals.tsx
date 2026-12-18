@@ -2,15 +2,20 @@
 
 import React, { useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   ArrowUpDown,
   BarChart3,
   Calendar,
+  Eye,
+  EyeOff,
   Filter,
   GanttChartSquare,
   Kanban,
   LayoutGrid,
   List,
   Plus,
+  SlidersHorizontal,
   Sparkles,
   Table,
   Trash2,
@@ -112,6 +117,9 @@ export function DatabaseViewsToolbar({
     addDatabaseView,
     updateDatabaseView,
     deleteDatabaseView,
+    updateDatabaseProperty,
+    deleteDatabaseProperty,
+    reorderDatabaseProperty,
     createPage,
     runAiAutofillProperty,
   } = useWorkspaceStore();
@@ -119,6 +127,7 @@ export function DatabaseViewsToolbar({
   const [addViewOpen, setAddViewOpen] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [sortOpen, setSortOpen] = useState(false);
+  const [propsOpen, setPropsOpen] = useState(false);
 
   const templates = pages.filter((p) => p.isTemplate && !p.isInTrash);
   const aiProps = properties.filter(
@@ -277,6 +286,21 @@ export function DatabaseViewsToolbar({
 
           <button
             type="button"
+            onClick={() => setPropsOpen((v) => !v)}
+            className={cn(
+              "flex items-center gap-1 px-2.5 py-1 rounded-sam-sm text-xs border transition-colors",
+              propsOpen
+                ? "border-sam-accent bg-sam-accent-soft text-sam-accent font-medium"
+                : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:bg-sam-subtle"
+            )}
+            title="Renomear, reordenar, ocultar ou alterar tipo das colunas"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Propriedades</span>
+          </button>
+
+          <button
+            type="button"
             onClick={onOpenNewProperty}
             className="flex items-center gap-1 px-2.5 py-1 rounded-sam-sm text-xs bg-sam-surface border border-sam-border text-sam-ink-secondary hover:text-sam-ink-primary"
           >
@@ -420,6 +444,159 @@ export function DatabaseViewsToolbar({
           </button>
         </div>
       )}
+
+      {/* Gerenciador Completo de Propriedades / Colunas (Visibilidade, Ordem, Nome, Tipo e Exclusão) */}
+      {propsOpen && (
+        <div className="p-3 rounded-sam-md bg-sam-elevated border border-sam-border space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-semibold text-sam-ink-primary">
+              Gerenciar Propriedades & Colunas desta Visualização
+            </span>
+            <button
+              type="button"
+              onClick={() => setPropsOpen(false)}
+              className="text-sam-ink-muted hover:text-sam-ink-primary"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+            {properties
+              .slice()
+              .sort((a, b) => {
+                if (a.type === "TITLE") return -1;
+                if (b.type === "TITLE") return 1;
+                return a.sortOrder.localeCompare(b.sortOrder);
+              })
+              .map((prop, idx, arr) => {
+                const isTitle = prop.type === "TITLE";
+                const visEntry = activeView.visibleProperties.find(
+                  (vp) => vp.propertyId === prop.id
+                );
+                const isVisible = visEntry ? visEntry.visible !== false : true;
+                const toggleVisibility = () => {
+                  if (isTitle) return;
+                  const exists = activeView.visibleProperties.some(
+                    (vp) => vp.propertyId === prop.id
+                  );
+                  const nextVis = exists
+                    ? activeView.visibleProperties.map((vp) =>
+                        vp.propertyId === prop.id
+                          ? { ...vp, visible: !isVisible }
+                          : vp
+                      )
+                    : [
+                        ...activeView.visibleProperties,
+                        { propertyId: prop.id, visible: !isVisible, widthPx: 165 },
+                      ];
+                  updateDatabaseView(activeView.id, {
+                    visibleProperties: nextVis,
+                  });
+                };
+
+                return (
+                  <div
+                    key={prop.id}
+                    className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 px-2 py-1.5 rounded-sam-sm bg-sam-surface border border-sam-border"
+                  >
+                    <button
+                      type="button"
+                      disabled={isTitle}
+                      onClick={toggleVisibility}
+                      title={
+                        isTitle
+                          ? "A coluna Título sempre fica visível"
+                          : isVisible
+                            ? "Ocultar coluna nesta visualização"
+                            : "Mostrar coluna nesta visualização"
+                      }
+                      className={cn(
+                        "p-1 rounded hover:bg-sam-subtle shrink-0",
+                        isTitle
+                          ? "opacity-35 cursor-not-allowed"
+                          : isVisible
+                            ? "text-sam-accent"
+                            : "text-sam-ink-faint"
+                      )}
+                    >
+                      {isVisible ? (
+                        <Eye className="w-3.5 h-3.5" />
+                      ) : (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+
+                    <input
+                      type="text"
+                      value={prop.name}
+                      onChange={(e) =>
+                        updateDatabaseProperty(prop.id, { name: e.target.value })
+                      }
+                      className="flex-1 min-w-[110px] bg-sam-elevated border border-sam-border rounded px-2 py-1 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                    />
+
+                    {!isTitle ? (
+                      <select
+                        value={prop.type}
+                        onChange={(e) =>
+                          updateDatabaseProperty(prop.id, {
+                            type: e.target.value as PropertyType,
+                          })
+                        }
+                        className="bg-sam-elevated border border-sam-border rounded px-2 py-1 text-[11px] text-sam-ink-secondary max-w-[150px]"
+                      >
+                        {ALL_PROPERTY_TYPES.map((pt) => (
+                          <option key={pt.type} value={pt.type}>
+                            {pt.label}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="px-2 py-1 text-[10px] font-medium text-sam-ink-muted">
+                        Título (Principal)
+                      </span>
+                    )}
+
+                    {!isTitle && (
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx <= 1}
+                          onClick={() =>
+                            reorderDatabaseProperty(database.id, prop.id, "LEFT")
+                          }
+                          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted disabled:opacity-30"
+                          title="Mover para esquerda/cima"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx >= arr.length - 1}
+                          onClick={() =>
+                            reorderDatabaseProperty(database.id, prop.id, "RIGHT")
+                          }
+                          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted disabled:opacity-30"
+                          title="Mover para direita/baixo"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteDatabaseProperty(prop.id)}
+                          className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-danger"
+                          title="Excluir propriedade"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -427,19 +604,71 @@ export function DatabaseViewsToolbar({
 // ============================================================================
 // CONSTRUTOR DE FILTROS AVANÇADOS (GRUPOS RECURSIVOS COM LÓGICA E / OU)
 // ============================================================================
-const OPERATORS: Array<{ op: FilterOperator; label: string }> = [
-  { op: "contains", label: "contém" },
-  { op: "not_contains", label: "não contém" },
-  { op: "eq", label: "é igual a" },
-  { op: "neq", label: "é diferente de" },
-  { op: "gt", label: "maior que (>)" },
-  { op: "gte", label: "maior ou igual (>=)" },
-  { op: "lt", label: "menor que (<)" },
-  { op: "lte", label: "menor ou igual (<=)" },
-  { op: "is_empty", label: "está vazio" },
-  { op: "is_not_empty", label: "não está vazio" },
-  { op: "date_is_today", label: "data é hoje" },
-];
+const OPERATORS_BY_KIND: Record<
+  "TEXT" | "NUMBER" | "SELECT" | "CHECKBOX" | "DATE",
+  Array<{ op: FilterOperator; label: string }>
+> = {
+  TEXT: [
+    { op: "contains", label: "contém" },
+    { op: "not_contains", label: "não contém" },
+    { op: "eq", label: "é igual a" },
+    { op: "neq", label: "é diferente de" },
+    { op: "is_empty", label: "está vazio" },
+    { op: "is_not_empty", label: "não está vazio" },
+  ],
+  NUMBER: [
+    { op: "eq", label: "é igual a (=)" },
+    { op: "neq", label: "é diferente de (≠)" },
+    { op: "gt", label: "maior que (>)" },
+    { op: "gte", label: "maior ou igual (≥)" },
+    { op: "lt", label: "menor que (<)" },
+    { op: "lte", label: "menor ou igual (≤)" },
+    { op: "is_empty", label: "está vazio" },
+    { op: "is_not_empty", label: "não está vazio" },
+  ],
+  SELECT: [
+    { op: "eq", label: "é" },
+    { op: "neq", label: "não é" },
+    { op: "is_empty", label: "está vazio" },
+    { op: "is_not_empty", label: "não está vazio" },
+  ],
+  CHECKBOX: [
+    { op: "eq", label: "está" },
+  ],
+  DATE: [
+    { op: "date_is_today", label: "é hoje" },
+    { op: "date_is_past_week", label: "últimos 7 dias" },
+    { op: "date_is_next_week", label: "próximos 7 dias" },
+    { op: "eq", label: "é exatamente" },
+    { op: "lt", label: "antes de" },
+    { op: "gt", label: "depois de" },
+    { op: "is_empty", label: "está vazio" },
+    { op: "is_not_empty", label: "não está vazio" },
+  ],
+};
+
+function getPropertyFilterKind(
+  prop?: SamDatabaseProperty
+): "TEXT" | "NUMBER" | "SELECT" | "CHECKBOX" | "DATE" {
+  if (!prop) return "TEXT";
+  if (prop.type === "NUMBER" || prop.type === "AUTO_ID") return "NUMBER";
+  if (
+    prop.type === "SELECT" ||
+    prop.type === "STATUS" ||
+    prop.type === "MULTI_SELECT"
+  ) {
+    return "SELECT";
+  }
+  if (prop.type === "CHECKBOX") return "CHECKBOX";
+  if (
+    prop.type === "DATE" ||
+    prop.type === "CREATED_TIME" ||
+    prop.type === "LAST_EDITED_TIME"
+  ) {
+    return "DATE";
+  }
+  return "TEXT";
+}
 
 function AdvancedFilterBuilderPanel({
   filterTree,
@@ -520,13 +749,37 @@ function AdvancedFilterBuilderPanel({
           );
         }
 
+        const prop = properties.find((p) => p.id === node.propertyId);
+        const kind = getPropertyFilterKind(prop);
+        const allowedOps = OPERATORS_BY_KIND[kind];
+        const noValueNeeded =
+          node.operator === "is_empty" ||
+          node.operator === "is_not_empty" ||
+          node.operator === "date_is_today" ||
+          node.operator === "date_is_past_week" ||
+          node.operator === "date_is_next_week";
+
         return (
           <div key={node.id} className="flex flex-wrap items-center gap-1.5">
             <select
               value={node.propertyId}
               onChange={(e) => {
+                const nextProp = properties.find((p) => p.id === e.target.value);
+                const nextKind = getPropertyFilterKind(nextProp);
+                const defaultOp = OPERATORS_BY_KIND[nextKind][0].op;
+                const defaultVal =
+                  nextKind === "CHECKBOX"
+                    ? "true"
+                    : nextKind === "SELECT"
+                      ? nextProp?.options[0]?.id ?? ""
+                      : "";
                 const next = [...group.children];
-                next[idx] = { ...node, propertyId: e.target.value };
+                next[idx] = {
+                  ...node,
+                  propertyId: e.target.value,
+                  operator: defaultOp,
+                  value: defaultVal,
+                };
                 onUpdateGroup({ ...group, children: next });
               }}
               className="bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs"
@@ -539,7 +792,11 @@ function AdvancedFilterBuilderPanel({
             </select>
 
             <select
-              value={node.operator}
+              value={
+                allowedOps.some((o) => o.op === node.operator)
+                  ? node.operator
+                  : allowedOps[0].op
+              }
               onChange={(e) => {
                 const next = [...group.children];
                 next[idx] = {
@@ -550,25 +807,67 @@ function AdvancedFilterBuilderPanel({
               }}
               className="bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs"
             >
-              {OPERATORS.map((o) => (
+              {allowedOps.map((o) => (
                 <option key={o.op} value={o.op}>
                   {o.label}
                 </option>
               ))}
             </select>
 
-            {node.operator !== "is_empty" &&
-              node.operator !== "is_not_empty" &&
-              node.operator !== "date_is_today" && (
+            {!noValueNeeded && kind === "CHECKBOX" && (
+              <select
+                value={String(node.value ?? "true")}
+                onChange={(e) => {
+                  const next = [...group.children];
+                  next[idx] = { ...node, value: e.target.value };
+                  onUpdateGroup({ ...group, children: next });
+                }}
+                className="bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs"
+              >
+                <option value="true">Marcado (✓)</option>
+                <option value="false">Desmarcado (☐)</option>
+              </select>
+            )}
+
+            {!noValueNeeded && kind === "SELECT" && prop && prop.options.length > 0 && (
+              <select
+                value={String(node.value ?? "")}
+                onChange={(e) => {
+                  const next = [...group.children];
+                  next[idx] = { ...node, value: e.target.value };
+                  onUpdateGroup({ ...group, children: next });
+                }}
+                className="bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs min-w-[120px]"
+              >
+                <option value="">Escolher opção...</option>
+                {prop.options.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {!noValueNeeded &&
+              (kind === "TEXT" ||
+                kind === "NUMBER" ||
+                kind === "DATE" ||
+                (kind === "SELECT" && (!prop || prop.options.length === 0))) && (
                 <input
-                  type="text"
+                  type={
+                    kind === "DATE"
+                      ? "date"
+                      : kind === "NUMBER"
+                        ? "number"
+                        : "text"
+                  }
                   value={String(node.value ?? "")}
                   onChange={(e) => {
                     const next = [...group.children];
                     next[idx] = { ...node, value: e.target.value };
                     onUpdateGroup({ ...group, children: next });
                   }}
-                  placeholder="Valor..."
+                  placeholder={kind === "NUMBER" ? "0" : "Valor..."}
                   className="bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs min-w-[130px] focus:outline-none focus:border-sam-accent"
                 />
               )}

@@ -129,6 +129,109 @@ html[data-sam-elevation="GLASS"] .bg-sam-surface {
   backdrop-filter: blur(14px);
 }
 
+/* Densidade real da interface (Compacto / Confortável / Espaçoso) */
+:root {
+  --sam-density-gap: 0.5rem;
+  --sam-density-pad-y: 0.375rem;
+  --sam-density-editor-py: 1.75rem;
+  --sam-density-block-gap: 0.25rem;
+  --sam-density-sidebar-text: 0.78rem;
+}
+
+html[data-sam-density="COMPACT"] {
+  --sam-density-gap: 0.25rem;
+  --sam-density-pad-y: 0.2rem;
+  --sam-density-editor-py: 1rem;
+  --sam-density-block-gap: 0.1rem;
+  --sam-density-sidebar-text: 0.73rem;
+}
+
+html[data-sam-density="SPACIOUS"] {
+  --sam-density-gap: 0.75rem;
+  --sam-density-pad-y: 0.55rem;
+  --sam-density-editor-py: 2.5rem;
+  --sam-density-block-gap: 0.55rem;
+  --sam-density-sidebar-text: 0.84rem;
+}
+
+html[data-sam-density="COMPACT"] aside button,
+html[data-sam-density="COMPACT"] nav button {
+  padding-top: 0.22rem;
+  padding-bottom: 0.22rem;
+  font-size: var(--sam-density-sidebar-text);
+}
+
+html[data-sam-density="SPACIOUS"] aside button,
+html[data-sam-density="SPACIOUS"] nav button {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  font-size: var(--sam-density-sidebar-text);
+}
+
+html[data-sam-density="COMPACT"] .sam-editor-shell {
+  padding-top: 1rem;
+  padding-bottom: 4rem;
+}
+
+html[data-sam-density="SPACIOUS"] .sam-editor-shell {
+  padding-top: 2.75rem;
+  padding-bottom: 8rem;
+}
+
+html[data-sam-density="COMPACT"] .sam-block-list {
+  gap: 0.1rem;
+}
+
+html[data-sam-density="SPACIOUS"] .sam-block-list {
+  gap: 0.55rem;
+}
+
+/* Destaque de sintaxe para Blocos de Código (Claro & Escuro) */
+.sam-code-pre .hljs-keyword,
+.sam-code-pre .hljs-selector-tag,
+.sam-code-pre .hljs-built_in {
+  color: #b45309;
+  font-weight: 600;
+}
+.dark .sam-code-pre .hljs-keyword,
+.dark .sam-code-pre .hljs-selector-tag,
+.dark .sam-code-pre .hljs-built_in {
+  color: #f59e0b;
+}
+.sam-code-pre .hljs-string,
+.sam-code-pre .hljs-attr,
+.sam-code-pre .hljs-template-variable {
+  color: #15803d;
+}
+.dark .sam-code-pre .hljs-string,
+.dark .sam-code-pre .hljs-attr,
+.dark .sam-code-pre .hljs-template-variable {
+  color: #4ade80;
+}
+.sam-code-pre .hljs-number,
+.sam-code-pre .hljs-literal {
+  color: #7c3aed;
+}
+.dark .sam-code-pre .hljs-number,
+.dark .sam-code-pre .hljs-literal {
+  color: #c084fc;
+}
+.sam-code-pre .hljs-title,
+.sam-code-pre .hljs-section,
+.sam-code-pre .hljs-function {
+  color: #1d4ed8;
+}
+.dark .sam-code-pre .hljs-title,
+.dark .sam-code-pre .hljs-section,
+.dark .sam-code-pre .hljs-function {
+  color: #60a5fa;
+}
+.sam-code-pre .hljs-comment,
+.sam-code-pre .hljs-quote {
+  color: hsl(var(--sam-ink-muted));
+  font-style: italic;
+}
+
 /* Tipografia dinâmica das anotações */
 .sam-note-body {
   font-family: var(--sam-body-font);

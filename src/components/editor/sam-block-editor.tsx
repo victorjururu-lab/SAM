@@ -69,14 +69,32 @@ import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
-import { cn } from "@/lib/utils/cn";
+import { cn, stripHtmlToText } from "@/lib/utils/cn";
+import {
+  inferBlockTypeForFile,
+  uploadSamFile,
+} from "@/lib/upload/upload-media";
 import {
   buildWikiHyperlinkHtml,
   convertBracketLinksToHyperlinks,
   findNoteByTitleOrAlias,
 } from "@/lib/utils/wiki-links";
 
-/** Posiciona o cursor de texto no final de um elemento editável. */
+/** Posiciona o cursor de texto no início ou no final de um elemento editável. */
+function placeCaretAtStart(el: HTMLElement) {
+  try {
+    el.focus();
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  } catch {
+    /* ignora */
+  }
+}
+
 function placeCaretAtEnd(el: HTMLElement) {
   try {
     el.focus();
@@ -89,6 +107,66 @@ function placeCaretAtEnd(el: HTMLElement) {
   } catch {
     /* ignora */
   }
+}
+
+function placeCaretAtCharOffset(el: HTMLElement, targetOffset: number) {
+  try {
+    el.focus();
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let remaining = targetOffset;
+    let node: Node | null = walker.nextNode();
+    while (node) {
+      const len = node.textContent?.length ?? 0;
+      if (remaining <= len) {
+        const range = document.createRange();
+        range.setStart(node, Math.max(0, remaining));
+        range.collapse(true);
+        const sel = window.getSelection();
+        sel?.removeAllRanges();
+        sel?.addRange(range);
+        return;
+      }
+      remaining -= len;
+      node = walker.nextNode();
+    }
+    placeCaretAtEnd(el);
+  } catch {
+    placeCaretAtEnd(el);
+  }
+}
+
+function getCaretCharOffset(el: HTMLElement): { offset: number; collapsed: boolean } | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return null;
+  const range = sel.getRangeAt(0);
+  if (!el.contains(range.startContainer)) return null;
+  const preRange = range.cloneRange();
+  preRange.selectNodeContents(el);
+  preRange.setEnd(range.startContainer, range.startOffset);
+  return {
+    offset: preRange.toString().length,
+    collapsed: range.collapsed,
+  };
+}
+
+function isCaretOnFirstLine(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return true;
+  const range = sel.getRangeAt(0);
+  const caretRect = range.getClientRects()[0];
+  if (!caretRect) return true;
+  const elRect = el.getBoundingClientRect();
+  return caretRect.top - elRect.top < 18;
+}
+
+function isCaretOnLastLine(el: HTMLElement): boolean {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0) return true;
+  const range = sel.getRangeAt(0);
+  const caretRect = range.getClientRects()[0];
+  if (!caretRect) return true;
+  const elRect = el.getBoundingClientRect();
+  return elRect.bottom - caretRect.bottom < 18;
 }
 
 const CALLOUT_COLOR_STYLES: Record<SamColorToken, string> = {
@@ -155,6 +233,8 @@ export function SamBlockEditor({
     openPageInTab,
     replacePageBlocksWithParsed,
     currentUserId,
+    showToast,
+    setTemplatesModalOpen,
   } = useWorkspaceStore();
 
   const [editorMode, setEditorMode] = useState<"LIVE_PREVIEW" | "RAW_MARKDOWN">(
@@ -163,6 +243,7 @@ export function SamBlockEditor({
   const [rawMdDraft, setRawMdDraft] = useState("");
   const appearanceLayout = useAppearanceStore((s) => s.config.layout);
   const [showQuickToolbar, setShowQuickToolbar] = useState(false);
+  const [isFileDragOver, setIsFileDragOver] = useState(false);
 
   const [activeSlash, setActiveSlash] = useState<{
     blockId: string;
@@ -238,6 +319,78 @@ export function SamBlockEditor({
 
   const rootBlocks = pageBlocks.filter((b) => !b.parentBlockId);
   const lastRootId = rootBlocks[rootBlocks.length - 1]?.id ?? null;
+
+  const insertUploadedFilesAsBlocks = async (
+    files: File[],
+    afterBlockId: string | null
+  ) => {
+    if (page.isLocked || files.length === 0) return;
+    let cursorId = afterBlockId ?? lastRootId;
+    for (const file of files) {
+      showToast(`Enviando "${file.name}"...`);
+      const uploaded = await uploadSamFile(file);
+      if (!uploaded.ok) {
+        showToast(uploaded.error);
+        continue;
+      }
+      const blockType = inferBlockTypeForFile(file);
+      const created = addBlock(
+        page.id,
+        cursorId,
+        blockType,
+        {
+          url: uploaded.url,
+          fileName: uploaded.fileName,
+          fileSizeBytes: uploaded.sizeBytes,
+          mimeType: uploaded.mimeType,
+          widthPercent: 85,
+        },
+        null,
+        uploaded.fileName
+      );
+      cursorId = created.id;
+      showToast(`"${uploaded.fileName}" inserido na nota!`);
+    }
+  };
+
+  const handleEditorPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+    if (page.isLocked || editorMode !== "LIVE_PREVIEW") return;
+    const files = Array.from(e.clipboardData?.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement | null;
+    const activeBlockId =
+      target?.closest("[data-sam-block-id]")?.getAttribute("data-sam-block-id") ??
+      lastRootId;
+    void insertUploadedFilesAsBlocks(files, activeBlockId);
+  };
+
+  const handleEditorDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (page.isLocked || editorMode !== "LIVE_PREVIEW") return;
+    if (e.dataTransfer?.types?.includes("Files")) {
+      e.preventDefault();
+      if (!isFileDragOver) setIsFileDragOver(true);
+    }
+  };
+
+  const handleEditorDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsFileDragOver(false);
+    }
+  };
+
+  const handleEditorDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    setIsFileDragOver(false);
+    if (page.isLocked || editorMode !== "LIVE_PREVIEW") return;
+    const files = Array.from(e.dataTransfer?.files ?? []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    const target = e.target as HTMLElement | null;
+    const dropBlockId =
+      target?.closest("[data-sam-block-id]")?.getAttribute("data-sam-block-id") ??
+      lastRootId;
+    void insertUploadedFilesAsBlocks(files, dropBlockId);
+  };
 
   const handleDragEnd = (event: DragEndEvent) => {
     if (page.isLocked) return;
@@ -485,12 +638,23 @@ export function SamBlockEditor({
 
   return (
     <div
+      onPaste={handleEditorPaste}
+      onDragOver={handleEditorDragOver}
+      onDragLeave={handleEditorDragLeave}
+      onDrop={handleEditorDrop}
       className={cn(
-        "w-full pb-28 sam-note-body",
+        "relative w-full pb-28 sam-note-body",
         page.fontFamily !== "SANS" && fontClass,
         page.smallText && "text-sm"
       )}
     >
+      {isFileDragOver && (
+        <div className="pointer-events-none fixed inset-4 z-50 rounded-sam-xl border-2 border-dashed border-sam-accent bg-sam-accent-soft/25 backdrop-blur-[2px] flex items-center justify-center">
+          <div className="px-5 py-3 rounded-sam-lg bg-sam-elevated border border-sam-accent shadow-sam-float text-sm font-medium text-sam-accent">
+            Solte a imagem, PDF ou arquivo para inserir nesta nota
+          </div>
+        </div>
+      )}
       {/* Capa Personalizável */}
       {appearanceLayout.showPageHeaderExtras &&
         page.coverType !== "NONE" &&
@@ -519,7 +683,7 @@ export function SamBlockEditor({
 
       <div
         className={cn(
-          "px-4 sm:px-6 md:px-14 pt-5 md:pt-8 transition-all",
+          "sam-editor-shell px-4 sm:px-6 md:px-14 pt-5 md:pt-8 transition-all",
           noteAlignClass,
           noteWidthClass
         )}
@@ -895,19 +1059,30 @@ export function SamBlockEditor({
         ) : (
           <>
             <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
-              <div className="space-y-0.5">
+              <div className="sam-block-list flex flex-col gap-0.5">
                 {rootBlocks.map((blk) => renderBlockTree(blk))}
               </div>
             </DndContext>
 
             {!page.isLocked && (
-              <button
-                type="button"
-                onClick={() => addBlock(page.id, lastRootId, "PARAGRAPH")}
-                className="mt-4 w-full py-3 text-left text-xs text-sam-ink-faint hover:text-sam-ink-muted transition-colors"
-              >
-                + Continuar escrevendo...
-              </button>
+              <div className="mt-4 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => addBlock(page.id, lastRootId, "PARAGRAPH")}
+                  className="flex-1 py-3 text-left text-xs text-sam-ink-faint hover:text-sam-ink-muted transition-colors"
+                >
+                  + Continuar escrevendo...
+                </button>
+                {rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setTemplatesModalOpen(true)}
+                    className="px-2.5 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
+                  >
+                    Usar um modelo pronto
+                  </button>
+                )}
+              </div>
             )}
           </>
         )}
@@ -1182,8 +1357,37 @@ function SingleBlockRow({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
-    const currentText = e.currentTarget.innerText;
+    const el = e.currentTarget;
+    const currentText = el.innerText;
 
+    // 1. Navegação natural com Setas ↑ / ↓ entre blocos editáveis
+    if (
+      (e.key === "ArrowUp" || e.key === "ArrowDown") &&
+      !slashPopup &&
+      !mentionPopup
+    ) {
+      const editables = Array.from(
+        document.querySelectorAll<HTMLElement>("[data-sam-editable]")
+      );
+      const idx = editables.indexOf(el);
+      if (e.key === "ArrowUp" && idx > 0 && isCaretOnFirstLine(el)) {
+        e.preventDefault();
+        placeCaretAtEnd(editables[idx - 1]);
+        return;
+      }
+      if (
+        e.key === "ArrowDown" &&
+        idx >= 0 &&
+        idx < editables.length - 1 &&
+        isCaretOnLastLine(el)
+      ) {
+        e.preventDefault();
+        placeCaretAtStart(editables[idx + 1]);
+        return;
+      }
+    }
+
+    // 2. Enter divide o bloco exatamente na posição do cursor (ou encerra item de lista vazio)
     if (
       e.key === "Enter" &&
       !e.shiftKey &&
@@ -1191,35 +1395,113 @@ function SingleBlockRow({
       !mentionPopup
     ) {
       e.preventDefault();
-      const nextType: BlockType =
+      const isListBlock =
         block.type === "BULLETED_LIST_ITEM" ||
         block.type === "NUMBERED_LIST_ITEM" ||
-        block.type === "TASK_ITEM"
-          ? block.type
-          : "PARAGRAPH";
+        block.type === "TASK_ITEM";
+
+      // Enter em item de lista vazio sai da lista e volta para parágrafo comum
+      if (isListBlock && currentText.trim() === "") {
+        updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
+        return;
+      }
+
+      // Extrai o trecho após o cursor para dividir o bloco em dois
+      let afterHtml = "";
+      let afterPlain = "";
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+        const range = sel.getRangeAt(0);
+        const tailRange = document.createRange();
+        tailRange.setStart(range.endContainer, range.endOffset);
+        tailRange.setEnd(el, el.childNodes.length);
+        const frag = tailRange.extractContents();
+        const tmp = document.createElement("div");
+        tmp.appendChild(frag);
+        afterHtml = tmp.innerHTML;
+        afterPlain = stripHtmlToText(afterHtml);
+        updateBlock(block.id, {
+          html: el.innerHTML,
+          plainText: el.innerText,
+        });
+      }
+
+      const nextType: BlockType = isListBlock ? block.type : "PARAGRAPH";
       const created = addBlock(
         block.pageId,
         block.id,
         nextType,
         nextType === "TASK_ITEM" ? { checked: false } : {},
-        block.parentBlockId
+        block.parentBlockId,
+        afterPlain
       );
-      setTimeout(() => {
-        const nextEl = document.querySelector(
+      if (afterHtml && afterHtml !== afterPlain) {
+        updateBlock(created.id, { html: afterHtml, plainText: afterPlain });
+      }
+      requestAnimationFrame(() => {
+        const nextEl = document.querySelector<HTMLElement>(
           `[data-sam-editable="${created.id}"]`
-        ) as HTMLElement | null;
-        nextEl?.focus();
-      }, 25);
+        );
+        if (nextEl) {
+          if (afterHtml) nextEl.innerHTML = afterHtml;
+          placeCaretAtStart(nextEl);
+        }
+      });
       return;
     }
 
-    if (e.key === "Backspace" && currentText === "") {
-      if (block.type !== "PARAGRAPH") {
-        e.preventDefault();
-        updateBlock(block.id, { type: "PARAGRAPH" });
-      } else {
-        e.preventDefault();
-        deleteBlocks([block.id]);
+    // 3. Backspace no início do bloco: desfaz formatação ou junta ao bloco anterior mantendo o cursor no ponto exato
+    if (e.key === "Backspace" && !slashPopup && !mentionPopup) {
+      const caret = getCaretCharOffset(el);
+      const isAtStart =
+        currentText === "" || (caret !== null && caret.collapsed && caret.offset === 0);
+
+      if (isAtStart) {
+        if (block.type !== "PARAGRAPH") {
+          e.preventDefault();
+          updateBlock(block.id, { type: "PARAGRAPH" });
+          return;
+        }
+
+        const editables = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-sam-editable]")
+        );
+        const idx = editables.indexOf(el);
+        if (idx > 0) {
+          const prevEl = editables[idx - 1];
+          const prevBlockId = prevEl.getAttribute("data-sam-editable");
+          if (prevBlockId) {
+            e.preventDefault();
+            const joinOffset = prevEl.innerText.length;
+            const currentHtml = el.innerHTML;
+            const mergedHtml = currentHtml
+              ? `${prevEl.innerHTML}${currentHtml}`
+              : prevEl.innerHTML;
+            const mergedPlain = currentText
+              ? `${prevEl.innerText}${currentText}`
+              : prevEl.innerText;
+
+            prevEl.innerHTML = mergedHtml;
+            updateBlock(prevBlockId, {
+              html: mergedHtml,
+              plainText: mergedPlain,
+            });
+            deleteBlocks([block.id]);
+            requestAnimationFrame(() => {
+              placeCaretAtCharOffset(prevEl, joinOffset);
+            });
+            return;
+          }
+        } else if (currentText === "") {
+          // Único bloco vazio não precisa apagar se for o único da página
+          const pageBlocksCount = useWorkspaceStore
+            .getState()
+            .blocks.filter((b) => b.pageId === block.pageId).length;
+          if (pageBlocksCount > 1) {
+            e.preventDefault();
+            deleteBlocks([block.id]);
+          }
+        }
       }
     }
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Check,
   Download,
@@ -55,6 +55,18 @@ export function SamCustomizerDrawer() {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!isCustomizerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setCustomizerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isCustomizerOpen, setCustomizerOpen]);
 
   if (!isCustomizerOpen) return null;
 

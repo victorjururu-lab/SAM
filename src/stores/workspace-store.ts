@@ -50,10 +50,22 @@ import {
   loadGuestVaultStorage,
   saveGuestVaultStorage,
 } from "@/lib/storage/guest-storage";
+import {
+  loadOfflineSyncCache,
+  saveOfflineSyncCache,
+} from "@/lib/storage/offline-sync-cache";
+import { getFirebaseClientAuth } from "@/lib/firebase/client";
 
 export interface WorkspaceUiState {
   hydrated: boolean;
-  savingState: "idle" | "saving" | "saved";
+  savingState: "idle" | "saving" | "saved" | "offline" | "conflict";
+  isOffline: boolean;
+  hasPendingOfflineChanges: boolean;
+  serverRevision: number | null;
+  syncConflict: {
+    serverRevision: number;
+    serverStorage: SamMultiVaultStorage;
+  } | null;
   theme: "light" | "dark";
 
   // Cofres (Vaults) Isolados
@@ -84,6 +96,7 @@ export interface WorkspaceUiState {
   activeAiConversationId: string;
   isCommentsOpen: boolean;
   isVersionHistoryOpen: boolean;
+  isTemplatesModalOpen: boolean;
 
   // Desfazer / Refazer Global (Ctrl+Z / Ctrl+Y) + Histórico de Navegação + Toast
   canUndo: boolean;
@@ -95,7 +108,11 @@ export interface WorkspaceUiState {
 
 export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiState {
   hydrateFromServer: () => Promise<void>;
-  persistToServer: () => void;
+  persistToServer: (opts?: { force?: boolean }) => void;
+  setOfflineStatus: (offline: boolean) => void;
+  resolveSyncConflict: (
+    strategy: "KEEP_LOCAL" | "USE_SERVER" | "MERGE"
+  ) => Promise<void>;
   importGuestVaults: (
     guestStorage: SamMultiVaultStorage
   ) => Promise<{ importedVaults: number; importedNotes: number }>;
@@ -129,6 +146,8 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     }
   ) => void;
   openGlobalGraphInTab: (inNewTab?: boolean) => void;
+  openTasksInboxInTab: (inNewTab?: boolean) => void;
+  setTemplatesModalOpen: (open: boolean) => void;
   activateTab: (paneId: string, tabId: string) => void;
   closeTab: (paneId: string, tabId: string) => void;
   togglePinTab: (paneId: string, tabId: string) => void;
@@ -210,8 +229,20 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   importBlocksIntoNewPage: (
     title: string,
     blocks: SamBlock[],
-    parentPageId?: string | null
+    parentPageId?: string | null,
+    opts?: { navigate?: boolean }
   ) => SamPage;
+  importCsvAsDatabase: (params: {
+    title: string;
+    parentPageId?: string | null;
+    columns: Array<{ name: string; type: PropertyType; options?: string[] }>;
+    rows: Array<{ title: string; cells: Record<number, SamCellValue> }>;
+  }) => SamPage;
+  restoreVaultFromBackup: (params: {
+    snapshot: SamWorkspaceSnapshot;
+    vaultName?: string;
+    mode: "NEW_VAULT" | "REPLACE_ACTIVE";
+  }) => void;
   replacePageBlocksWithParsed: (pageId: string, newBlocks: SamBlock[]) => void;
 
   // Canvas (Quadro Branco Infinito)
@@ -225,6 +256,8 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
       height?: number;
       title?: string;
       hasHeader?: boolean;
+      fontSize?: number;
+      zIndex?: number;
       text?: string;
       linkedPageId?: string | null;
       url?: string;
@@ -257,6 +290,10 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     patch: Partial<SamCanvasEdge>
   ) => void;
   deleteCanvasEdge: (canvasPageId: string, edgeId: string) => void;
+  setCanvasViewport: (
+    canvasPageId: string,
+    viewport: { x: number; y: number; zoom: number }
+  ) => void;
 
   // Blocos & Formatação
   addBlock: (
@@ -320,6 +357,8 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     remindAt: string;
     label: string;
   }) => void;
+  toggleReminderTriggered: (reminderId: string) => void;
+  deleteReminder: (reminderId: string) => void;
 
   // Coleções & Visualizações (Tabela, Kanban, Calendário, Timeline, Lista, Galeria e Gráficos)
   createDatabase: (params: {
@@ -346,6 +385,11 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     patch: Partial<SamDatabaseProperty>
   ) => void;
   deleteDatabaseProperty: (propertyId: string) => void;
+  reorderDatabaseProperty: (
+    databaseId: string,
+    propertyId: string,
+    direction: "LEFT" | "RIGHT"
+  ) => void;
   addPropertyOption: (
     propertyId: string,
     name: string,
@@ -775,6 +819,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   ...hydrateVaultFields(initialSnap),
   hydrated: false,
   savingState: "idle",
+  isOffline: typeof navigator !== "undefined" ? !navigator.onLine : false,
+  hasPendingOfflineChanges: false,
+  serverRevision: null,
+  syncConflict: null,
   theme: "light",
   activeVaultId: initialMulti.activeVaultId,
   vaultsMeta: initialMulti.vaultsMeta,
@@ -790,6 +838,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   isVaultSwitcherOpen: false,
   isCommentsOpen: false,
   isVersionHistoryOpen: false,
+  isTemplatesModalOpen: false,
   canUndo: false,
   canRedo: false,
   undoRevision: 0,
@@ -974,6 +1023,127 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     return false;
   },
 
+  setOfflineStatus: (offline) => {
+    rawSet({
+      isOffline: offline,
+      savingState: offline ? "offline" : get().hasPendingOfflineChanges ? "saving" : "saved",
+    });
+    if (!offline && get().hasPendingOfflineChanges && !isGuestModeActive()) {
+      get().showToast("Conexão restabelecida — sincronizando alterações...");
+      get().persistToServer();
+    }
+  },
+
+  resolveSyncConflict: async (strategy) => {
+    const state = get();
+    const conflict = state.syncConflict;
+    if (!conflict) return;
+
+    const server = conflict.serverStorage;
+    if (strategy === "USE_SERVER") {
+      const activeSnap =
+        server.vaultSnapshots[server.activeVaultId] ??
+        Object.values(server.vaultSnapshots)[0];
+      if (activeSnap) {
+        withHistoryPaused(() => {
+          rawSet({
+            ...hydrateVaultFields(activeSnap),
+            activeVaultId: activeSnap.workspace.id,
+            vaultsMeta: server.vaultsMeta,
+            vaultSnapshots: server.vaultSnapshots,
+            serverRevision: conflict.serverRevision,
+            syncConflict: null,
+            hasPendingOfflineChanges: false,
+            savingState: "saved",
+          });
+        });
+      } else {
+        rawSet({ syncConflict: null, serverRevision: conflict.serverRevision });
+      }
+      get().showToast("Versão da nuvem carregada.");
+      return;
+    }
+
+    if (strategy === "MERGE") {
+      const localSnap = extractSnapshotFromStore(state);
+      const localSnapshots: Record<string, SamWorkspaceSnapshot> = {
+        ...state.vaultSnapshots,
+        [state.activeVaultId]: localSnap,
+      };
+      const mergedSnapshots: Record<string, SamWorkspaceSnapshot> = {
+        ...server.vaultSnapshots,
+      };
+      const mergedMetaMap = new Map(server.vaultsMeta.map((m) => [m.id, m]));
+      for (const lm of state.vaultsMeta) {
+        if (!mergedMetaMap.has(lm.id)) mergedMetaMap.set(lm.id, lm);
+      }
+
+      for (const [vid, lSnap] of Object.entries(localSnapshots)) {
+        const sSnap = mergedSnapshots[vid];
+        if (!sSnap) {
+          mergedSnapshots[vid] = lSnap;
+          continue;
+        }
+        // Mescla páginas mantendo a mais recente por updatedAt e preservando novas de ambos os lados
+        const pageMap = new Map<string, SamPage>(sSnap.pages.map((p) => [p.id, p]));
+        const winningLocalPages = new Set<string>();
+        for (const lp of lSnap.pages) {
+          const sp = pageMap.get(lp.id);
+          if (!sp || new Date(lp.updatedAt).getTime() >= new Date(sp.updatedAt).getTime()) {
+            pageMap.set(lp.id, lp);
+            winningLocalPages.add(lp.id);
+          }
+        }
+        const mergedBlocks: SamBlock[] = [
+          ...sSnap.blocks.filter((b) => !winningLocalPages.has(b.pageId)),
+          ...lSnap.blocks.filter((b) => winningLocalPages.has(b.pageId)),
+        ];
+        const mergedCanvases = {
+          ...(sSnap.canvases ?? {}),
+          ...(lSnap.canvases ?? {}),
+        };
+        const mergedRemindersMap = new Map(
+          [...(sSnap.reminders ?? []), ...(lSnap.reminders ?? [])].map((r) => [r.id, r])
+        );
+        mergedSnapshots[vid] = {
+          ...sSnap,
+          pages: Array.from(pageMap.values()),
+          blocks: mergedBlocks,
+          canvases: mergedCanvases,
+          reminders: Array.from(mergedRemindersMap.values()),
+          cellValues: { ...sSnap.cellValues, ...lSnap.cellValues },
+        };
+      }
+
+      const activeMerged =
+        mergedSnapshots[state.activeVaultId] ??
+        Object.values(mergedSnapshots)[0];
+      if (activeMerged) {
+        withHistoryPaused(() => {
+          rawSet({
+            ...hydrateVaultFields(activeMerged),
+            activeVaultId: activeMerged.workspace.id,
+            vaultsMeta: Array.from(mergedMetaMap.values()),
+            vaultSnapshots: mergedSnapshots,
+            serverRevision: conflict.serverRevision,
+            syncConflict: null,
+          });
+        });
+      }
+      get().persistToServer({ force: true });
+      get().showToast("Alterações mescladas e enviadas para a nuvem!");
+      return;
+    }
+
+    // KEEP_LOCAL
+    rawSet({
+      serverRevision: conflict.serverRevision,
+      syncConflict: null,
+    });
+    get().persistToServer({ force: true });
+    get().showToast("Sua versão local foi mantida na nuvem.");
+  },
+
   hydrateFromServer: async () => {
     // Cancela salvamento pendente de sessão anterior para evitar contaminação entre contas
     if (persistTimer) {
@@ -1012,6 +1182,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
               vaultSnapshots: guestStorage.vaultSnapshots,
               hydrated: true,
               savingState: "saved",
+              hasPendingOfflineChanges: false,
+              syncConflict: null,
             });
           });
           // Garante armazenamento inicial sem marcar como editado ainda
@@ -1022,10 +1194,36 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         }
       }
 
+      const currentUid = getFirebaseClientAuth()?.currentUser?.uid ?? "local_user";
+      const offlineCache = await loadOfflineSyncCache(currentUid);
+
       const res = await samFetch("/api/workspaces", { cache: "no-store" });
       if (res.ok) {
         const storage = (await res.json()) as SamMultiVaultStorage;
         if (storage && storage.schemaVersion === 2 && storage.vaultSnapshots) {
+          // Se havia alterações offline pendentes neste aparelho, carrega-as e sincroniza (detectando conflito se houver)
+          if (offlineCache?.pendingDirty && offlineCache.storage?.vaultSnapshots) {
+            const cachedActive =
+              offlineCache.storage.vaultSnapshots[offlineCache.storage.activeVaultId] ??
+              Object.values(offlineCache.storage.vaultSnapshots)[0];
+            if (cachedActive) {
+              withHistoryPaused(() => {
+                rawSet({
+                  ...hydrateVaultFields(cachedActive),
+                  activeVaultId: cachedActive.workspace.id,
+                  vaultsMeta: offlineCache.storage.vaultsMeta,
+                  vaultSnapshots: offlineCache.storage.vaultSnapshots,
+                  serverRevision: offlineCache.baseRevision,
+                  hasPendingOfflineChanges: true,
+                  hydrated: true,
+                  isOffline: false,
+                });
+              });
+              get().persistToServer();
+              return;
+            }
+          }
+
           const activeSnap =
             storage.vaultSnapshots[storage.activeVaultId] ??
             Object.values(storage.vaultSnapshots)[0];
@@ -1036,25 +1234,61 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
                 activeVaultId: activeSnap.workspace.id,
                 vaultsMeta: storage.vaultsMeta,
                 vaultSnapshots: storage.vaultSnapshots,
+                serverRevision: storage.revision ?? 1,
+                hasPendingOfflineChanges: false,
+                syncConflict: null,
+                isOffline: false,
+                savingState: "saved",
                 hydrated: true,
               });
+            });
+            void saveOfflineSyncCache({
+              uid: currentUid,
+              storage,
+              pendingDirty: false,
+              baseRevision: storage.revision ?? 1,
+              cachedAt: new Date().toISOString(),
             });
             return;
           }
         }
       }
     } catch {
-      // Usa cofres locais pré-carregados
+      // Sem conexão: carrega a última versão em cache local do usuário para trabalhar offline!
+      const currentUid = getFirebaseClientAuth()?.currentUser?.uid ?? "local_user";
+      const offlineCache = await loadOfflineSyncCache(currentUid);
+      if (offlineCache?.storage?.vaultSnapshots) {
+        const cachedActive =
+          offlineCache.storage.vaultSnapshots[offlineCache.storage.activeVaultId] ??
+          Object.values(offlineCache.storage.vaultSnapshots)[0];
+        if (cachedActive) {
+          withHistoryPaused(() => {
+            rawSet({
+              ...hydrateVaultFields(cachedActive),
+              activeVaultId: cachedActive.workspace.id,
+              vaultsMeta: offlineCache.storage.vaultsMeta,
+              vaultSnapshots: offlineCache.storage.vaultSnapshots,
+              serverRevision: offlineCache.baseRevision,
+              hasPendingOfflineChanges: offlineCache.pendingDirty,
+              isOffline: true,
+              savingState: "offline",
+              hydrated: true,
+            });
+          });
+          return;
+        }
+      }
     }
     set({ hydrated: true });
   },
 
-  persistToServer: () => {
+  persistToServer: (opts) => {
     if (typeof window === "undefined") return;
-    set({ savingState: "saving" });
+    const forceSync = Boolean(opts?.force);
+    rawSet({ savingState: get().isOffline ? "offline" : "saving" });
     if (persistTimer) clearTimeout(persistTimer);
 
-    const flushSave = async () => {
+    const flushSave = async (force: boolean) => {
       if (persistInFlight) {
         persistDirty = true;
         return;
@@ -1073,60 +1307,139 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           activeVaultId: state.activeVaultId,
           vaultsMeta: state.vaultsMeta,
           vaultSnapshots: nextSnapshots,
+          revision: state.serverRevision ?? undefined,
         };
-        set({ vaultSnapshots: nextSnapshots });
+        rawSet({ vaultSnapshots: nextSnapshots });
 
         if (isGuestModeActive()) {
           await saveGuestVaultStorage(payload, true);
-        } else {
-          // Remove arrays numéricos de embeddings antes do upload (servidor recalcula se precisar) — ~70% menor!
-          const compactPayload: SamMultiVaultStorage = {
-            ...payload,
-            vaultSnapshots: Object.fromEntries(
-              Object.entries(payload.vaultSnapshots).map(([vid, snap]) => [
-                vid,
-                {
-                  ...snap,
-                  ragChunks: (snap.ragChunks ?? []).map((c) => ({
-                    ...c,
-                    embedding: [],
-                  })),
-                },
-              ])
-            ),
-          };
-          const res = await samFetch("/api/workspaces", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(compactPayload),
+          rawSet({ savingState: "saved", hasPendingOfflineChanges: false });
+          return;
+        }
+
+        const currentUid = getFirebaseClientAuth()?.currentUser?.uid ?? "local_user";
+
+        // Remove arrays numéricos de embeddings antes do upload/cache (~70% menor!)
+        const compactPayload: SamMultiVaultStorage = {
+          ...payload,
+          vaultSnapshots: Object.fromEntries(
+            Object.entries(payload.vaultSnapshots).map(([vid, snap]) => [
+              vid,
+              {
+                ...snap,
+                ragChunks: (snap.ragChunks ?? []).map((c) => ({
+                  ...c,
+                  embedding: [],
+                })),
+              },
+            ])
+          ),
+        };
+
+        // Salva cache offline primeiro para garantir zero perda mesmo se fechar a aba sem internet
+        await saveOfflineSyncCache({
+          uid: currentUid,
+          storage: compactPayload,
+          pendingDirty: true,
+          baseRevision: state.serverRevision ?? 1,
+          cachedAt: new Date().toISOString(),
+        });
+
+        if (typeof navigator !== "undefined" && !navigator.onLine) {
+          rawSet({
+            isOffline: true,
+            hasPendingOfflineChanges: true,
+            savingState: "offline",
           });
-          if (!res.ok) {
-            const errData = (await res.json().catch(() => ({}))) as { error?: string };
-            console.error("[SAM] Falha ao salvar na nuvem:", res.status, errData.error);
-            get().showToast(
-              res.status === 401
-                ? "Sessão expirada — faça login novamente para salvar na nuvem."
-                : "Aviso: não foi possível sincronizar agora na nuvem."
-            );
+          return;
+        }
+
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (state.serverRevision !== null) {
+          headers["x-sam-expected-revision"] = String(state.serverRevision);
+        }
+        if (force) {
+          headers["x-sam-force-sync"] = "1";
+        }
+
+        const res = await samFetch("/api/workspaces", {
+          method: "PUT",
+          headers,
+          body: JSON.stringify(compactPayload),
+        });
+
+        if (res.status === 409) {
+          const conflictData = (await res.json().catch(() => ({}))) as {
+            serverRevision?: number;
+            serverStorage?: SamMultiVaultStorage;
+          };
+          if (conflictData.serverStorage) {
+            rawSet({
+              savingState: "conflict",
+              hasPendingOfflineChanges: true,
+              syncConflict: {
+                serverRevision: conflictData.serverRevision ?? (state.serverRevision ?? 1) + 1,
+                serverStorage: conflictData.serverStorage,
+              },
+            });
+            return;
           }
+        }
+
+        if (res.ok) {
+          const okData = (await res.json().catch(() => ({}))) as {
+            revision?: number;
+          };
+          const nextRev = okData.revision ?? (state.serverRevision ?? 0) + 1;
+          rawSet({
+            serverRevision: nextRev,
+            hasPendingOfflineChanges: false,
+            isOffline: false,
+            savingState: "saved",
+          });
+          void saveOfflineSyncCache({
+            uid: currentUid,
+            storage: { ...compactPayload, revision: nextRev },
+            pendingDirty: false,
+            baseRevision: nextRev,
+            cachedAt: new Date().toISOString(),
+          });
+        } else {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          console.error("[SAM] Falha ao salvar na nuvem:", res.status, errData.error);
+          rawSet({ hasPendingOfflineChanges: true, savingState: "offline" });
+          get().showToast(
+            res.status === 401
+              ? "Sessão expirada — faça login novamente para salvar na nuvem."
+              : "Salvo no aparelho — sincronizará assim que a nuvem responder."
+          );
         }
       } catch (err) {
         console.error("[SAM] Erro de rede ao salvar:", err);
+        rawSet({
+          isOffline: true,
+          hasPendingOfflineChanges: true,
+          savingState: "offline",
+        });
       } finally {
         persistInFlight = false;
         if (persistDirty) {
           persistDirty = false;
-          void flushSave();
-        } else {
-          set({ savingState: "saved" });
+          void flushSave(false);
         }
       }
     };
 
-    persistTimer = setTimeout(() => {
-      persistTimer = null;
-      void flushSave();
-    }, 400);
+    if (forceSync) {
+      void flushSave(true);
+    } else {
+      persistTimer = setTimeout(() => {
+        persistTimer = null;
+        void flushSave(false);
+      }, 400);
+    }
   },
 
   importGuestVaults: async (guestStorage) => {
@@ -1318,12 +1631,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
   openTodayDailyNote: () => {
     const state = get();
-    const todayISO = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const todayISO = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(
+      2,
+      "0"
+    )}-${String(now.getDate()).padStart(2, "0")}`;
     const existing = state.pages.find(
       (p) => !p.isInTrash && p.kind === "NOTE" && p.title === todayISO
     );
     if (existing) {
-      get().openPageInTab(existing.id, { inNewTab: true });
+      get().openPageInTab(existing.id, { inNewTab: false });
       return;
     }
 
@@ -1344,7 +1661,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       aliases: [`Nota de ${todayISO}`],
       navigate: true,
     });
-    get().updatePage(daily.id, { iconValue: "📅" });
+    get().updatePage(daily.id, { iconType: "LUCIDE", iconValue: "calendar" });
     const firstBlk = get().blocks.find((b) => b.pageId === daily.id);
     if (firstBlk) {
       get().updateBlock(firstBlk.id, {
@@ -1563,6 +1880,49 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     });
     get().persistToServer();
   },
+
+  openTasksInboxInTab: (inNewTab = true) => {
+    const state = get();
+    const pane =
+      state.panes.find((p) => p.id === state.focusedPaneId) ?? state.panes[0];
+    if (!pane) return;
+
+    const existing = pane.tabs.find((t) => t.kind === "TASKS_INBOX");
+    if (existing) {
+      set({
+        panes: state.panes.map((p) =>
+          p.id === pane.id ? { ...p, activeTabId: existing.id } : p
+        ),
+      });
+      get().persistToServer();
+      return;
+    }
+
+    const newTab: SamOpenTab = {
+      id: generateId("tab"),
+      kind: "TASKS_INBOX",
+      title: "Central de Tarefas",
+      icon: "check",
+      pinned: false,
+    };
+
+    const nextTabs = inNewTab
+      ? [...pane.tabs, newTab]
+      : pane.tabs.length > 0 && !pane.tabs.find((t) => t.id === pane.activeTabId)?.pinned
+        ? pane.tabs.map((t) => (t.id === pane.activeTabId ? newTab : t))
+        : [...pane.tabs, newTab];
+
+    set({
+      panes: state.panes.map((p) =>
+        p.id === pane.id
+          ? { ...p, tabs: nextTabs, activeTabId: newTab.id }
+          : p
+      ),
+    });
+    get().persistToServer();
+  },
+
+  setTemplatesModalOpen: (open) => rawSet({ isTemplatesModalOpen: open }),
 
   activateTab: (paneId, tabId) => {
     const state = get();
@@ -2553,11 +2913,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     get().persistToServer();
   },
 
-  importBlocksIntoNewPage: (title, importedBlocks, parentPageId = null) => {
+  importBlocksIntoNewPage: (
+    title,
+    importedBlocks,
+    parentPageId = null,
+    opts
+  ) => {
     const page = get().createPage({
       title,
       parentPageId,
-      navigate: true,
+      navigate: opts?.navigate ?? true,
     });
     const fixedBlocks = importedBlocks.map((b) => ({
       ...b,
@@ -2574,6 +2939,157 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     get().reindexPageForRag(page.id);
     get().persistToServer();
     return page;
+  },
+
+  importCsvAsDatabase: ({ title, parentPageId = null, columns, rows }) => {
+    const hostPage = get().createPage({
+      title: title || "Planilha Importada",
+      parentPageId,
+      navigate: true,
+    });
+    const db = get().createDatabase({
+      hostPageId: hostPage.id,
+      displayMode: "FULL_PAGE",
+      name: title || "Planilha Importada",
+    });
+
+    // Remove propriedades de exemplo extras (mantendo apenas TITLE)
+    const initialProps = get().properties.filter((p) => p.databaseId === db.id);
+    for (const p of initialProps) {
+      if (p.type !== "TITLE") {
+        get().deleteDatabaseProperty(p.id);
+      }
+    }
+
+    // Cria as propriedades reais inferidas do CSV (pulando a coluna 0 que vira TITLE)
+    const propByColIdx = new Map<number, SamDatabaseProperty>();
+    const optionIdByColAndName = new Map<string, string>();
+    const COLORS: SamColorToken[] = [
+      "cobalt",
+      "teal",
+      "emerald",
+      "amber",
+      "violet",
+      "orange",
+      "crimson",
+    ];
+
+    columns.forEach((col, colIdx) => {
+      if (colIdx === 0) return;
+      const createdProp = get().addDatabaseProperty({
+        databaseId: db.id,
+        name: col.name || `Coluna ${colIdx + 1}`,
+        type: col.type,
+      });
+      propByColIdx.set(colIdx, createdProp);
+      if ((col.type === "SELECT" || col.type === "MULTI_SELECT") && col.options?.length) {
+        col.options.forEach((optName, oIdx) => {
+          const oid = get().addPropertyOption(
+            createdProp.id,
+            optName,
+            COLORS[oIdx % COLORS.length]
+          );
+          optionIdByColAndName.set(`${colIdx}::${optName.toLowerCase()}`, oid);
+        });
+      }
+    });
+
+    // Insere as linhas como itens reais do Banco de Dados
+    rows.slice(0, 500).forEach((row) => {
+      const initialCells: Record<string, SamCellValue> = {};
+      for (const [colIdxStr, rawCell] of Object.entries(row.cells)) {
+        const colIdx = Number(colIdxStr);
+        const prop = propByColIdx.get(colIdx);
+        if (!prop) continue;
+        if (prop.type === "SELECT" && rawCell.text) {
+          const oid = optionIdByColAndName.get(
+            `${colIdx}::${rawCell.text.trim().toLowerCase()}`
+          );
+          if (oid) initialCells[prop.id] = { optionId: oid };
+        } else {
+          initialCells[prop.id] = rawCell;
+        }
+      }
+      get().createPage({
+        title: row.title || "Item",
+        parentPageId: hostPage.id,
+        parentDatabaseId: db.id,
+        navigate: false,
+        initialCells,
+      });
+    });
+
+    get().openPageInTab(hostPage.id, { inNewTab: false });
+    get().persistToServer();
+    return hostPage;
+  },
+
+  restoreVaultFromBackup: ({ snapshot, vaultName, mode }) => {
+    const state = get();
+    const now = new Date().toISOString();
+    if (mode === "REPLACE_ACTIVE") {
+      const targetId = state.activeVaultId;
+      const normalized: SamWorkspaceSnapshot = {
+        ...snapshot,
+        workspace: {
+          ...snapshot.workspace,
+          id: targetId,
+          name: vaultName || snapshot.workspace?.name || state.workspace.name,
+        },
+      };
+      const nextSnapshots = {
+        ...state.vaultSnapshots,
+        [targetId]: normalized,
+      };
+      withHistoryPaused(() => {
+        rawSet({
+          ...hydrateVaultFields(normalized),
+          vaultSnapshots: nextSnapshots,
+        });
+      });
+      get().persistToServer();
+      get().showToast("Cofre restaurado a partir do backup!");
+      return;
+    }
+
+    const newVaultId = generateId("vault");
+    const finalName = vaultName || `${snapshot.workspace?.name || "Cofre"} (Backup)`;
+    const normalized: SamWorkspaceSnapshot = {
+      ...snapshot,
+      workspace: {
+        ...snapshot.workspace,
+        id: newVaultId,
+        name: finalName,
+        slug: finalName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "") || newVaultId,
+      },
+    };
+    const meta: SamVaultMeta = {
+      id: newVaultId,
+      name: finalName,
+      icon: "book",
+      description: "Restaurado de backup .zip",
+      accentColor: "#A82D26",
+      createdAt: now,
+    };
+    const currentSnap = extractSnapshotFromStore(state);
+    const nextSnapshots = {
+      ...state.vaultSnapshots,
+      [state.activeVaultId]: currentSnap,
+      [newVaultId]: normalized,
+    };
+    withHistoryPaused(() => {
+      rawSet({
+        ...hydrateVaultFields(normalized),
+        activeVaultId: newVaultId,
+        vaultsMeta: [...state.vaultsMeta, meta],
+        vaultSnapshots: nextSnapshots,
+      });
+    });
+    get().persistToServer();
+    get().showToast(`Backup importado como novo cofre "${finalName}"!`);
   },
 
   replacePageBlocksWithParsed: (pageId, newBlocks) => {
@@ -2639,6 +3155,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             : 150),
       color: partial.color ?? "default",
       hasHeader: partial.hasHeader,
+      fontSize: partial.fontSize,
+      zIndex: partial.zIndex,
       title:
         partial.title !== undefined
           ? partial.title
@@ -2820,6 +3338,27 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           edges: board.edges.filter((e) => e.id !== edgeId),
         },
       },
+    });
+    get().persistToServer();
+  },
+
+  setCanvasViewport: (canvasPageId, viewport) => {
+    const state = get();
+    const board = state.canvases?.[canvasPageId] ?? {
+      nodes: [],
+      edges: [],
+      viewport,
+    };
+    withHistoryPaused(() => {
+      rawSet({
+        canvases: {
+          ...(state.canvases ?? {}),
+          [canvasPageId]: {
+            ...board,
+            viewport,
+          },
+        },
+      });
     });
     get().persistToServer();
   },
@@ -3697,6 +4236,22 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     get().persistToServer();
   },
 
+  toggleReminderTriggered: (reminderId) => {
+    set((s) => ({
+      reminders: s.reminders.map((r) =>
+        r.id === reminderId ? { ...r, triggered: !r.triggered } : r
+      ),
+    }));
+    get().persistToServer();
+  },
+
+  deleteReminder: (reminderId) => {
+    set((s) => ({
+      reminders: s.reminders.filter((r) => r.id !== reminderId),
+    }));
+    get().persistToServer();
+  },
+
   // ==========================================================================
   // COLEÇÕES & VISUALIZAÇÕES (TABELA, KANBAN, CALENDÁRIO, TIMELINE, LISTA, GALERIA, GRÁFICOS)
   // ==========================================================================
@@ -4100,6 +4655,30 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           (vp) => vp.propertyId !== propertyId
         ),
       })),
+    }));
+    get().persistToServer();
+  },
+
+  reorderDatabaseProperty: (databaseId, propertyId, direction) => {
+    const dbProps = get()
+      .properties.filter((p) => p.databaseId === databaseId && p.type !== "TITLE")
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    const idx = dbProps.findIndex((p) => p.id === propertyId);
+    if (idx < 0) return;
+    const swapIdx = direction === "LEFT" ? idx - 1 : idx + 1;
+    if (swapIdx < 0 || swapIdx >= dbProps.length) return;
+
+    const a = dbProps[idx];
+    const b = dbProps[swapIdx];
+    const aOrder = a.sortOrder;
+    const bOrder = b.sortOrder;
+
+    set((s) => ({
+      properties: s.properties.map((p) => {
+        if (p.id === a.id) return { ...p, sortOrder: bOrder };
+        if (p.id === b.id) return { ...p, sortOrder: aOrder };
+        return p;
+      }),
     }));
     get().persistToServer();
   },

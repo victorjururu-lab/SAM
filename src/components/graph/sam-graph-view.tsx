@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Hash, Network, Search, X } from "lucide-react";
+import { Hash, LocateFixed, Minus, Network, Plus, Search, X } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { buildNoteGraphData } from "@/lib/import-export/converters";
 import { cn } from "@/lib/utils/cn";
@@ -34,7 +34,11 @@ export function SamGraphView({
   const [searchQuery, setSearchQuery] = useState("");
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [simNodes, setSimNodes] = useState<SimNode[]>([]);
+  const [graphZoom, setGraphZoom] = useState(1);
+  const [graphPan, setGraphPan] = useState({ x: 0, y: 0 });
+  const [isPanningBg, setIsPanningBg] = useState(false);
   const draggingIdRef = useRef<string | null>(null);
+  const svgRef = useRef<SVGSVGElement | null>(null);
 
   const effectiveFocusId =
     graphMode === "LOCAL" ? (focusPageId ?? activePageId) : null;
@@ -188,8 +192,10 @@ export function SamGraphView({
       if (rect.width === 0 || rect.height === 0) return;
       const scaleX = width / rect.width;
       const scaleY = height / rect.height;
-      const nx = Math.max(24, Math.min(width - 24, (ev.clientX - rect.left) * scaleX));
-      const ny = Math.max(24, Math.min(height - 24, (ev.clientY - rect.top) * scaleY));
+      const rawX = (ev.clientX - rect.left) * scaleX;
+      const rawY = (ev.clientY - rect.top) * scaleY;
+      const nx = (rawX - graphPan.x) / graphZoom;
+      const ny = (rawY - graphPan.y) / graphZoom;
       setSimNodes((prev) =>
         prev.map((n) => (n.id === nodeId ? { ...n, x: nx, y: ny } : n))
       );
@@ -208,6 +214,42 @@ export function SamGraphView({
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
+  };
+
+  const startBgPan = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (draggingIdRef.current) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    setIsPanningBg(true);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const basePan = { ...graphPan };
+
+    const onMove = (ev: PointerEvent) => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      const scaleX = width / rect.width;
+      const scaleY = height / rect.height;
+      setGraphPan({
+        x: basePan.x + (ev.clientX - startX) * scaleX,
+        y: basePan.y + (ev.clientY - startY) * scaleY,
+      });
+    };
+    const onUp = () => {
+      setIsPanningBg(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const handleGraphWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    setGraphZoom((z) => Number(Math.max(0.4, Math.min(3.2, z * factor)).toFixed(2)));
   };
 
   const isolatedCount = simNodes.filter((n) => n.degree === 0).length;
@@ -293,6 +335,44 @@ export function SamGraphView({
             </>
           )}
 
+          {/* Controles de Zoom e Reset do Grafo */}
+          <div className="flex items-center gap-0.5 bg-sam-surface border border-sam-border rounded-sam-sm px-1 py-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                setGraphZoom((z) => Number(Math.max(0.4, z - 0.15).toFixed(2)))
+              }
+              className="p-1 rounded hover:bg-sam-subtle text-sam-ink-secondary"
+              title="Diminuir zoom"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="font-mono text-[10px] w-9 text-center text-sam-ink-muted">
+              {Math.round(graphZoom * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                setGraphZoom((z) => Number(Math.min(3.2, z + 0.15).toFixed(2)))
+              }
+              className="p-1 rounded hover:bg-sam-subtle text-sam-ink-secondary"
+              title="Aumentar zoom"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGraphZoom(1);
+                setGraphPan({ x: 0, y: 0 });
+              }}
+              className="p-1 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+              title="Centralizar grafo"
+            >
+              <LocateFixed className="w-3 h-3" />
+            </button>
+          </div>
+
           {onCloseLocal && (
             <button
               type="button"
@@ -305,12 +385,19 @@ export function SamGraphView({
         </div>
       </div>
 
-      {/* Área Interativa SVG do Mapa em Rede */}
+      {/* Área Interativa SVG do Mapa em Rede (com Pan e Zoom) */}
       <div className="flex-1 relative flex items-center justify-center bg-sam-elevated/40 rounded-b-sam-lg overflow-hidden">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-full max-h-[640px] select-none"
+          onPointerDown={startBgPan}
+          onWheel={handleGraphWheel}
+          className={cn(
+            "w-full h-full max-h-[640px] select-none touch-none",
+            isPanningBg ? "cursor-grabbing" : "cursor-grab"
+          )}
         >
+          <g transform={`translate(${graphPan.x}, ${graphPan.y}) scale(${graphZoom})`}>
           {/* Linhas de Conexão */}
           {edges.map((e, idx) => {
             const s = simNodeById.get(e.source);
@@ -358,7 +445,7 @@ export function SamGraphView({
                 ? "hsl(var(--sam-ai))"
                 : isIsolated
                   ? "hsl(var(--sam-ink-faint))"
-                  : "hsl(var(--sam-ink-secondary))";
+                  : "hsl(var(--sam-ink-primary))";
 
             return (
               <g
@@ -397,25 +484,26 @@ export function SamGraphView({
               </g>
             );
           })}
+          </g>
         </svg>
 
-        {/* Legenda Amigável no Rodapé do Grafo */}
+        {/* Legenda Coerente no Rodapé do Grafo */}
         <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-sam-elevated/90 border border-sam-border text-[11px] text-sam-ink-muted">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 flex-wrap">
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-sam-accent" /> Nota
-              conectada
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-accent" /> Nota atual
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-sam-ai" /> Quadro
-              Branco
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-ink-primary" /> Conectada
             </span>
             <span className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-full bg-slate-400" /> Isolada
-              ({isolatedCount})
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-ai" /> Quadro Branco
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="w-2.5 h-2.5 rounded-full bg-sam-ink-faint" /> Isolada ({isolatedCount})
             </span>
           </div>
-          <span>Clique em um ponto para abrir · Arraste para organizar</span>
+          <span className="hidden sm:inline">Scroll para zoom · Arraste o fundo para mover · Clique no ponto para abrir</span>
         </div>
       </div>
     </div>

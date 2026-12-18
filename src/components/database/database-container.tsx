@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Database, Maximize2, X } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import {
@@ -213,6 +213,18 @@ export function DatabaseItemSidePeekDrawer() {
     properties,
     navigateToPage,
   } = useWorkspaceStore();
+
+  useEffect(() => {
+    if (!sidePeekPageId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSidePeekPageId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [sidePeekPageId, setSidePeekPageId]);
 
   if (!sidePeekPageId) return null;
 

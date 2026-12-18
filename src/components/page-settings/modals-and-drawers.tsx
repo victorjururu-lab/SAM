@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
   History,
@@ -22,6 +22,18 @@ export function VersionHistoryModal() {
     createPageVersion,
     restorePageVersion,
   } = useWorkspaceStore();
+
+  useEffect(() => {
+    if (!isVersionHistoryOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setVersionHistoryOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isVersionHistoryOpen, setVersionHistoryOpen]);
 
   if (!isVersionHistoryOpen) return null;
 
@@ -130,6 +142,18 @@ export function CommentsDrawer() {
   const [newComment, setNewComment] = useState("");
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [showResolved, setShowResolved] = useState(false);
+
+  useEffect(() => {
+    if (!isCommentsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setCommentsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isCommentsOpen, setCommentsOpen]);
 
   if (!isCommentsOpen) return null;
 

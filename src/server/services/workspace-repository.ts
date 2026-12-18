@@ -23,6 +23,17 @@ import { computeDeterministicEmbedding } from "@/lib/ai/rag/indexer";
  */
 const DATA_DIR = process.env.SAM_DATA_DIR || "X:/sam/.data";
 const VAULTS_FILE = path.join(DATA_DIR, "vaults-v2.json");
+const FIRESTORE_CHUNK_CHARS = 550_000;
+
+export class SamSyncConflictError extends Error {
+  serverRevision: number;
+  serverStorage: SamMultiVaultStorage;
+  constructor(serverStorage: SamMultiVaultStorage, serverRevision: number) {
+    super("Outro dispositivo salvou alterações mais recentes na nuvem.");
+    this.serverStorage = serverStorage;
+    this.serverRevision = serverRevision;
+  }
+}
 
 let memoryVaults: SamMultiVaultStorage | null = null;
 
@@ -61,19 +72,36 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
       schemaVersion?: number;
       activeVaultId?: string;
       vaultsMeta?: SamMultiVaultStorage["vaultsMeta"];
+      revision?: number;
+      updatedAt?: string;
     };
     const vaultsCol = await db.collection(`users/${uid}/vaults`).get();
     const vaultSnapshots: Record<string, SamWorkspaceSnapshot> = {};
 
-    vaultsCol.forEach((doc) => {
-      const data = doc.data() as { snapshotJson?: string; snapshot?: SamWorkspaceSnapshot };
-      const parsed = data.snapshotJson
-        ? (JSON.parse(data.snapshotJson) as SamWorkspaceSnapshot)
+    for (const doc of vaultsCol.docs) {
+      const data = doc.data() as {
+        snapshotJson?: string;
+        snapshot?: SamWorkspaceSnapshot;
+        chunkCount?: number;
+      };
+      let rawJson = data.snapshotJson ?? "";
+      if (data.chunkCount && data.chunkCount > 0) {
+        const chunksSnap = await doc.ref.collection("chunks").get();
+        const ordered = chunksSnap.docs
+          .map((d) => ({
+            idx: Number((d.data() as { index?: number }).index ?? d.id),
+            data: String((d.data() as { data?: string }).data ?? ""),
+          }))
+          .sort((a, b) => a.idx - b.idx);
+        rawJson = ordered.map((c) => c.data).join("");
+      }
+      const parsed = rawJson
+        ? (JSON.parse(rawJson) as SamWorkspaceSnapshot)
         : data.snapshot;
       if (parsed && parsed.workspace?.id) {
         vaultSnapshots[doc.id] = restoreEmbeddingsAfterCloud(parsed);
       }
-    });
+    }
 
     if (
       meta.vaultsMeta &&
@@ -89,52 +117,114 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
         activeVaultId,
         vaultsMeta: meta.vaultsMeta,
         vaultSnapshots,
+        revision: meta.revision ?? 1,
+        updatedAt: meta.updatedAt,
       };
     }
   }
 
   // Primeiro acesso deste usuário na nuvem: cria cofres iniciais isolados só para ele
-  const initial = createInitialMultiVaultStorage();
-  await saveToFirestore(uid, initial);
+  const initial: SamMultiVaultStorage = {
+    ...createInitialMultiVaultStorage(),
+    revision: 1,
+    updatedAt: new Date().toISOString(),
+  };
+  await saveToFirestore(uid, initial, { force: true });
   return initial;
 }
 
 async function saveToFirestore(
   uid: string,
-  storage: SamMultiVaultStorage
-): Promise<void> {
+  storage: SamMultiVaultStorage,
+  options?: { expectedRevision?: number; force?: boolean }
+): Promise<{ revision: number; savedAt: string }> {
   const db = getAdminFirestore();
-  const now = new Date().toISOString();
-  const batch = db.batch();
-
   const metaRef = db.doc(`users/${uid}/sam/meta`);
-  batch.set(metaRef, {
-    schemaVersion: 2,
-    activeVaultId: storage.activeVaultId,
-    vaultsMeta: storage.vaultsMeta,
-    updatedAt: now,
-  });
+  const metaSnap = await metaRef.get();
+  const currentRevision = metaSnap.exists
+    ? Number((metaSnap.data() as { revision?: number }).revision ?? 1)
+    : 0;
 
+  if (
+    !options?.force &&
+    options?.expectedRevision !== undefined &&
+    currentRevision > options.expectedRevision
+  ) {
+    const serverStorage = await loadFromFirestore(uid);
+    throw new SamSyncConflictError(serverStorage, currentRevision);
+  }
+
+  const nextRevision = currentRevision + 1;
+  const now = new Date().toISOString();
+
+  // Escreve cada cofre (usando subcoleção chunks se ultrapassar 550 KB, eliminando limite de 1 MB)
   const activeIds = new Set(Object.keys(storage.vaultSnapshots));
   for (const [vaultId, snap] of Object.entries(storage.vaultSnapshots)) {
     const compacted = stripEmbeddingsForCloud(snap);
+    const json = JSON.stringify(compacted);
     const vaultRef = db.doc(`users/${uid}/vaults/${vaultId}`);
-    batch.set(vaultRef, {
-      vaultId,
-      updatedAt: now,
-      snapshotJson: JSON.stringify(compacted),
-    });
-  }
+    const chunksCol = vaultRef.collection("chunks");
 
-  // Remove cofres excluídos pelo usuário
-  const existing = await db.collection(`users/${uid}/vaults`).listDocuments();
-  for (const docRef of existing) {
-    if (!activeIds.has(docRef.id)) {
-      batch.delete(docRef);
+    if (json.length > FIRESTORE_CHUNK_CHARS) {
+      const totalChunks = Math.ceil(json.length / FIRESTORE_CHUNK_CHARS);
+      const existingChunks = await chunksCol.listDocuments();
+      const batch = db.batch();
+      for (let i = 0; i < totalChunks; i++) {
+        const slice = json.slice(
+          i * FIRESTORE_CHUNK_CHARS,
+          (i + 1) * FIRESTORE_CHUNK_CHARS
+        );
+        batch.set(chunksCol.doc(String(i)), { index: i, data: slice });
+      }
+      for (const oldChunk of existingChunks) {
+        if (Number(oldChunk.id) >= totalChunks) {
+          batch.delete(oldChunk);
+        }
+      }
+      batch.set(vaultRef, {
+        vaultId,
+        updatedAt: now,
+        chunkCount: totalChunks,
+        snapshotJson: "",
+      });
+      await batch.commit();
+    } else {
+      const existingChunks = await chunksCol.listDocuments();
+      const batch = db.batch();
+      for (const oldChunk of existingChunks) {
+        batch.delete(oldChunk);
+      }
+      batch.set(vaultRef, {
+        vaultId,
+        updatedAt: now,
+        chunkCount: 0,
+        snapshotJson: json,
+      });
+      await batch.commit();
     }
   }
 
-  await batch.commit();
+  // Remove cofres excluídos pelo usuário (e seus chunks)
+  const existing = await db.collection(`users/${uid}/vaults`).listDocuments();
+  for (const docRef of existing) {
+    if (!activeIds.has(docRef.id)) {
+      const staleChunks = await docRef.collection("chunks").listDocuments();
+      const delBatch = db.batch();
+      for (const c of staleChunks) delBatch.delete(c);
+      delBatch.delete(docRef);
+      await delBatch.commit();
+    }
+  }
+
+  await metaRef.set({
+    schemaVersion: 2,
+    activeVaultId: storage.activeVaultId,
+    vaultsMeta: storage.vaultsMeta,
+    revision: nextRevision,
+    updatedAt: now,
+  });
+
+  return { revision: nextRevision, savedAt: now };
 }
 
 export async function loadMultiVaultStorage(
@@ -186,23 +276,31 @@ export async function loadMultiVaultStorage(
 
 export async function saveMultiVaultStorage(
   storage: SamMultiVaultStorage,
-  uid = "local_user"
-): Promise<void> {
+  uid = "local_user",
+  options?: { expectedRevision?: number; force?: boolean }
+): Promise<{ revision: number; savedAt: string }> {
   if (isFirebaseServerEnabled()) {
-    await saveToFirestore(uid, storage);
-    return;
+    return saveToFirestore(uid, storage, options);
   }
 
-  memoryVaults = storage;
+  const nextRevision = (memoryVaults?.revision ?? storage.revision ?? 0) + 1;
+  const savedAt = new Date().toISOString();
+  const enriched: SamMultiVaultStorage = {
+    ...storage,
+    revision: nextRevision,
+    updatedAt: savedAt,
+  };
+  memoryVaults = enriched;
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tmpFile = `${VAULTS_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
-  await fs.writeFile(tmpFile, JSON.stringify(storage, null, 2), "utf-8");
+  await fs.writeFile(tmpFile, JSON.stringify(enriched, null, 2), "utf-8");
   await fs.rename(tmpFile, VAULTS_FILE);
 
   // Grava pastas e arquivos .md e .canvas reais no Disco X:
   try {
-    await syncAllVaultsToDisk(storage);
+    await syncAllVaultsToDisk(enriched);
   } catch {
     // Caso uma pasta externa específica esteja bloqueada pelo SO, mantém o estado seguro
   }
+  return { revision: nextRevision, savedAt };
 }

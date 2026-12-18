@@ -388,6 +388,8 @@ export interface SamCanvasNode {
   hasHeader?: boolean;
   /** Tamanho da fonte (px) do texto na caixa do Canvas */
   fontSize?: number;
+  /** Ordem de empilhamento (camada) do cartão no Canvas */
+  zIndex?: number;
   text?: string;
   linkedPageId?: string | null;
   url?: string;
@@ -413,7 +415,7 @@ export interface SamCanvasBoardData {
 // ============================================================================
 // NAVEGAÇÃO EM ABAS, PAINÉIS DIVIDIDOS & SALVAMENTO DE LAYOUTS (WORKSPACES)
 // ============================================================================
-export type TabTargetKind = "PAGE" | "GRAPH_GLOBAL";
+export type TabTargetKind = "PAGE" | "GRAPH_GLOBAL" | "TASKS_INBOX";
 
 export interface SamOpenTab {
   id: string;
@@ -585,4 +587,7 @@ export interface SamMultiVaultStorage {
   activeVaultId: string;
   vaultsMeta: SamVaultMeta[];
   vaultSnapshots: Record<string, SamWorkspaceSnapshot>;
+  /** Revisão monotônica no servidor para detectar conflitos entre PC e celular */
+  revision?: number;
+  updatedAt?: string;
 }

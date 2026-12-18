@@ -3,6 +3,8 @@
 import React, { useState } from "react";
 import {
   BookmarkPlus,
+  CheckSquare,
+  CloudOff,
   Columns2,
   History,
   LayoutPanelTop,
@@ -16,6 +18,7 @@ import {
   Pin,
   Plus,
   Redo2,
+  RefreshCw,
   Rows2,
   Sparkles,
   Square,
@@ -83,14 +86,23 @@ export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
                 : "bg-transparent border-transparent text-sam-ink-muted hover:bg-sam-subtle/70 hover:text-sam-ink-secondary"
             )}
           >
-            <SamPageIcon
-              kind={tab.kind === "GRAPH_GLOBAL" ? "GRAPH_GLOBAL" : tabPage?.kind}
-              iconValue={tabPage?.iconValue ?? tab.icon}
-              className={cn(
-                "w-3.5 h-3.5 shrink-0",
-                isActive ? "text-sam-accent" : "text-sam-ink-muted"
-              )}
-            />
+            {tab.kind === "TASKS_INBOX" ? (
+              <CheckSquare
+                className={cn(
+                  "w-3.5 h-3.5 shrink-0",
+                  isActive ? "text-sam-accent" : "text-sam-ink-muted"
+                )}
+              />
+            ) : (
+              <SamPageIcon
+                kind={tab.kind === "GRAPH_GLOBAL" ? "GRAPH_GLOBAL" : tabPage?.kind}
+                iconValue={tabPage?.iconValue ?? tab.icon}
+                className={cn(
+                  "w-3.5 h-3.5 shrink-0",
+                  isActive ? "text-sam-accent" : "text-sam-ink-muted"
+                )}
+              />
+            )}
             <span className="truncate">{tab.title || "Sem título"}</span>
 
             <button
@@ -173,6 +185,10 @@ export function WorkspaceTopbar() {
     canRedo,
     undo,
     redo,
+    isOffline,
+    hasPendingOfflineChanges,
+    savingState,
+    persistToServer,
   } = useWorkspaceStore();
 
   const {
@@ -225,6 +241,32 @@ export function WorkspaceTopbar() {
               {currentPage.title || "Sem título"}
             </span>
           </div>
+        )}
+
+        {(isOffline || hasPendingOfflineChanges) && (
+          <button
+            type="button"
+            onClick={() => !isOffline && persistToServer()}
+            title={
+              isOffline
+                ? "Sem internet: suas alterações estão salvas neste aparelho e serão sincronizadas quando a conexão voltar."
+                : "Alterações pendentes — clique para sincronizar agora"
+            }
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-600 dark:text-amber-400 text-[10px] font-medium shrink-0"
+          >
+            {savingState === "saving" ? (
+              <RefreshCw className="w-3 h-3 animate-spin" />
+            ) : (
+              <CloudOff className="w-3 h-3" />
+            )}
+            <span className="hidden sm:inline">
+              {isOffline
+                ? "Offline · salvo local"
+                : savingState === "saving"
+                  ? "Sincronizando..."
+                  : "Sincronizar"}
+            </span>
+          </button>
         )}
       </div>
 

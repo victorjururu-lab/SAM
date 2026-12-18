@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import katex from "katex";
+import { common, createLowlight } from "lowlight";
 import {
   Bookmark,
   Check,
@@ -203,7 +204,58 @@ export function EquationBlockRenderer({
   );
 }
 
-// 3. BLOCO DE TEXTO PRÉ-FORMATADO / CÓDIGO
+const samLowlight = createLowlight(common);
+
+const CODE_LANGUAGES: Array<{ id: string; label: string }> = [
+  { id: "javascript", label: "JavaScript" },
+  { id: "typescript", label: "TypeScript" },
+  { id: "python", label: "Python" },
+  { id: "xml", label: "HTML / XML" },
+  { id: "css", label: "CSS" },
+  { id: "json", label: "JSON" },
+  { id: "sql", label: "SQL" },
+  { id: "bash", label: "Bash / Terminal" },
+  { id: "markdown", label: "Markdown" },
+  { id: "plaintext", label: "Texto simples" },
+];
+
+type HastNode = {
+  type?: string;
+  value?: string;
+  tagName?: string;
+  properties?: { className?: string[] };
+  children?: HastNode[];
+};
+
+function hastToHtml(nodes: HastNode[]): string {
+  let out = "";
+  for (const n of nodes) {
+    if (n.type === "text") {
+      out += escapeHtml(n.value ?? "");
+    } else if (n.type === "element" && n.tagName) {
+      const cls = n.properties?.className?.length
+        ? ` class="${escapeHtml(n.properties.className.join(" "))}"`
+        : "";
+      out += `<${n.tagName}${cls}>${hastToHtml(n.children ?? [])}</${n.tagName}>`;
+    }
+  }
+  return out;
+}
+
+function highlightCodeToHtml(code: string, language: string): string {
+  if (!code) return "";
+  if (language === "plaintext") return escapeHtml(code);
+  try {
+    const tree = samLowlight.registered(language)
+      ? samLowlight.highlight(language, code)
+      : samLowlight.highlightAuto(code);
+    return hastToHtml((tree.children ?? []) as HastNode[]);
+  } catch {
+    return escapeHtml(code);
+  }
+}
+
+// 3. BLOCO DE CÓDIGO COM DESTAQUE DE SINTAXE
 export function CodeBlockRenderer({
   block,
   readOnly,
@@ -213,14 +265,43 @@ export function CodeBlockRenderer({
 }) {
   const { updateBlock } = useWorkspaceStore();
   const [copied, setCopied] = useState(false);
+  const [editing, setEditing] = useState(!block.plainText.trim());
   const wrap = block.props.wrapLines ?? true;
+  const language = block.props.language || "javascript";
+
+  const highlightedHtml = useMemo(
+    () => highlightCodeToHtml(block.plainText, language),
+    [block.plainText, language]
+  );
 
   return (
     <div className="my-1.5 rounded-sam-md bg-sam-surface border border-sam-border overflow-hidden">
-      <div className="px-3 py-1.5 bg-sam-subtle/60 border-b border-sam-border flex items-center justify-between text-xs">
-        <span className="text-[11px] font-medium text-sam-ink-muted">
-          Bloco de Texto Monoespaçado
-        </span>
+      <div className="px-3 py-1.5 bg-sam-subtle/60 border-b border-sam-border flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <select
+            disabled={readOnly}
+            value={language}
+            onChange={(e) =>
+              updateBlock(block.id, { props: { language: e.target.value } })
+            }
+            className="bg-sam-elevated border border-sam-border rounded px-2 py-0.5 text-[11px] font-medium text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+          >
+            {CODE_LANGUAGES.map((lang) => (
+              <option key={lang.id} value={lang.id}>
+                {lang.label}
+              </option>
+            ))}
+          </select>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => setEditing((v) => !v)}
+              className="px-1.5 py-0.5 rounded text-[11px] text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
+            >
+              {editing ? "Visualizar" : "Editar"}
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -230,7 +311,7 @@ export function CodeBlockRenderer({
             className="px-1.5 py-0.5 rounded text-[11px] text-sam-ink-secondary hover:bg-sam-subtle flex items-center gap-1"
           >
             <WrapText className="w-3 h-3" />
-            Quebra
+            <span className="hidden sm:inline">Quebra</span>
           </button>
           <button
             type="button"
@@ -251,23 +332,61 @@ export function CodeBlockRenderer({
         </div>
       </div>
 
-      <textarea
-        readOnly={readOnly}
-        value={block.plainText}
-        onChange={(e) =>
-          updateBlock(block.id, {
-            plainText: e.target.value,
-            html: e.target.value,
-          })
-        }
-        spellCheck={false}
-        rows={Math.max(3, block.plainText.split("\n").length)}
-        className={cn(
-          "w-full bg-transparent p-3 font-mono text-xs text-sam-ink-primary focus:outline-none resize-y leading-relaxed",
-          wrap ? "whitespace-pre-wrap" : "whitespace-pre overflow-x-auto"
-        )}
-        placeholder="Digite aqui..."
-      />
+      {editing && !readOnly ? (
+        <textarea
+          autoFocus
+          value={block.plainText}
+          onBlur={() => {
+            if (block.plainText.trim()) setEditing(false);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Tab") {
+              e.preventDefault();
+              const target = e.currentTarget;
+              const start = target.selectionStart;
+              const end = target.selectionEnd;
+              const next =
+                block.plainText.slice(0, start) +
+                "  " +
+                block.plainText.slice(end);
+              updateBlock(block.id, { plainText: next, html: next });
+              requestAnimationFrame(() => {
+                target.selectionStart = target.selectionEnd = start + 2;
+              });
+            }
+          }}
+          onChange={(e) =>
+            updateBlock(block.id, {
+              plainText: e.target.value,
+              html: e.target.value,
+            })
+          }
+          spellCheck={false}
+          rows={Math.max(3, block.plainText.split("\n").length + 1)}
+          className={cn(
+            "w-full bg-transparent p-3 font-mono text-xs text-sam-ink-primary focus:outline-none resize-y leading-relaxed",
+            wrap ? "whitespace-pre-wrap" : "whitespace-pre overflow-x-auto"
+          )}
+          placeholder="Digite ou cole seu código aqui..."
+        />
+      ) : (
+        <pre
+          onClick={() => !readOnly && setEditing(true)}
+          title={readOnly ? undefined : "Clique para editar o código"}
+          className={cn(
+            "sam-code-pre p-3 font-mono text-xs text-sam-ink-primary leading-relaxed cursor-text m-0",
+            wrap ? "whitespace-pre-wrap break-words" : "whitespace-pre overflow-x-auto"
+          )}
+        >
+          <code
+            dangerouslySetInnerHTML={{
+              __html:
+                highlightedHtml ||
+                `<span class="text-sam-ink-faint italic">Clique para escrever código...</span>`,
+            }}
+          />
+        </pre>
+      )}
     </div>
   );
 }

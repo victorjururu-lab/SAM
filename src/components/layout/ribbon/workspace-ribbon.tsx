@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  Archive,
   CalendarDays,
   Check,
+  CheckSquare,
   Download,
+  FileUp,
   FolderOpen,
   FolderSync,
   LayoutGrid,
+  LayoutTemplate,
   Moon,
   Network,
   Paintbrush,
@@ -18,6 +22,7 @@ import {
   Sparkles,
   Sun,
   Trash2,
+  Upload,
   Vault,
   X,
 } from "lucide-react";
@@ -33,6 +38,13 @@ import {
 import { usePwaInstall } from "@/components/pwa/pwa-register";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samConfirm } from "@/stores/dialog-store";
+import {
+  buildVaultBackupZip,
+  parseVaultBackupFile,
+} from "@/lib/import-export/zip-backup";
+import { parseMarkdownToBlocks } from "@/lib/import-export/converters";
+import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { cn } from "@/lib/utils/cn";
 
 const VAULT_ICONS = [...SAM_VAULT_ICON_KEYS];
@@ -52,6 +64,8 @@ export function WorkspaceIconRibbon({
     setSearchOpen,
     openTodayDailyNote,
     openGlobalGraphInTab,
+    openTasksInboxInTab,
+    setTemplatesModalOpen,
     createCanvasPage,
     createDatabase,
     isAiPanelOpen,
@@ -65,7 +79,15 @@ export function WorkspaceIconRibbon({
     createVault,
     deleteVault,
     openExternalDiskFolderAsVault,
+    restoreVaultFromBackup,
+    importBlocksIntoNewPage,
+    importCsvAsDatabase,
+    currentUserId,
+    showToast,
   } = useWorkspaceStore();
+
+  const backupRestoreInputRef = useRef<HTMLInputElement>(null);
+  const batchImportInputRef = useRef<HTMLInputElement>(null);
 
   const {
     config: appearance,
@@ -86,6 +108,18 @@ export function WorkspaceIconRibbon({
   const currentVault = vaultsMeta.find((v) => v.id === activeVaultId);
   const { canInstall, installApp } = usePwaInstall();
   const { cloudEnabled } = useSamAuth();
+
+  useEffect(() => {
+    if (!isVaultSwitcherOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setVaultSwitcherOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isVaultSwitcherOpen, setVaultSwitcherOpen]);
 
   return (
     <>
@@ -132,6 +166,18 @@ export function WorkspaceIconRibbon({
             icon={<CalendarDays className="w-4 h-4" />}
             label="Abrir Nota Diária de Hoje"
             onClick={openTodayDailyNote}
+          />
+
+          <RibbonBtn
+            icon={<CheckSquare className="w-4 h-4" />}
+            label="Central de Tarefas & Lembretes"
+            onClick={() => openTasksInboxInTab(true)}
+          />
+
+          <RibbonBtn
+            icon={<LayoutTemplate className="w-4 h-4" />}
+            label="Galeria de Modelos"
+            onClick={() => setTemplatesModalOpen(true)}
           />
 
           <RibbonBtn
@@ -261,19 +307,21 @@ export function WorkspaceIconRibbon({
               >
                 Meus Cofres
               </button>
-              <button
-                type="button"
-                onClick={() => setTabMode("OPEN_FOLDER")}
-                className={cn(
-                  "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1.5",
-                  tabMode === "OPEN_FOLDER"
-                    ? "border-sam-accent text-sam-accent"
-                    : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
-                )}
-              >
-                <FolderOpen className="w-3.5 h-3.5" />
-                Abrir Pasta .md do Computador
-              </button>
+              {!cloudEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setTabMode("OPEN_FOLDER")}
+                  className={cn(
+                    "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1.5",
+                    tabMode === "OPEN_FOLDER"
+                      ? "border-sam-accent text-sam-accent"
+                      : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
+                  )}
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  Abrir Pasta .md do Computador
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setTabMode("NEW")}
@@ -342,13 +390,16 @@ export function WorkspaceIconRibbon({
                         {vaultsMeta.length > 1 && vm.id !== activeVaultId && (
                           <button
                             type="button"
-                            onClick={(e) => {
+                            onClick={async (e) => {
                               e.stopPropagation();
-                              if (
-                                window.confirm(
-                                  `Remover o cofre "${vm.name}" da lista?`
-                                )
-                              ) {
+                              const ok = await samConfirm({
+                                title: `Remover cofre "${vm.name}"?`,
+                                message:
+                                  "O cofre será removido da sua lista. Você poderá desfazer esta ação com Ctrl+Z logo em seguida.",
+                                confirmLabel: "Remover cofre",
+                                danger: true,
+                              });
+                              if (ok) {
                                 deleteVault(vm.id);
                               }
                             }}
@@ -360,6 +411,167 @@ export function WorkspaceIconRibbon({
                       </div>
                     </div>
                   ))}
+
+                  {/* Backup Completo .zip, Restauração e Importação em Lote (.md / .csv) */}
+                  <div className="pt-3 mt-2 border-t border-sam-border space-y-2">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted">
+                      Backup do Cofre & Importação em Lote
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const st = useWorkspaceStore.getState();
+                          const activeSnap =
+                            st.vaultSnapshots[st.activeVaultId] ?? {
+                              workspace: st.workspace,
+                              currentUserId: st.currentUserId,
+                              users: st.users,
+                              teamspaces: st.teamspaces,
+                              pages: st.pages,
+                              blocks: st.blocks,
+                              syncedContainers: st.syncedContainers,
+                              databases: st.databases,
+                              properties: st.properties,
+                              cellValues: st.cellValues,
+                              views: st.views,
+                              canvases: st.canvases,
+                              comments: st.comments,
+                              versions: st.versions,
+                              reminders: st.reminders,
+                              ragChunks: [],
+                              aiConversations: st.aiConversations,
+                            };
+                          const liveSnap = {
+                            ...activeSnap,
+                            pages: st.pages,
+                            blocks: st.blocks,
+                            canvases: st.canvases,
+                            databases: st.databases,
+                            properties: st.properties,
+                            views: st.views,
+                            cellValues: st.cellValues,
+                            comments: st.comments,
+                            versions: st.versions,
+                            reminders: st.reminders,
+                            syncedContainers: st.syncedContainers,
+                            aiConversations: st.aiConversations,
+                          };
+                          const blob = buildVaultBackupZip(liveSnap);
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          const slug = (st.workspace.name || "sam-cofre")
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/gi, "-");
+                          const today = new Date().toISOString().slice(0, 10);
+                          a.href = url;
+                          a.download = `sam-backup-${slug}-${today}.zip`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          showToast("Backup .zip do cofre baixado!");
+                        }}
+                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-sam-ink-primary font-medium transition-colors"
+                      >
+                        <Archive className="w-3.5 h-3.5 text-sam-accent" />
+                        <span>Exportar .zip</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => backupRestoreInputRef.current?.click()}
+                        className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-sam-ink-primary font-medium transition-colors"
+                      >
+                        <Upload className="w-3.5 h-3.5 text-sam-accent" />
+                        <span>Restaurar .zip</span>
+                      </button>
+                      <input
+                        ref={backupRestoreInputRef}
+                        type="file"
+                        accept=".zip,.json"
+                        className="hidden"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (!file) return;
+                          try {
+                            const { snapshot, vaultName } =
+                              await parseVaultBackupFile(file);
+                            restoreVaultFromBackup({
+                              snapshot,
+                              vaultName,
+                              mode: "NEW_VAULT",
+                            });
+                            setVaultSwitcherOpen(false);
+                          } catch (err) {
+                            showToast(
+                              err instanceof Error
+                                ? err.message
+                                : "Não foi possível ler o backup."
+                            );
+                          }
+                        }}
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => batchImportInputRef.current?.click()}
+                      className="w-full flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-md border border-dashed border-sam-borderStrong hover:border-sam-accent text-sam-ink-secondary hover:text-sam-accent transition-colors"
+                    >
+                      <FileUp className="w-3.5 h-3.5" />
+                      <span>Importar vários .md (Obsidian) ou Planilhas .csv</span>
+                    </button>
+                    <input
+                      ref={batchImportInputRef}
+                      type="file"
+                      multiple
+                      accept=".md,.markdown,.txt,.csv"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const files = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (files.length === 0) return;
+                        let notes = 0;
+                        let dbs = 0;
+                        for (let i = 0; i < files.length; i++) {
+                          const f = files[i];
+                          const text = await f.text();
+                          const lower = f.name.toLowerCase();
+                          const base = f.name.replace(/\.[^.]+$/, "");
+                          if (lower.endsWith(".csv")) {
+                            const parsed = parseCsvForDatabase(text);
+                            if (parsed.columns.length > 0) {
+                              importCsvAsDatabase({
+                                title: base,
+                                columns: parsed.columns,
+                                rows: parsed.rows,
+                              });
+                              dbs++;
+                            }
+                          } else {
+                            const { title, blocks } = parseMarkdownToBlocks(
+                              text,
+                              "temp",
+                              currentUserId
+                            );
+                            importBlocksIntoNewPage(
+                              lower.endsWith(".md") || lower.endsWith(".markdown")
+                                ? title
+                                : base,
+                              blocks,
+                              null,
+                              { navigate: i === files.length - 1 }
+                            );
+                            notes++;
+                          }
+                        }
+                        showToast(
+                          `Importação concluída: ${notes} nota(s)${dbs > 0 ? ` e ${dbs} coleção(ões) .csv` : ""}!`
+                        );
+                        setVaultSwitcherOpen(false);
+                      }}
+                    />
+                  </div>
                 </div>
               )}
 

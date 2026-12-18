@@ -7,6 +7,7 @@ import {
 } from "firebase-admin/app";
 import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getStorage } from "firebase-admin/storage";
 
 /**
  * Integração do SAM com Firebase Admin (Autenticação + Cloud Firestore).
@@ -40,6 +41,10 @@ function getAdminApp(): App {
     process.env.FIREBASE_PROJECT_ID ||
     process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
     process.env.GOOGLE_CLOUD_PROJECT;
+  const storageBucket =
+    process.env.FIREBASE_STORAGE_BUCKET ||
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    (projectId ? `${projectId}.firebasestorage.app` : undefined);
 
   const serviceJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
   if (serviceJson) {
@@ -55,6 +60,7 @@ function getAdminApp(): App {
         privateKey: parsed.private_key?.replace(/\\n/g, "\n"),
       }),
       projectId: parsed.project_id ?? projectId,
+      ...(storageBucket ? { storageBucket } : {}),
     });
     return adminApp;
   }
@@ -67,6 +73,7 @@ function getAdminApp(): App {
         privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, "\n"),
       }),
       projectId,
+      ...(storageBucket ? { storageBucket } : {}),
     });
     return adminApp;
   }
@@ -75,6 +82,7 @@ function getAdminApp(): App {
   adminApp = initializeApp({
     credential: applicationDefault(),
     ...(projectId ? { projectId } : {}),
+    ...(storageBucket ? { storageBucket } : {}),
   });
   return adminApp;
 }
@@ -93,6 +101,19 @@ export function getAdminFirestore(): Firestore {
 
 export function getAdminAuth(): Auth {
   return getAuth(getAdminApp());
+}
+
+export function getAdminStorageBucket() {
+  const storage = getStorage(getAdminApp());
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ||
+    process.env.GOOGLE_CLOUD_PROJECT;
+  const bucketName =
+    process.env.FIREBASE_STORAGE_BUCKET ||
+    process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ||
+    (projectId ? `${projectId}.firebasestorage.app` : undefined);
+  return bucketName ? storage.bucket(bucketName) : storage.bucket();
 }
 
 export class SamAuthError extends Error {

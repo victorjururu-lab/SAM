@@ -27,6 +27,7 @@ import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
+import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { cn } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
 import { isGuestModeActive } from "@/lib/storage/guest-storage";
@@ -57,6 +58,7 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     updatePage,
     createPageVersion,
     importBlocksIntoNewPage,
+    importCsvAsDatabase,
     openConnectionsPanel,
     setCommentsOpen,
     setVersionHistoryOpen,
@@ -120,19 +122,60 @@ export function PageSettingsPopover({ page, onClose }: Props) {
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const { title, blocks: parsedBlocks } = parseMarkdownToBlocks(
-      text,
-      "temp",
-      currentUserId
-    );
-    importBlocksIntoNewPage(
-      file.name.endsWith(".md") ? title : file.name.replace(/\.[^.]+$/, ""),
-      parsedBlocks,
-      page.id
-    );
+    const fileList = Array.from(e.target.files ?? []);
+    e.target.value = "";
+    if (fileList.length === 0) return;
+
+    let importedNotes = 0;
+    let importedDbs = 0;
+
+    for (let i = 0; i < fileList.length; i++) {
+      const file = fileList[i];
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      const baseTitle = file.name.replace(/\.[^.]+$/, "");
+
+      if (lower.endsWith(".csv")) {
+        const parsedCsv = parseCsvForDatabase(text);
+        if (parsedCsv.columns.length > 0) {
+          importCsvAsDatabase({
+            title: baseTitle,
+            parentPageId: page.id,
+            columns: parsedCsv.columns,
+            rows: parsedCsv.rows,
+          });
+          importedDbs++;
+        }
+        continue;
+      }
+
+      const { title, blocks: parsedBlocks } = parseMarkdownToBlocks(
+        text,
+        "temp",
+        currentUserId
+      );
+      importBlocksIntoNewPage(
+        lower.endsWith(".md") || lower.endsWith(".markdown") ? title : baseTitle,
+        parsedBlocks,
+        page.id,
+        { navigate: i === fileList.length - 1 }
+      );
+      importedNotes++;
+    }
+
+    if (importedDbs > 0 && importedNotes > 0) {
+      showToast(
+        `${importedNotes} nota(s) e ${importedDbs} planilha(s) importada(s)!`
+      );
+    } else if (importedDbs > 0) {
+      showToast(`${importedDbs} planilha(s) .csv importada(s) como Coleção!`);
+    } else if (importedNotes > 0) {
+      showToast(
+        importedNotes > 1
+          ? `${importedNotes} notas Markdown importadas!`
+          : "Nota importada com sucesso!"
+      );
+    }
     onClose();
   };
 
@@ -425,11 +468,12 @@ export function PageSettingsPopover({ page, onClose }: Props) {
             className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded border border-dashed border-sam-borderStrong hover:border-sam-accent text-sam-ink-secondary hover:text-sam-accent transition-colors"
           >
             <Upload className="w-3.5 h-3.5" />
-            Importar Markdown / Texto como Subpágina
+            Importar .md (lote) ou Planilha .csv
           </button>
           <input
             ref={importInputRef}
             type="file"
+            multiple
             accept=".md,.markdown,.txt,.csv"
             className="hidden"
             onChange={handleImportFile}

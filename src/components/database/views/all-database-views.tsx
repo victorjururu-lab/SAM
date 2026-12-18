@@ -81,10 +81,17 @@ export function DatabaseTableView({
   } = useWorkspaceStore();
 
   const orderedProps = useMemo(() => {
+    const hiddenIds = new Set(
+      view.visibleProperties
+        .filter((vp) => vp.visible === false)
+        .map((vp) => vp.propertyId)
+    );
     const titleProp = properties.find((p) => p.type === "TITLE");
-    const others = properties.filter((p) => p.type !== "TITLE");
+    const others = properties
+      .filter((p) => p.type !== "TITLE" && !hiddenIds.has(p.id))
+      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
     return titleProp ? [titleProp, ...others] : others;
-  }, [properties]);
+  }, [properties, view.visibleProperties]);
 
   const getColWidth = (propId: string, isTitle: boolean) => {
     const found = view.visibleProperties.find((vp) => vp.propertyId === propId);
@@ -688,6 +695,7 @@ export function DatabaseTimelineView({
 }: SharedViewProps) {
   const { cellValues, updateCellValue } = useWorkspaceStore();
   const [dayWidth, setDayWidth] = useState(38);
+  const [focusTodayOffset, setFocusTodayOffset] = useState(false);
 
   const dateProp =
     properties.find((p) => p.id === view.datePropertyId && p.type === "DATE") ??
@@ -710,8 +718,11 @@ export function DatabaseTimelineView({
     );
   }
 
-  // Janela temporal de 24 dias centrada nos itens existentes
+  // Janela temporal de 24 dias centrada nos itens existentes (ou em Hoje)
   const anchorMs = (() => {
+    if (focusTodayOffset) {
+      return Date.now() - 4 * 86400000;
+    }
     const timestamps = items
       .map((it) => {
         const s = cellValues[it.id]?.[dateProp.id]?.dateStart;
@@ -785,6 +796,19 @@ export function DatabaseTimelineView({
           Arraste o corpo da barra para mover datas ou a extremidade direita para ajustar a duração.
         </span>
         <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setFocusTodayOffset((v) => !v)}
+            className={cn(
+              "px-2 py-0.5 rounded border",
+              focusTodayOffset
+                ? "border-sam-accent text-sam-accent bg-sam-accent-soft font-medium"
+                : "border-sam-border text-sam-ink-secondary hover:bg-sam-subtle"
+            )}
+            title="Centralizar linha do tempo na data de hoje"
+          >
+            Hoje
+          </button>
           <button
             type="button"
             onClick={() => setDayWidth(46)}
@@ -1061,6 +1085,13 @@ export function DatabaseCalendarView({
             className="p-1 rounded bg-sam-surface border border-sam-border hover:bg-sam-subtle"
           >
             <ChevronRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setCursorDate(new Date())}
+            className="px-2.5 py-1 rounded bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors"
+          >
+            Hoje
           </button>
         </div>
 
