@@ -82,6 +82,15 @@ export function convertBracketLinksToHyperlinks(
   return { changed, html: nextHtml };
 }
 
+function unescapeBasicHtmlEntities(raw: string): string {
+  return raw
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
 /**
  * Converte hyperlinks internos `<a data-wiki-title="...">` de volta para `[[Título]]`
  * ao exportar ou alternar para o modo Markdown (`.md`).
@@ -91,11 +100,11 @@ export function htmlToMarkdownPreservingWikiLinks(html: string): string {
   return html
     .replace(
       /<(a|span)[^>]*data-wiki-title="([^"]+)"[^>]*>[\s\S]*?<\/\1>/gi,
-      "[[$2]]"
+      (_m, _tag, title) => `[[${unescapeBasicHtmlEntities(title)}]]`
     )
     .replace(
       /<(a|span)[^>]*data-wiki-create="([^"]+)"[^>]*>[\s\S]*?<\/\1>/gi,
-      "[[$2]]"
+      (_m, _tag, title) => `[[${unescapeBasicHtmlEntities(title)}]]`
     );
 }
 

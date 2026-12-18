@@ -86,19 +86,27 @@ function parseBooleanLoose(v: string): boolean | null {
 }
 
 function parseNumberLoose(v: string): number | null {
-  const cleaned = v
-    .trim()
-    .replace(/^R\$\s?|\$\s?|€\s?/i, "")
-    .replace(/\s+/g, "");
+  let cleaned = v.trim().replace(/\s+/g, "");
   if (!cleaned) return null;
-  // Suporta formato PT-BR (1.234,56) e EN (1234.56)
+  let sign = "";
+  if (cleaned.startsWith("-") || cleaned.startsWith("+")) {
+    sign = cleaned[0];
+    cleaned = cleaned.slice(1);
+  }
+  cleaned = cleaned.replace(/^(?:R\$|\$|€)/i, "");
+  if (!sign && (cleaned.startsWith("-") || cleaned.startsWith("+"))) {
+    sign = cleaned[0];
+    cleaned = cleaned.slice(1);
+  }
+  if (!cleaned) return null;
+  // Suporta formato PT-BR (1.234,56 / -42,50) e EN (1234.56 / -42.50)
   const normalized =
     /^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)
       ? cleaned.replace(/\./g, "").replace(",", ".")
       : /^\d+,\d+$/.test(cleaned)
         ? cleaned.replace(",", ".")
         : cleaned;
-  const n = Number(normalized);
+  const n = Number(`${sign}${normalized}`);
   return Number.isFinite(n) ? n : null;
 }
 

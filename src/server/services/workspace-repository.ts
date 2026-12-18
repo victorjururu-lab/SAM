@@ -95,9 +95,17 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
           .sort((a, b) => a.idx - b.idx);
         rawJson = ordered.map((c) => c.data).join("");
       }
-      const parsed = rawJson
-        ? (JSON.parse(rawJson) as SamWorkspaceSnapshot)
-        : data.snapshot;
+      let parsed: SamWorkspaceSnapshot | undefined;
+      try {
+        parsed = rawJson
+          ? (JSON.parse(rawJson) as SamWorkspaceSnapshot)
+          : data.snapshot;
+      } catch (parseErr) {
+        console.error(
+          `[SAM Firestore] Ignorando cofre corrompido "${doc.id}":`,
+          parseErr
+        );
+      }
       if (parsed && parsed.workspace?.id) {
         vaultSnapshots[doc.id] = restoreEmbeddingsAfterCloud(parsed);
       }
@@ -168,26 +176,38 @@ async function saveToFirestore(
     if (json.length > FIRESTORE_CHUNK_CHARS) {
       const totalChunks = Math.ceil(json.length / FIRESTORE_CHUNK_CHARS);
       const existingChunks = await chunksCol.listDocuments();
-      const batch = db.batch();
-      for (let i = 0; i < totalChunks; i++) {
-        const slice = json.slice(
-          i * FIRESTORE_CHUNK_CHARS,
-          (i + 1) * FIRESTORE_CHUNK_CHARS
-        );
-        batch.set(chunksCol.doc(String(i)), { index: i, data: slice });
+      // Divide em sub-lotes de até 6 chunks (~3,3 MB) para nunca exceder o limite de 10 MB por WriteBatch do Firestore
+      const CHUNKS_PER_BATCH = 6;
+      for (let start = 0; start < totalChunks; start += CHUNKS_PER_BATCH) {
+        const batch = db.batch();
+        const end = Math.min(totalChunks, start + CHUNKS_PER_BATCH);
+        for (let i = start; i < end; i++) {
+          const slice = json.slice(
+            i * FIRESTORE_CHUNK_CHARS,
+            (i + 1) * FIRESTORE_CHUNK_CHARS
+          );
+          batch.set(chunksCol.doc(String(i)), { index: i, data: slice });
+        }
+        await batch.commit();
       }
-      for (const oldChunk of existingChunks) {
-        if (Number(oldChunk.id) >= totalChunks) {
-          batch.delete(oldChunk);
+      const staleChunks = existingChunks.filter(
+        (oldChunk) => Number(oldChunk.id) >= totalChunks
+      );
+      if (staleChunks.length > 0) {
+        for (let s = 0; s < staleChunks.length; s += 400) {
+          const delBatch = db.batch();
+          for (const oldChunk of staleChunks.slice(s, s + 400)) {
+            delBatch.delete(oldChunk);
+          }
+          await delBatch.commit();
         }
       }
-      batch.set(vaultRef, {
+      await vaultRef.set({
         vaultId,
         updatedAt: now,
         chunkCount: totalChunks,
         snapshotJson: "",
       });
-      await batch.commit();
     } else {
       const existingChunks = await chunksCol.listDocuments();
       const batch = db.batch();
