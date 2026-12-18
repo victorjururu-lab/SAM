@@ -184,16 +184,18 @@ export async function POST(request: Request) {
         const bucket = getAdminStorageBucket();
         const objectPath = `users/${user.uid}/uploads/${safeName}`;
         const downloadToken = crypto.randomUUID();
-        const isSvg =
-          mimeType.toLowerCase().includes("svg") ||
-          safeName.toLowerCase().endsWith(".svg");
+        const isActiveWebFile =
+          /(svg|html|xhtml|xml|javascript|ecmascript)/i.test(mimeType) ||
+          /\.(svg|html?|xhtml|xml|m?js)$/i.test(safeName);
 
         await bucket.file(objectPath).save(bytes, {
           resumable: false,
           metadata: {
-            contentType: mimeType,
+            contentType: isActiveWebFile && !/svg/i.test(mimeType)
+              ? "application/octet-stream"
+              : mimeType,
             cacheControl: "public, max-age=31536000, immutable",
-            ...(isSvg
+            ...(isActiveWebFile
               ? { contentDisposition: `attachment; filename="${safeName}"` }
               : {}),
             metadata: {
@@ -338,13 +340,13 @@ export async function GET(request: Request) {
       ".pdf": "application/pdf",
     };
 
-    const isSvg = ext === ".svg";
+    const isActiveWebFile = /\.(svg|html?|xhtml|xml|m?js)$/i.test(ext);
     return new NextResponse(data, {
       headers: {
         "Content-Type": mimeMap[ext] || "application/octet-stream",
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "public, max-age=31536000, immutable",
-        ...(isSvg
+        ...(isActiveWebFile
           ? {
               "Content-Security-Policy": "default-src 'none'; sandbox",
               "Content-Disposition": `attachment; filename="${cleanName}"`,

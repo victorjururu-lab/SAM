@@ -113,10 +113,24 @@ export interface FormulaContext {
 
 class FormulaParser {
   private pos = 0;
+  private depth = 0;
+  private readonly maxDepth = 64;
+
   constructor(
     private tokens: Token[],
     private ctx: FormulaContext
   ) {}
+
+  private enterDepth() {
+    this.depth++;
+    if (this.depth > this.maxDepth) {
+      throw new Error("Expressão muito aninhada.");
+    }
+  }
+
+  private leaveDepth() {
+    this.depth--;
+  }
 
   private peek(): Token {
     return this.tokens[this.pos] ?? { type: "EOF" };
@@ -127,7 +141,12 @@ class FormulaParser {
   }
 
   parseExpression(): FormulaValue {
-    return this.parseOr();
+    this.enterDepth();
+    try {
+      return this.parseOr();
+    } finally {
+      this.leaveDepth();
+    }
   }
 
   private parseOr(): FormulaValue {
@@ -236,11 +255,21 @@ class FormulaParser {
     const tok = this.peek();
     if (tok.type === "OP" && tok.value === "-") {
       this.consume();
-      return -this.toNumber(this.parseUnary());
+      this.enterDepth();
+      try {
+        return -this.toNumber(this.parseUnary());
+      } finally {
+        this.leaveDepth();
+      }
     }
     if (tok.type === "OP" && tok.value === "!") {
       this.consume();
-      return !Boolean(this.parseUnary());
+      this.enterDepth();
+      try {
+        return !Boolean(this.parseUnary());
+      } finally {
+        this.leaveDepth();
+      }
     }
     return this.parsePrimary();
   }
@@ -313,9 +342,13 @@ class FormulaParser {
       }
       case "round": {
         const n = this.toNumber(args[0]);
-        const dec = args[1] !== undefined ? Math.max(0, Math.floor(this.toNumber(args[1]))) : 0;
+        const dec =
+          args[1] !== undefined
+            ? Math.min(10, Math.max(0, Math.floor(this.toNumber(args[1]))))
+            : 0;
         const factor = Math.pow(10, dec);
-        return Math.round(n * factor) / factor;
+        const rounded = Math.round(n * factor) / factor;
+        return Number.isFinite(rounded) ? rounded : 0;
       }
       case "ceil":
         return Math.ceil(this.toNumber(args[0]));
@@ -385,6 +418,9 @@ export function evaluateSamFormula(
       return { value, display: value ? "Verdadeiro" : "Falso" };
     }
     if (typeof value === "number") {
+      if (!Number.isFinite(value)) {
+        return { value: 0, display: "0" };
+      }
       const formatted = Number.isInteger(value)
         ? String(value)
         : Number(value.toFixed(2)).toString();

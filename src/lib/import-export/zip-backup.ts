@@ -154,13 +154,25 @@ export async function readZipEntries(
     const extraLen = view.getUint16(pos + 30, true);
     const commentLen = view.getUint16(pos + 32, true);
     const localHeaderOffset = view.getUint32(pos + 42, true);
+    if (pos + 46 + nameLen > bytes.length) {
+      break;
+    }
     const name = dec.decode(bytes.subarray(pos + 46, pos + 46 + nameLen));
     pos += 46 + nameLen + extraLen + commentLen;
 
     if (name.endsWith("/")) continue;
+    if (
+      localHeaderOffset + 30 > bytes.length ||
+      view.getUint32(localHeaderOffset, true) !== 0x04034b50
+    ) {
+      continue;
+    }
     const lNameLen = view.getUint16(localHeaderOffset + 26, true);
     const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
     const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
+    if (dataStart < 0 || dataStart + compSize > bytes.length) {
+      continue;
+    }
     const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
 
     if (method === 0) {

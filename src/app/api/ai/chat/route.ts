@@ -80,7 +80,39 @@ function buildCacheKey(question: string, payload: SamAiPayload, provider: string
 export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
-    const body = (await request.json()) as ChatRequestBody;
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de requisição inválido." },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as ChatRequestBody;
+    if (body.question !== undefined && typeof body.question !== "string") {
+      return NextResponse.json(
+        { error: "O campo 'question' deve ser uma string." },
+        { status: 400 }
+      );
+    }
+    if (
+      (body.pages !== undefined && !Array.isArray(body.pages)) ||
+      (body.blocks !== undefined && !Array.isArray(body.blocks)) ||
+      (body.attachments !== undefined && !Array.isArray(body.attachments)) ||
+      (body.history !== undefined && !Array.isArray(body.history))
+    ) {
+      return NextResponse.json(
+        { error: "Os campos de contexto enviados têm formato inválido." },
+        { status: 400 }
+      );
+    }
     const question = (body.question ?? "").trim();
     if (!question && !(body.attachments && body.attachments.length > 0)) {
       return NextResponse.json(
@@ -93,23 +125,28 @@ export async function POST(request: Request) {
       question || "Analise o arquivo anexo e organize as informações principais.";
 
     const payload: SamAiPayload = {
-      vaultId: body.vaultId ?? "vault_default",
-      vaultName: body.vaultName ?? "Cofre Atual",
-      nowIso: body.nowIso ?? new Date().toISOString(),
-      activePageId: body.activePageId ?? null,
+      vaultId: typeof body.vaultId === "string" ? body.vaultId : "vault_default",
+      vaultName: typeof body.vaultName === "string" ? body.vaultName : "Cofre Atual",
+      nowIso: typeof body.nowIso === "string" ? body.nowIso : new Date().toISOString(),
+      activePageId: typeof body.activePageId === "string" ? body.activePageId : null,
       scopeType: body.scopeType ?? "WORKSPACE",
-      scopePageId: body.scopePageId ?? null,
-      scopeDatabaseId: body.scopeDatabaseId ?? null,
-      pages: body.pages ?? [],
-      blocks: body.blocks ?? [],
-      databases: body.databases ?? [],
-      properties: body.properties ?? [],
-      cellValues: body.cellValues ?? {},
-      reminders: body.reminders ?? [],
-      canvases: body.canvases ?? {},
-      ragChunks: body.ragChunks ?? [],
-      history: (body.history ?? []).slice(-10),
-      attachments: body.attachments ?? [],
+      scopePageId: typeof body.scopePageId === "string" ? body.scopePageId : null,
+      scopeDatabaseId:
+        typeof body.scopeDatabaseId === "string" ? body.scopeDatabaseId : null,
+      pages: Array.isArray(body.pages) ? body.pages : [],
+      blocks: Array.isArray(body.blocks) ? body.blocks : [],
+      databases: Array.isArray(body.databases) ? body.databases : [],
+      properties: Array.isArray(body.properties) ? body.properties : [],
+      cellValues:
+        body.cellValues && typeof body.cellValues === "object"
+          ? body.cellValues
+          : {},
+      reminders: Array.isArray(body.reminders) ? body.reminders : [],
+      canvases:
+        body.canvases && typeof body.canvases === "object" ? body.canvases : {},
+      ragChunks: Array.isArray(body.ragChunks) ? body.ragChunks : [],
+      history: Array.isArray(body.history) ? body.history.slice(-10) : [],
+      attachments: Array.isArray(body.attachments) ? body.attachments : [],
       mode: body.mode ?? "CHAT",
     };
 

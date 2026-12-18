@@ -251,19 +251,28 @@ export async function getLocalMediaStats(): Promise<{
   const db = await openLocalMediaDb();
   if (!db) return { count: 0, totalBytes: 0 };
 
+  // Usa cursor (1 registro por vez) para não carregar centenas de MB de blobs na RAM do celular
   return new Promise((resolve) => {
+    let count = 0;
+    let totalBytes = 0;
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).getAll();
+      const req = tx.objectStore(STORE_NAME).openCursor();
       req.onsuccess = () => {
-        db.close();
-        const list = (req.result as StoredMediaRecord[]) ?? [];
-        const totalBytes = list.reduce((sum, r) => sum + (r.sizeBytes || 0), 0);
-        resolve({ count: list.length, totalBytes });
+        const cursor = req.result;
+        if (cursor) {
+          const rec = cursor.value as StoredMediaRecord | undefined;
+          count += 1;
+          totalBytes += rec?.sizeBytes || 0;
+          cursor.continue();
+        } else {
+          db.close();
+          resolve({ count, totalBytes });
+        }
       };
       req.onerror = () => {
         db.close();
-        resolve({ count: 0, totalBytes: 0 });
+        resolve({ count, totalBytes });
       };
     } catch {
       db.close();
@@ -278,50 +287,44 @@ export async function clearUnusedLocalMedia(
   const db = await openLocalMediaDb();
   if (!db) return { removed: 0, freedBytes: 0 };
 
-  const allRecords = await new Promise<StoredMediaRecord[]>((resolve) => {
+  // Remove órfãos diretamente via cursor readwrite sem manter todos os blobs em memória
+  return new Promise((resolve) => {
+    let removed = 0;
+    let freedBytes = 0;
     try {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => resolve((req.result as StoredMediaRecord[]) ?? []);
-      req.onerror = () => resolve([]);
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const req = tx.objectStore(STORE_NAME).openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        const rec = cursor.value as StoredMediaRecord | undefined;
+        const id = rec?.id ?? String(cursor.key);
+        const urlKey = `${LOCAL_MEDIA_PREFIX}${id}`;
+        if (!usedUrls.has(urlKey)) {
+          removed += 1;
+          freedBytes += rec?.sizeBytes || 0;
+          cursor.delete();
+          const cached = resolvedUrlCache.get(urlKey);
+          if (cached) {
+            URL.revokeObjectURL(cached);
+            resolvedUrlCache.delete(urlKey);
+          }
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve({ removed, freedBytes });
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve({ removed, freedBytes });
+      };
     } catch {
-      resolve([]);
+      db.close();
+      resolve({ removed: 0, freedBytes: 0 });
     }
   });
-
-  const toRemove = allRecords.filter(
-    (rec) => !usedUrls.has(`${LOCAL_MEDIA_PREFIX}${rec.id}`)
-  );
-  if (toRemove.length === 0) {
-    db.close();
-    return { removed: 0, freedBytes: 0 };
-  }
-
-  let freedBytes = 0;
-  await new Promise<void>((resolve) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-    for (const rec of toRemove) {
-      freedBytes += rec.sizeBytes || 0;
-      store.delete(rec.id);
-      const urlKey = `${LOCAL_MEDIA_PREFIX}${rec.id}`;
-      const cached = resolvedUrlCache.get(urlKey);
-      if (cached) {
-        URL.revokeObjectURL(cached);
-        resolvedUrlCache.delete(urlKey);
-      }
-    }
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-    tx.onerror = () => {
-      db.close();
-      resolve();
-    };
-  });
-
-  return { removed: toRemove.length, freedBytes };
 }
 
 /**

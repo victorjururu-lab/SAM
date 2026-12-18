@@ -1,14 +1,16 @@
 "use client";
 
 import React from "react";
+import { sanitizeHrefUrl } from "@/lib/utils/cn";
 
 /**
  * Renderizador leve de Markdown para as respostas do Assistente SAM:
- * suporta títulos, listas, tabelas comparativas, negrito, itálico e código inline.
+ * suporta títulos, listas, tabelas comparativas, blocos de código, links seguros, negrito, itálico e código inline.
  */
 function renderInline(text: string): React.ReactNode[] {
   const tokens: React.ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*|_[^_]+_)/g;
+  const regex =
+    /(\[[^\]\n]+\]\([^)\s]+\)|\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\s][^*\n]*?\*|(?<![\wÀ-ÿ])_[^_\s][^_\n]*?_(?![\wÀ-ÿ]))/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let k = 0;
@@ -16,7 +18,25 @@ function renderInline(text: string): React.ReactNode[] {
   while ((m = regex.exec(text))) {
     if (m.index > last) tokens.push(text.slice(last, m.index));
     const tok = m[0];
-    if (tok.startsWith("**")) {
+    if (tok.startsWith("[")) {
+      const linkMatch = tok.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
+      if (linkMatch) {
+        const safeHref = sanitizeHrefUrl(linkMatch[2]);
+        tokens.push(
+          <a
+            key={k++}
+            href={safeHref}
+            target={safeHref.startsWith("http") ? "_blank" : undefined}
+            rel={safeHref.startsWith("http") ? "noopener noreferrer" : undefined}
+            className="text-sam-accent underline decoration-sam-accent/50 hover:decoration-sam-accent break-words"
+          >
+            {linkMatch[1]}
+          </a>
+        );
+      } else {
+        tokens.push(tok);
+      }
+    } else if (tok.startsWith("**")) {
       tokens.push(
         <strong key={k++} className="font-semibold text-sam-ink-primary">
           {tok.slice(2, -2)}
@@ -52,6 +72,36 @@ export function AiMarkdown({ content }: { content: string }) {
 
   while (i < lines.length) {
     const line = lines[i];
+
+    // Bloco de código cercado (```lang ... ```)
+    if (line.trim().startsWith("```")) {
+      const lang = line.trim().slice(3).trim();
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length && lines[i].trim().startsWith("```")) {
+        i++;
+      }
+      blocks.push(
+        <div
+          key={key++}
+          className="my-2 rounded-lg border border-sam-border bg-sam-canvas/90 overflow-hidden"
+        >
+          {lang && (
+            <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-sam-ink-muted border-b border-sam-border bg-sam-subtle/50">
+              {lang}
+            </div>
+          )}
+          <pre className="p-2.5 overflow-x-auto text-[11.5px] leading-relaxed font-mono text-sam-ink-primary">
+            <code>{codeLines.join("\n")}</code>
+          </pre>
+        </div>
+      );
+      continue;
+    }
 
     // Tabela Markdown
     if (

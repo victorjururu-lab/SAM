@@ -247,9 +247,14 @@ export function PropertyCellEditor({
   if (property.type === "CREATED_TIME" || property.type === "LAST_EDITED_TIME") {
     const dt =
       property.type === "CREATED_TIME" ? page.createdAt : page.updatedAt;
+    const parsed = dt ? new Date(dt) : null;
+    const formatted =
+      parsed && !Number.isNaN(parsed.getTime())
+        ? parsed.toLocaleDateString("pt-BR")
+        : "—";
     return (
       <span className="text-[11px] text-sam-ink-muted">
-        {new Date(dt).toLocaleDateString("pt-BR")}
+        {formatted}
       </span>
     );
   }

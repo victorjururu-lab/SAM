@@ -29,8 +29,22 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
-    const body = (await request.json()) as SamMultiVaultStorage;
-    if (!body || body.schemaVersion !== 2 || !body.vaultSnapshots) {
+    let body: SamMultiVaultStorage;
+    try {
+      body = (await request.json()) as SamMultiVaultStorage;
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (
+      !body ||
+      typeof body !== "object" ||
+      body.schemaVersion !== 2 ||
+      !body.vaultSnapshots ||
+      typeof body.vaultSnapshots !== "object"
+    ) {
       return NextResponse.json(
         { error: "Formato de cofres inválido." },
         { status: 400 }
