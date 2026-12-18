@@ -535,6 +535,20 @@ class SamBrowserLlmManager {
     }
   }
 
+  /**
+   * Pré-aquecimento silencioso da GPU ao abrir o painel do Assistente.
+   * Nunca dispara downloads: só acorda modelos que JÁ estão no cache do aparelho.
+   */
+  warmupIfCached(tier?: BrowserLlmTier): void {
+    if (typeof window === "undefined") return;
+    if (!this.state.hasWebGpu || this.engine) return;
+    if (this.state.status !== "idle") return;
+    if (!this.state.prefs.hasActivatedBefore) return;
+    const targetTier = tier ?? this.state.prefs.selectedTier;
+    if (!this.state.cachedTiers[targetTier]) return;
+    void this.loadTier(targetTier);
+  }
+
   async cancelOrUnload(): Promise<void> {
     this.clearIdleTimer();
     this.activeLoadToken += 1;
@@ -715,10 +729,12 @@ class SamBrowserLlmManager {
           ? loadedMeta.mobileMaxPerPageChars
           : loadedMeta.maxPerPageChars;
 
-      // Otimização #2: Trechos cirúrgicos exatos em vez de cortar só o início das notas
+      // Otimização #2 + Compressão por Frase-Chave: recorta janela cirúrgica ao redor da frase exata
       const surgicalContext = buildSurgicalContextForLocalLlm({
         payload: params.payload,
         hits: params.retrieval.hits,
+        analysis: params.retrieval.analysis,
+        question: params.question,
         maxTotalChars: maxChars,
         maxPerChunkChars: maxPerChunk,
       });
@@ -781,9 +797,20 @@ Regras:
             ? 340
             : 540;
 
+      // Ajuste fino de fidelidade: trava temperatura baixa quando há trechos exatos encontrados
+      const confidence = params.retrieval.confidence;
+      const adaptiveTemp =
+        confidence === "HIGH" ? 0.1 : confidence === "MEDIUM" ? 0.16 : 0.24;
+      const adaptiveTopP =
+        confidence === "HIGH" ? 0.85 : confidence === "MEDIUM" ? 0.9 : 0.92;
+      const adaptiveFreqPenalty =
+        confidence === "HIGH" ? 0.15 : confidence === "MEDIUM" ? 0.12 : 0.1;
+
       const stream = await this.engine.chat.completions.create({
         messages,
-        temperature: 0.25,
+        temperature: adaptiveTemp,
+        top_p: adaptiveTopP,
+        frequency_penalty: adaptiveFreqPenalty,
         max_tokens: maxTokens,
         stream: true,
         ...(isQwen3 ? { extra_body: { enable_thinking: false } } : {}),

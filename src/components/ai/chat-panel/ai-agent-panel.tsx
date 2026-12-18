@@ -249,6 +249,26 @@ export function AiAgentSidePanel({
     };
   }, [isGuest, user?.uid]);
 
+  // Pré-aquecimento silencioso da GPU quando o usuário abre o chat e vai usar IA Local (já em cache)
+  const panelVisible = embeddedInRightDock || isAiPanelOpen;
+  const localEngineExpected =
+    browserLlm.hasWebGpu &&
+    (isGuest || !aiConfig.configured || browserLlm.prefs.preferLocalEngine);
+
+  useEffect(() => {
+    if (!panelVisible || !localEngineExpected) return;
+    const timer = window.setTimeout(() => {
+      samBrowserLlm.warmupIfCached();
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    panelVisible,
+    localEngineExpected,
+    browserLlm.status,
+    browserLlm.prefs.selectedTier,
+    browserLlm.cachedTiers,
+  ]);
+
   const currentVault = vaultsMeta.find((v) => v.id === activeVaultId);
   const activeConv =
     aiConversations.find((c) => c.id === activeAiConversationId) ??

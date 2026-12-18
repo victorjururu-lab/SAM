@@ -82,6 +82,55 @@ interface DocStats {
   tf: Map<string, number>;
   titleStems: Set<string>;
   length: number;
+  detVec: number[];
+}
+
+interface CachedDocCore {
+  tf: Map<string, number>;
+  titleStems: Set<string>;
+  length: number;
+  detVec: number[];
+}
+
+const MAX_DOC_CACHE_ENTRIES = 4500;
+const docStatsCache = new Map<string, CachedDocCore>();
+
+function getCachedDocCore(chunk: RagChunkLite, page: SamPage): CachedDocCore {
+  const titleSig = `${page.title}|${(page.aliases ?? []).join(",")}|${(page.tags ?? []).join(",")}`;
+  const chunkSig = chunk.contentHash || `${chunk.content.length}:${chunk.content.slice(0, 48)}`;
+  const cacheKey = `${chunk.id}::${chunkSig}::${chunk.headingBreadcrumb}::${titleSig}`;
+
+  const hit = docStatsCache.get(cacheKey);
+  if (hit) return hit;
+
+  const titleText = `${page.title} ${(page.aliases ?? []).join(" ")} ${(page.tags ?? []).join(" ")}`;
+  const titleStemList = stemTokens(titleText);
+  const bodyStems = stemTokens(`${chunk.headingBreadcrumb} ${chunk.content}`);
+  const tf = new Map<string, number>();
+  for (const s of bodyStems) tf.set(s, (tf.get(s) ?? 0) + 1);
+  for (const s of titleStemList) tf.set(s, (tf.get(s) ?? 0) + 1.5);
+
+  const detVec = chunk.embedding?.length
+    ? chunk.embedding
+    : computeDeterministicEmbedding(`${chunk.headingBreadcrumb} ${chunk.content}`);
+
+  const core: CachedDocCore = {
+    tf,
+    titleStems: new Set(titleStemList),
+    length: bodyStems.length + titleStemList.length,
+    detVec,
+  };
+
+  if (docStatsCache.size >= MAX_DOC_CACHE_ENTRIES) {
+    const dropCount = Math.floor(MAX_DOC_CACHE_ENTRIES * 0.25);
+    let dropped = 0;
+    for (const k of docStatsCache.keys()) {
+      docStatsCache.delete(k);
+      if (++dropped >= dropCount) break;
+    }
+  }
+  docStatsCache.set(cacheKey, core);
+  return core;
 }
 
 function inScope(
@@ -157,18 +206,20 @@ export function retrieveRelevant(opts: RetrievalOptions): RetrievalResult {
   const pagesById = new Map(opts.pages.filter((p) => !p.isInTrash).map((p) => [p.id, p]));
   const analysis = analyzeQuery(opts.query, opts.pages, opts.extraQueries, now);
 
-  // ------------------------------------------------------------------ documentos
+  // ------------------------------------------------------------------ documentos (cache pré-calculado em memória)
   const docs: DocStats[] = [];
   for (const chunk of opts.chunks) {
     const page = pagesById.get(chunk.pageId);
     if (!page || !inScope(chunk, page, opts, pagesById)) continue;
-    const titleText = `${page.title} ${(page.aliases ?? []).join(" ")} ${(page.tags ?? []).join(" ")}`;
-    const titleStems = stemTokens(titleText);
-    const bodyStems = stemTokens(`${chunk.headingBreadcrumb} ${chunk.content}`);
-    const tf = new Map<string, number>();
-    for (const s of bodyStems) tf.set(s, (tf.get(s) ?? 0) + 1);
-    for (const s of titleStems) tf.set(s, (tf.get(s) ?? 0) + 1.5);
-    docs.push({ chunk, page, tf, titleStems: new Set(titleStems), length: bodyStems.length + titleStems.length });
+    const core = getCachedDocCore(chunk, page);
+    docs.push({
+      chunk,
+      page,
+      tf: core.tf,
+      titleStems: core.titleStems,
+      length: core.length,
+      detVec: core.detVec,
+    });
   }
 
   const empty: RetrievalResult = { hits: [], analysis, confidence: "NONE" };
@@ -225,10 +276,7 @@ export function retrieveRelevant(opts: RetrievalOptions): RetrievalResult {
       const v = opts.chunkVectors!.get(d.chunk.id);
       if (v) semantic = Math.max(...opts.queryVectors!.map((q) => cosineSimilarity(q, v)));
     } else {
-      const v = d.chunk.embedding?.length
-        ? d.chunk.embedding
-        : computeDeterministicEmbedding(`${d.chunk.headingBreadcrumb} ${d.chunk.content}`);
-      semantic = Math.max(0, ...localQueryVecs.map((q) => cosineSimilarity(q, v)));
+      semantic = Math.max(0, ...localQueryVecs.map((q) => cosineSimilarity(q, d.detVec)));
     }
 
     const coverage = analysis.coreStems.length

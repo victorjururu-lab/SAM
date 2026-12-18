@@ -6,6 +6,8 @@ import {
   retrieveRelevant,
   type RagChunkLite,
 } from "@/lib/ai/rag/retrieval";
+import { samLocalEmbeddings } from "@/lib/ai/rag/local-embeddings";
+import { normalizeText } from "@/lib/ai/rag/text-analysis";
 import {
   getLocalMediaRecord,
   isLocalMediaUrl,
@@ -40,22 +42,38 @@ export interface PdfIndexMeta {
   indexedAt: string;
 }
 
+type PdfTextItem = {
+  str?: string;
+  hasEOL?: boolean;
+  width?: number;
+  height?: number;
+  transform?: number[];
+};
+
+type PdfOutlineItem = {
+  title?: string;
+  dest?: string | unknown[] | null;
+  items?: PdfOutlineItem[];
+};
+
+type PdfDocHandle = {
+  numPages: number;
+  getPage: (pageNumber: number) => Promise<{
+    getViewport?: (opts: { scale: number }) => { width: number; height: number };
+    getTextContent: () => Promise<{
+      items: PdfTextItem[];
+    }>;
+  }>;
+  getOutline?: () => Promise<PdfOutlineItem[] | null>;
+  getDestination?: (dest: string) => Promise<unknown[] | null>;
+  getPageIndex?: (ref: unknown) => Promise<number>;
+  destroy?: () => Promise<void> | void;
+};
+
 type PdfJsModule = {
   GlobalWorkerOptions: { workerSrc: string };
   getDocument: (src: { data: Uint8Array; useWorkerFetch?: boolean }) => {
-    promise: Promise<{
-      numPages: number;
-      getPage: (pageNumber: number) => Promise<{
-        getTextContent: () => Promise<{
-          items: Array<{
-            str?: string;
-            hasEOL?: boolean;
-            transform?: number[];
-          }>;
-        }>;
-      }>;
-      destroy?: () => Promise<void> | void;
-    }>;
+    promise: Promise<PdfDocHandle>;
   };
 };
 
@@ -96,43 +114,265 @@ async function loadPdfJs(): Promise<PdfJsModule> {
   return mod;
 }
 
-/** Reconstrói texto limpo de uma página PDF preservando quebras de linha e parágrafos */
-function assemblePageText(
-  items: Array<{ str?: string; hasEOL?: boolean; transform?: number[] }>
-): string {
+/** Junta itens ordenados de uma coluna ou página única em linhas limpas */
+function joinOrderedItemsToLines(
+  items: Array<{ str: string; x: number; y: number; width: number }>
+): string[] {
+  if (items.length === 0) return [];
+
+  // Ordena de cima para baixo (y decrescente no PDF) e da esquerda para a direita na mesma linha
+  const sorted = [...items].sort((a, b) => {
+    if (Math.abs(a.y - b.y) > 4.5) return b.y - a.y;
+    return a.x - b.x;
+  });
+
   const lines: string[] = [];
   let currentLine = "";
-  let lastY: number | null = null;
+  let lastY = sorted[0].y;
+  let lastEndX = sorted[0].x;
 
-  for (const item of items) {
-    const str = item.str ?? "";
-    const y = item.transform?.[5] ?? null;
-
-    if (lastY !== null && y !== null && Math.abs(y - lastY) > 6) {
+  for (const item of sorted) {
+    const str = item.str;
+    if (Math.abs(item.y - lastY) > 4.5) {
       if (currentLine.trim()) lines.push(currentLine.trim());
+      // Parágrafo novo quando o espaço vertical é grande (ex.: > 18pt)
+      if (lastY - item.y > 20 && lines.length > 0 && lines[lines.length - 1] !== "") {
+        lines.push("");
+      }
       currentLine = str;
+      lastY = item.y;
+      lastEndX = item.x + item.width;
     } else {
-      if (currentLine && str && !currentLine.endsWith(" ") && !str.startsWith(" ")) {
+      const gap = item.x - lastEndX;
+      if (
+        currentLine &&
+        str &&
+        !currentLine.endsWith(" ") &&
+        !str.startsWith(" ") &&
+        gap > 1.5
+      ) {
         currentLine += " ";
       }
       currentLine += str;
-    }
-
-    if (item.hasEOL) {
-      if (currentLine.trim()) lines.push(currentLine.trim());
-      currentLine = "";
-      lastY = null;
-    } else if (y !== null) {
-      lastY = y;
+      lastEndX = Math.max(lastEndX, item.x + item.width);
     }
   }
   if (currentLine.trim()) lines.push(currentLine.trim());
+  return lines;
+}
 
-  return lines
+/**
+ * Reconstrói texto limpo de uma página PDF:
+ * - Detecta automaticamente layouts de 2 colunas (livros de D&D, artigos, revistas) e lê coluna esquerda -> direita!
+ * - Junta palavras quebradas com hífen no fim da linha (ex.: "ata-\nque" -> "ataque").
+ */
+function assemblePageText(
+  rawItems: PdfTextItem[],
+  pageWidth = 612,
+  pageHeight = 792
+): string {
+  const positioned: Array<{ str: string; x: number; y: number; width: number }> = [];
+  for (const it of rawItems) {
+    const str = (it.str ?? "").replace(/\u00a0/g, " ");
+    if (!str.trim()) continue;
+    const x = it.transform?.[4] ?? 0;
+    const y = it.transform?.[5] ?? 0;
+    const width = typeof it.width === "number" && it.width > 0 ? it.width : str.length * 4.2;
+    positioned.push({ str, x, y, width });
+  }
+  if (positioned.length === 0) return "";
+
+  // Analisa apenas o miolo da página (ignora cabeçalho/rodapé extremos) para detectar 2 colunas
+  const midX = pageWidth * 0.5;
+  const bodyItems = positioned.filter(
+    (p) => p.y > pageHeight * 0.06 && p.y < pageHeight * 0.94
+  );
+
+  let leftCount = 0;
+  let rightCount = 0;
+  let crossingCount = 0;
+  for (const p of bodyItems) {
+    const endX = p.x + p.width;
+    if (p.x < midX * 0.92 && endX > midX * 1.08) {
+      crossingCount++;
+    } else if (p.x < midX * 0.95) {
+      leftCount++;
+    } else {
+      rightCount++;
+    }
+  }
+
+  const totalBody = leftCount + rightCount + crossingCount;
+  const isTwoColumn =
+    totalBody >= 14 &&
+    leftCount >= 6 &&
+    rightCount >= 6 &&
+    crossingCount / totalBody < 0.16;
+
+  let finalLines: string[];
+  if (isTwoColumn) {
+    // Separa títulos largos no topo, coluna esquerda e coluna direita
+    const topBandY = pageHeight * 0.88;
+    const topBanner: typeof positioned = [];
+    const leftCol: typeof positioned = [];
+    const rightCol: typeof positioned = [];
+
+    for (const p of positioned) {
+      const spansCenter = p.x < midX * 0.92 && p.x + p.width > midX * 1.08;
+      if (spansCenter && p.y >= topBandY) {
+        topBanner.push(p);
+      } else if (p.x < midX) {
+        leftCol.push(p);
+      } else {
+        rightCol.push(p);
+      }
+    }
+
+    finalLines = [
+      ...joinOrderedItemsToLines(topBanner),
+      ...(topBanner.length ? [""] : []),
+      ...joinOrderedItemsToLines(leftCol),
+      "",
+      ...joinOrderedItemsToLines(rightCol),
+    ];
+  } else {
+    finalLines = joinOrderedItemsToLines(positioned);
+  }
+
+  return finalLines
     .join("\n")
+    // Junta palavras quebradas com hífen no final da linha (português e inglês)
+    .replace(/([A-Za-zÀ-ÖØ-öø-ÿ]{2,})-\n([a-zà-öø-ÿ]{2,})/g, "$1$2")
     .replace(/[ \t]{2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+}
+
+/** Remove cabeçalhos/rodapés repetidos (ex.: "CHAPTER 9: COMBAT — 195") e números isolados de página */
+function stripRepeatedHeadersFooters(
+  pages: Array<{ pageNumber: number; text: string }>
+): Array<{ pageNumber: number; text: string }> {
+  if (pages.length < 5) return pages;
+
+  const normalizeEdge = (line: string) =>
+    line
+      .replace(/\d+/g, "#")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+
+  const firstFreq = new Map<string, number>();
+  const lastFreq = new Map<string, number>();
+
+  for (const p of pages) {
+    const lines = p.text.split("\n").map((l) => l.trim()).filter(Boolean);
+    if (lines.length < 3) continue;
+    const f = normalizeEdge(lines[0]);
+    const l = normalizeEdge(lines[lines.length - 1]);
+    if (f.length <= 70) firstFreq.set(f, (firstFreq.get(f) ?? 0) + 1);
+    if (l.length <= 70) lastFreq.set(l, (lastFreq.get(l) ?? 0) + 1);
+  }
+
+  const threshold = Math.max(3, Math.floor(pages.length * 0.35));
+  const isBarePageNumber = (line: string) =>
+    /^(?:p[áa]g\.?\s*)?\d{1,4}(?:\s*\/\s*\d{1,4})?$/i.test(line.trim());
+
+  return pages.map((p) => {
+    const lines = p.text.split("\n");
+    if (lines.length < 3) return p;
+
+    let start = 0;
+    let end = lines.length;
+
+    while (start < end && !lines[start].trim()) start++;
+    if (start < end) {
+      const firstTrim = lines[start].trim();
+      const firstNorm = normalizeEdge(firstTrim);
+      if (isBarePageNumber(firstTrim) || (firstFreq.get(firstNorm) ?? 0) >= threshold) {
+        start++;
+      }
+    }
+
+    while (end > start && !lines[end - 1].trim()) end--;
+    if (end > start) {
+      const lastTrim = lines[end - 1].trim();
+      const lastNorm = normalizeEdge(lastTrim);
+      if (isBarePageNumber(lastTrim) || (lastFreq.get(lastNorm) ?? 0) >= threshold) {
+        end--;
+      }
+    }
+
+    return {
+      pageNumber: p.pageNumber,
+      text: lines.slice(start, end).join("\n").trim(),
+    };
+  });
+}
+
+/** Extrai o Sumário / Títulos de Capítulos do PDF (Outline) mapeando para o número da página */
+async function extractPdfOutlineSections(
+  pdfDoc: PdfDocHandle
+): Promise<Array<{ startPage: number; sectionPath: string }>> {
+  if (!pdfDoc.getOutline || !pdfDoc.getPageIndex) return [];
+  try {
+    const outline = await pdfDoc.getOutline();
+    if (!outline || outline.length === 0) return [];
+
+    const rawEntries: Array<{ path: string; dest: string | unknown[] }> = [];
+    const walk = (nodes: PdfOutlineItem[], prefix: string, depth: number) => {
+      if (depth > 2 || rawEntries.length >= 250) return;
+      for (const node of nodes) {
+        const cleanTitle = (node.title ?? "").replace(/\s+/g, " ").trim().slice(0, 60);
+        const path = prefix && cleanTitle ? `${prefix} › ${cleanTitle}` : cleanTitle || prefix;
+        if (path && node.dest) {
+          rawEntries.push({ path, dest: node.dest });
+        }
+        if (node.items?.length) {
+          walk(node.items, path, depth + 1);
+        }
+      }
+    };
+    walk(outline, "", 0);
+
+    const sections: Array<{ startPage: number; sectionPath: string }> = [];
+    for (const entry of rawEntries) {
+      try {
+        const destArr =
+          typeof entry.dest === "string"
+            ? await pdfDoc.getDestination?.(entry.dest)
+            : entry.dest;
+        const pageRef = Array.isArray(destArr) ? destArr[0] : null;
+        if (!pageRef) continue;
+        const pageIdx = await pdfDoc.getPageIndex(pageRef);
+        if (typeof pageIdx === "number" && pageIdx >= 0) {
+          sections.push({
+            startPage: pageIdx + 1,
+            sectionPath: entry.path,
+          });
+        }
+      } catch {
+        // Ignora destinos inválidos no sumário
+      }
+    }
+
+    sections.sort((a, b) => a.startPage - b.startPage);
+    return sections;
+  } catch {
+    return [];
+  }
+}
+
+function findSectionForPage(
+  sections: Array<{ startPage: number; sectionPath: string }>,
+  pageNumber: number
+): string | null {
+  if (sections.length === 0) return null;
+  let match: string | null = null;
+  for (const s of sections) {
+    if (s.startPage <= pageNumber) match = s.sectionPath;
+    else break;
+  }
+  return match;
 }
 
 /** Divide texto de uma página em trechos de ~850 caracteres com sobreposição de 120 chars */
@@ -172,7 +412,10 @@ function splitPageIntoChunks(
 export async function extractPdfPagesText(
   input: File | ArrayBuffer,
   onProgress?: (currentPage: number, totalPages: number) => void
-): Promise<{ totalPages: number; pages: Array<{ pageNumber: number; text: string }> }> {
+): Promise<{
+  totalPages: number;
+  pages: Array<{ pageNumber: number; text: string; sectionPath?: string | null }>;
+}> {
   const pdfjs = await loadPdfJs();
   const buffer = input instanceof File ? await input.arrayBuffer() : input;
   const loadingTask = pdfjs.getDocument({
@@ -180,15 +423,23 @@ export async function extractPdfPagesText(
   });
   const pdfDoc = await loadingTask.promise;
   const totalPages = pdfDoc.numPages;
-  const pages: Array<{ pageNumber: number; text: string }> = [];
+  const rawPages: Array<{ pageNumber: number; text: string }> = [];
+  let outlineSections: Array<{ startPage: number; sectionPath: string }> = [];
 
   try {
+    outlineSections = await extractPdfOutlineSections(pdfDoc);
+
     for (let pageNum = 1; pageNum <= totalPages; pageNum++) {
       const page = await pdfDoc.getPage(pageNum);
+      const viewport = page.getViewport?.({ scale: 1 });
       const textContent = await page.getTextContent();
-      const text = assemblePageText(textContent.items ?? []);
+      const text = assemblePageText(
+        textContent.items ?? [],
+        viewport?.width ?? 612,
+        viewport?.height ?? 792
+      );
       if (text.length > 0) {
-        pages.push({ pageNumber: pageNum, text });
+        rawPages.push({ pageNumber: pageNum, text });
       }
       if (pageNum === 1 || pageNum % 10 === 0 || pageNum === totalPages) {
         onProgress?.(pageNum, totalPages);
@@ -204,7 +455,12 @@ export async function extractPdfPagesText(
     }
   }
 
-  return { totalPages, pages };
+  const cleaned = stripRepeatedHeadersFooters(rawPages).map((p) => ({
+    ...p,
+    sectionPath: findSectionForPage(outlineSections, p.pageNumber),
+  }));
+
+  return { totalPages, pages: cleaned };
 }
 
 function notifyPdfIndexUpdated(blockId: string) {
@@ -246,7 +502,9 @@ export async function indexPdfFileForAi(params: {
     const pieces = splitPageIntoChunks(p.text, 850, 120);
     pieces.forEach((piece, idx) => {
       const id = `pdf_chunk_${blockId}_p${p.pageNumber}_${idx}`;
-      const breadcrumb = `${fileName} · Pág. ${p.pageNumber}`;
+      const breadcrumb = p.sectionPath
+        ? `${fileName} · ${p.sectionPath} · Pág. ${p.pageNumber}`
+        : `${fileName} · Pág. ${p.pageNumber}`;
       chunks.push({
         id,
         workspaceId,
@@ -302,6 +560,16 @@ export async function indexPdfFileForAi(params: {
   const nextList = [...existing.filter((d) => d.key !== key), doc];
   workspaceDocsCache.set(workspaceId, nextList);
   notifyPdfIndexUpdated(blockId);
+
+  // Se o usuário já ativou a Busca Semântica Offline (E5 multilíngue), pré-calcula vetores em segundo plano!
+  if (chunks.length > 0 && samLocalEmbeddings.isEnabled()) {
+    samLocalEmbeddings.precomputeChunksInBackground(
+      chunks.map((c) => ({
+        id: c.id,
+        text: `${c.headingBreadcrumb}: ${c.content}`,
+      }))
+    );
+  }
 
   return {
     fileName,
@@ -427,6 +695,55 @@ export async function removePdfIndexForBlock(
   }
 }
 
+const BILINGUAL_PDF_GLOSSARY: Array<[RegExp, string]> = [
+  [/\bataque(?:s)? de oportunidade\b/i, "opportunity attack"],
+  [/\bteste(?:s)? de resistencia\b/i, "saving throw"],
+  [/\bteste(?:s)? de pericia\b/i, "ability check skill check"],
+  [/\bclasse de armadura\b|\bca\b/i, "armor class ac"],
+  [/\bpontos? de vida\b|\bpv\b/i, "hit points hp"],
+  [/\bacerto(?:s)? critico(?:s)?\b/i, "critical hit"],
+  [/\bvantagem\b/i, "advantage"],
+  [/\bdesvantagem\b/i, "disadvantage"],
+  [/\biniciativa\b/i, "initiative"],
+  [/\bconcentracao\b/i, "concentration"],
+  [/\bdescanso curto\b/i, "short rest"],
+  [/\bdescanso longo\b/i, "long rest"],
+  [/\bacao bonus\b/i, "bonus action"],
+  [/\breacao\b/i, "reaction"],
+  [/\bagarrar\b|\bagarrado\b/i, "grapple grappled"],
+  [/\bderrubar\b|\bcaido\b/i, "shove prone"],
+  [/\bcondicoes\b|\bcondicao\b/i, "conditions"],
+  [/\bmagia(?:s)?\b|\bfeitic(?:o|os)\b/i, "spell spellcasting"],
+  [/\bespaco(?:s)? de magia\b/i, "spell slot"],
+  [/\btruque(?:s)?\b/i, "cantrip"],
+  [/\britual\b/i, "ritual"],
+  [/\bmorte\b.*\bteste\b|\bteste\b.*\bmorte\b/i, "death saving throw"],
+  [/\bexaustao\b/i, "exhaustion"],
+  [/\bcobertura\b/i, "cover half three-quarters"],
+  [/\bfurtividade\b|\besconder\b/i, "stealth hide"],
+  [/\bvisao no escuro\b/i, "darkvision"],
+  [/\binspiracao\b/i, "inspiration"],
+  [/\bmulticlasse\b/i, "multiclassing"],
+  [/\btalento(?:s)?\b/i, "feats feat"],
+  [/\bcombate\b/i, "combat"],
+  [/\bdano\b/i, "damage"],
+  [/\bcura\b|\bcurar\b/i, "healing"],
+  [/\bmovimento\b|\bdeslocamento\b/i, "movement speed"],
+  [/\bregra(?:s)?\b/i, "rules"],
+  [/\bcapitulo\b/i, "chapter"],
+  [/\btabela\b/i, "table"],
+  [/\bresumo\b/i, "summary"],
+];
+
+function expandBilingualQueryForPdf(question: string): string | null {
+  const norm = normalizeText(question);
+  const terms: string[] = [];
+  for (const [pattern, en] of BILINGUAL_PDF_GLOSSARY) {
+    if (pattern.test(norm)) terms.push(en);
+  }
+  return terms.length > 0 ? terms.join(" ") : null;
+}
+
 /**
  * Busca ultra-rápida (BM25 + radicais PT/EN + sinônimos + semântica local) sobre TODOS os PDFs
  * indexados do cofre (mesmo livros de 400+ páginas) e retorna apenas os `topK` trechos mais relevantes
@@ -502,21 +819,84 @@ export async function selectRelevantPdfChunksForQuestion(params: {
   const lastUserTurn = [...(params.history ?? [])]
     .reverse()
     .find((m) => m.role === "user")?.content;
-  const extraQueries = lastUserTurn
-    ? [`${lastUserTurn.slice(0, 120)} ${params.question}`]
-    : undefined;
+  const bilingualHint = expandBilingualQueryForPdf(params.question);
+  const extraQueries: string[] = [];
+  if (lastUserTurn) {
+    extraQueries.push(`${lastUserTurn.slice(0, 120)} ${params.question}`);
+  }
+  if (bilingualHint) {
+    extraQueries.push(`${params.question} ${bilingualHint}`);
+  }
 
+  const topK = params.topK ?? 10;
   const res = retrieveRelevant({
     query: params.question,
-    extraQueries,
+    extraQueries: extraQueries.length > 0 ? extraQueries : undefined,
     chunks: allPdfChunks,
     pages: pagesForRetrieval,
     scopeType: params.scopeType ?? "WORKSPACE",
     scopePageId: params.scopePageId ?? null,
-    topK: params.topK ?? 10,
+    topK: Math.max(topK, 12),
     candidatePool: 180,
-    maxPerPage: Math.max(8, params.topK ?? 10),
+    maxPerPage: Math.max(8, topK),
   });
+
+  // Se Busca Semântica Offline (E5 multilíngue PT ↔ EN) estiver ativa, funde com RRF!
+  let orderedChunks: RagChunkLite[] = res.hits
+    .filter((h) => h.score >= 0.015)
+    .map((h) => h.chunk);
+
+  if (samLocalEmbeddings.isEnabled() && allPdfChunks.length > 0) {
+    try {
+      const semScores = await samLocalEmbeddings.scoreChunksSemantically(
+        params.question,
+        allPdfChunks.map((c) => ({
+          id: c.id,
+          text: `${c.headingBreadcrumb}: ${c.content}`,
+        })),
+        { maxChunks: 1500, maxNewPerTurn: 20 }
+      );
+
+      if (semScores && semScores.size > 0) {
+        const chunkById = new Map(allPdfChunks.map((c) => [c.id, c]));
+        const rrfK = 40;
+        const fused = new Map<string, { chunk: RagChunkLite; rrf: number }>();
+
+        res.hits.forEach((h, rank) => {
+          if (h.score < 0.015) return;
+          fused.set(h.chunk.id, {
+            chunk: h.chunk,
+            rrf: 1 / (rrfK + rank + 1),
+          });
+        });
+
+        const topSem = [...semScores.entries()]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, 16);
+
+        topSem.forEach(([id, sim], rank) => {
+          if (sim < 0.68) return;
+          const semRrf = 1.25 / (rrfK + rank + 1);
+          const cur = fused.get(id);
+          if (cur) {
+            cur.rrf += semRrf;
+          } else {
+            const c = chunkById.get(id);
+            if (c) fused.set(id, { chunk: c, rrf: semRrf });
+          }
+        });
+
+        if (fused.size > 0) {
+          orderedChunks = [...fused.values()]
+            .sort((a, b) => b.rrf - a.rrf)
+            .slice(0, topK)
+            .map((e) => e.chunk);
+        }
+      }
+    } catch {
+      // Mantém ranking léxico normalmente
+    }
+  }
 
   // Inclui também o trecho vizinho seguinte quando um trecho está no meio de uma regra/tabela
   const byId = new Map(allPdfChunks.map((c, idx) => [c.id, idx]));
@@ -526,16 +906,15 @@ export async function selectRelevantPdfChunksForQuestion(params: {
     return rest;
   };
 
-  for (const hit of res.hits) {
-    if (hit.score < 0.015) continue;
-    selected.set(hit.chunk.id, stripEmb(hit.chunk));
-    const idx = byId.get(hit.chunk.id);
-    if (idx !== undefined && selected.size < (params.topK ?? 10) + 4) {
+  for (const chunk of orderedChunks) {
+    selected.set(chunk.id, stripEmb(chunk));
+    const idx = byId.get(chunk.id);
+    if (idx !== undefined && selected.size < topK + 4) {
       const nextChunk = allPdfChunks[idx + 1];
       if (
         nextChunk &&
-        nextChunk.blockId === hit.chunk.blockId &&
-        nextChunk.headingBreadcrumb === hit.chunk.headingBreadcrumb
+        nextChunk.blockId === chunk.blockId &&
+        nextChunk.headingBreadcrumb === chunk.headingBreadcrumb
       ) {
         selected.set(nextChunk.id, stripEmb(nextChunk));
       }

@@ -907,13 +907,15 @@ export function MediaAndEmbedBlockRenderer({
               </span>
             ) : pdfMeta ? (
               pdfMeta.pagesWithText > 0 ? (
-                <span
-                  title={`${pdfMeta.pagesWithText} de ${pdfMeta.totalPages} páginas indexadas para busca exata pela IA`}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[11px] font-medium"
+                <button
+                  type="button"
+                  onClick={() => void handleManualPdfIndex()}
+                  title={`${pdfMeta.pagesWithText} de ${pdfMeta.totalPages} páginas indexadas para a IA — clique para reindexar`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[11px] font-medium transition-colors"
                 >
                   <Sparkles className="w-3 h-3" />
                   <span>IA pronta · {pdfMeta.totalPages} págs</span>
-                </span>
+                </button>
               ) : (
                 <span
                   title="Este PDF parece conter apenas imagens escaneadas sem camada de texto selecionável"

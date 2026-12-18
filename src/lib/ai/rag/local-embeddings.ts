@@ -376,14 +376,108 @@ class SamLocalEmbeddingsManager {
     this.setState({ cachedCount: 0 });
   }
 
+  isEnabled(): boolean {
+    this.initPrefs();
+    return this.state.enabled;
+  }
+
+  private bgQueueRunning = false;
+  private bgQueue: Array<{ id: string; text: string }> = [];
+
   /**
-   * Calcula similaridade semântica real (cosseno via E5 multilíngue em PT-BR) entre
-   * a pergunta e os trechos do cofre, usando cache persistente em IndexedDB.
+   * Pré-calcula vetores semânticos (PT ↔ EN) em segundo plano para PDFs longos,
+   * em pequenos lotes silenciosos para não travar a interface.
+   * Só executa quando o usuário já ativou a Busca Semântica Offline.
+   */
+  precomputeChunksInBackground(chunks: Array<{ id: string; text: string }>): void {
+    this.initPrefs();
+    if (!this.state.enabled || chunks.length === 0) return;
+    // Limita fila a 1200 trechos por vez para manter uso de memória sob controle
+    this.bgQueue.push(...chunks.slice(0, 1200));
+    if (this.bgQueueRunning) return;
+    this.bgQueueRunning = true;
+
+    void (async () => {
+      try {
+        if (this.state.status !== "ready") {
+          const ok = await this.enableAndLoad();
+          if (!ok) {
+            this.bgQueue = [];
+            return;
+          }
+        }
+        while (this.bgQueue.length > 0 && this.state.enabled) {
+          const slice = this.bgQueue.splice(0, 16);
+          const keys = slice.map(
+            (c) => `${c.id}::${simpleHash(c.text.slice(0, 500))}`
+          );
+          const uncachedIdx: number[] = [];
+          const idbKeys: string[] = [];
+          const idbIdx: number[] = [];
+
+          for (let i = 0; i < slice.length; i++) {
+            if (!this.memoryCache.has(keys[i])) {
+              idbKeys.push(keys[i]);
+              idbIdx.push(i);
+            }
+          }
+          if (idbKeys.length > 0) {
+            const fromIdb = await idbGetMany(idbKeys);
+            for (let j = 0; j < idbKeys.length; j++) {
+              const vec = fromIdb.get(idbKeys[j]);
+              if (vec) {
+                this.memoryCache.set(idbKeys[j], vec);
+              } else {
+                uncachedIdx.push(idbIdx[j]);
+              }
+            }
+          }
+
+          if (uncachedIdx.length > 0 && this.state.enabled) {
+            const texts = uncachedIdx.map(
+              (idx) => `passage: ${slice[idx].text.slice(0, 480)}`
+            );
+            const computed = await this.sendWorkerRequest<number[][]>(
+              { type: "embed", texts },
+              45000
+            );
+            const now = Date.now();
+            const records: StoredVectorRecord[] = [];
+            for (let b = 0; b < uncachedIdx.length; b++) {
+              const idx = uncachedIdx[b];
+              const vec = computed?.[b];
+              if (vec && vec.length > 0) {
+                this.memoryCache.set(keys[idx], vec);
+                records.push({ key: keys[idx], vector: vec, updatedAt: now });
+              }
+            }
+            if (records.length > 0) {
+              await idbPutMany(records).catch(() => {});
+              this.setState({ cachedCount: this.memoryCache.size });
+            }
+          }
+
+          // Pausa gentil entre lotes para manter o celular/PC 100% fluido
+          await new Promise((r) => setTimeout(r, 120));
+        }
+        this.scheduleIdleDispose();
+      } catch {
+        this.bgQueue = [];
+      } finally {
+        this.bgQueueRunning = false;
+      }
+    })();
+  }
+
+  /**
+   * Calcula similaridade semântica real (cosseno via E5 multilíngue em PT-BR/EN) entre
+   * a pergunta e os trechos do cofre ou PDFs, usando cache persistente em IndexedDB.
    * Só executa quando o usuário ativou a Busca Semântica Offline.
    */
   async scoreChunksSemantically(
     query: string,
-    chunks: Array<{ id: string; text: string }>
+    chunks: Array<{ id: string; text: string }>,
+    options?: { maxChunks?: number; maxNewPerTurn?: number }
   ): Promise<Map<string, number> | null> {
     this.initPrefs();
     if (!this.state.enabled || chunks.length === 0) return null;
@@ -394,7 +488,8 @@ class SamLocalEmbeddingsManager {
     }
 
     try {
-      const capped = chunks.slice(0, 80);
+      const maxChunks = options?.maxChunks ?? 1500;
+      const capped = chunks.slice(0, maxChunks);
       const keys = capped.map((c) => `${c.id}::${simpleHash(c.text.slice(0, 500))}`);
 
       // 1) Busca primeiro na RAM e depois no IndexedDB
@@ -430,7 +525,7 @@ class SamLocalEmbeddingsManager {
 
       // 2) Calcula em lote no Web Worker a pergunta + apenas os trechos ainda não indexados
       const toEmbedTexts: string[] = [`query: ${query.trim().slice(0, 350)}`];
-      const maxNewPerTurn = 24;
+      const maxNewPerTurn = options?.maxNewPerTurn ?? 24;
       const batchMissing = missingIndices.slice(0, maxNewPerTurn);
       for (const idx of batchMissing) {
         toEmbedTexts.push(`passage: ${capped[idx].text.slice(0, 480)}`);
@@ -460,8 +555,8 @@ class SamLocalEmbeddingsManager {
         await idbPutMany(newRecords).catch(() => {});
       }
 
-      if (this.memoryCache.size > 400) {
-        const excess = this.memoryCache.size - 320;
+      if (this.memoryCache.size > 2400) {
+        const excess = this.memoryCache.size - 1900;
         let dropped = 0;
         for (const k of this.memoryCache.keys()) {
           this.memoryCache.delete(k);

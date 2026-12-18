@@ -338,23 +338,133 @@ export async function runClientPrecisionRetrievalAsync(params: {
 }
 
 /**
+ * Recorta uma janela cirúrgica centralizada na frase-chave que responde à pergunta
+ * (`frase anterior + frase exata + frase seguinte`), reduzindo ruído e tokens de prefill
+ * para modelos locais (1B–4B) no celular e no PC.
+ */
+function compressChunkAroundKeySentences(params: {
+  content: string;
+  coreStems: Set<string>;
+  synStems: Set<string>;
+  questionType?: RetrievalResult["analysis"]["questionType"];
+  maxChars: number;
+}): string {
+  const clean = params.content.trim();
+  if (clean.length <= params.maxChars) return clean;
+  if (params.coreStems.size === 0 && params.synStems.size === 0) {
+    return clean.slice(0, params.maxChars);
+  }
+
+  const sentences = splitSentences(clean);
+  if (sentences.length <= 1) {
+    return clean.slice(0, params.maxChars);
+  }
+
+  // Pontua cada frase pela densidade de termos da pergunta + sinais factuais (dados/números/datas/regras)
+  let bestIdx = 0;
+  let bestScore = -1;
+  for (let i = 0; i < sentences.length; i++) {
+    const s = sentences[i];
+    const stems = stemTokens(s);
+    if (stems.length === 0) continue;
+
+    let coreMatches = 0;
+    let synMatches = 0;
+    const seenStems = new Set<string>();
+    for (const st of stems) {
+      if (seenStems.has(st)) continue;
+      seenStems.add(st);
+      if (params.coreStems.has(st)) coreMatches++;
+      else if (params.synStems.has(st)) synMatches++;
+    }
+
+    let score = coreMatches * 3 + synMatches * 1.2;
+    if (coreMatches > 0 || synMatches > 0) {
+      if (params.questionType === "QUANTITY" && hasNumberOrMoney(s)) score += 2.5;
+      if (params.questionType === "DATE" && hasDateMention(s)) score += 2.5;
+      if (/\b(\d+d\d+|cd\s*\d+|dc\s*\d+|ca\s*\d+|ac\s*\d+)\b/i.test(s)) score += 1.5;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  if (bestScore <= 0) {
+    return clean.slice(0, params.maxChars);
+  }
+
+  // Expande uma janela balanceada ao redor da frase-chave até preencher o orçamento
+  const chosen = new Set<number>([bestIdx]);
+  let usedLen = sentences[bestIdx].length;
+  let step = 1;
+  while (chosen.size < sentences.length) {
+    let addedAny = false;
+    // Prioriza frase seguinte (continuação da regra/explicação) e depois a anterior (contexto)
+    for (const candidate of [bestIdx + step, bestIdx - step]) {
+      if (candidate < 0 || candidate >= sentences.length) continue;
+      const nextLen = sentences[candidate].length + 1;
+      if (usedLen + nextLen <= params.maxChars) {
+        chosen.add(candidate);
+        usedLen += nextLen;
+        addedAny = true;
+      }
+    }
+    if (!addedAny) break;
+    step++;
+  }
+
+  const orderedIndices = [...chosen].sort((a, b) => a - b);
+  const clippedStart = orderedIndices[0] > 0;
+  const clippedEnd = orderedIndices[orderedIndices.length - 1] < sentences.length - 1;
+  const joined = orderedIndices.map((idx) => sentences[idx]).join(" ");
+  const out = `${clippedStart ? "… " : ""}${joined}${clippedEnd ? " …" : ""}`;
+  return out.length > params.maxChars ? out.slice(0, params.maxChars) : out;
+}
+
+/**
  * Monta um contexto cirúrgico para a IA Local usando os TRECHOS EXATOS ranqueados
- * (evitando enviar apenas o começo das notas e economizando tokens de GPU/prefill).
+ * centralizados nas frases-chave (economizando 35–50% dos tokens de GPU/prefill).
  */
 export function buildSurgicalContextForLocalLlm(params: {
   payload: SamAiPayload;
   hits: RetrievalHit[];
+  analysis?: RetrievalResult["analysis"];
+  question?: string;
   maxTotalChars: number;
   maxPerChunkChars: number;
 }): string {
-  const { payload, hits, maxTotalChars, maxPerChunkChars } = params;
+  const { payload, hits, analysis, question, maxTotalChars, maxPerChunkChars } = params;
   const sections: string[] = [];
   let used = 0;
 
-  // 1) Trechos cirúrgicos exatos encontrados (mesmo que estejam no final de uma nota longa ou no Canvas)
+  const coreStems = new Set<string>([
+    ...(analysis?.coreStems ?? []),
+    ...(question ? stemTokens(question) : []),
+  ]);
+  const synStems = new Set<string>([
+    ...(analysis?.synonymStems ?? []),
+    ...(analysis?.extraStems ?? []),
+  ]);
+
+  // 1) Trechos cirúrgicos exatos encontrados (centralizados na frase-chave)
   const seenContent = new Set<string>();
-  for (const hit of hits) {
-    const cleanText = hit.chunk.content.trim().slice(0, maxPerChunkChars);
+  for (let i = 0; i < hits.length; i++) {
+    const hit = hits[i];
+    const hitCoreStems = new Set<string>([...coreStems, ...(hit.matchedTerms ?? [])]);
+    const chunkBudget =
+      i === 0
+        ? maxPerChunkChars
+        : Math.max(280, Math.floor(maxPerChunkChars * 0.78));
+
+    const cleanText = compressChunkAroundKeySentences({
+      content: hit.chunk.content,
+      coreStems: hitCoreStems,
+      synStems,
+      questionType: analysis?.questionType,
+      maxChars: chunkBudget,
+    });
     if (!cleanText) continue;
     const dedupKey = `${hit.page.id}:${cleanText.slice(0, 80)}`;
     if (seenContent.has(dedupKey)) continue;
