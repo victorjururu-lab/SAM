@@ -1,10 +1,14 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   Image as ImageIcon,
   Link2,
+  Maximize2,
+  Minimize2,
   MoveVertical,
   Palette,
   Trash2,
@@ -55,6 +59,29 @@ const COVER_SOLID_COLORS = [
   "#365314",
 ];
 
+function findScrollParent(el: HTMLElement | null): HTMLElement | null {
+  let cur = el?.parentElement ?? null;
+  while (cur) {
+    const style = window.getComputedStyle(cur);
+    if (
+      (style.overflowY === "auto" || style.overflowY === "scroll") &&
+      cur.clientHeight > 0
+    ) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
+function getCroppedCoverHeight(): number {
+  if (typeof window === "undefined") return 224;
+  const w = window.innerWidth;
+  if (w < 640) return 176; // h-44
+  if (w < 768) return 208; // h-52
+  return 224; // h-56
+}
+
 interface PageCoverHeaderProps {
   page: SamPage;
   readOnly: boolean;
@@ -72,7 +99,9 @@ export function PageCoverHeader({
   const { updatePage, showToast } = useWorkspaceStore();
 
   const coverRef = useRef<HTMLDivElement>(null);
+  const imgRef = useRef<HTMLImageElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const lastAutoScrolledKeyRef = useRef<string | null>(null);
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerTab, setPickerTab] = useState<"PHOTO" | "GRADIENT" | "COLOR">("PHOTO");
@@ -82,9 +111,95 @@ export function PageCoverHeader({
   const [isRepositioning, setIsRepositioning] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [draftPosY, setDraftPosY] = useState<number>(page.coverPositionY ?? 50);
+  const [extraScrollablePx, setExtraScrollablePx] = useState(0);
+  const [isFullCoverExpanded, setIsFullCoverExpanded] = useState(false);
   const resolvedCoverImg = useResolvedMediaUrl(
     page.coverType === "IMAGE" ? page.coverValue : null
   );
+
+  const isImage = page.coverType === "IMAGE";
+  const coverSizeMode: "CROPPED" | "FULL" =
+    isImage && page.coverSizeMode === "FULL" ? "FULL" : "CROPPED";
+  const isFullSizeMode = isImage && coverSizeMode === "FULL";
+
+  const alignScrollToCroppedPreview = useCallback(
+    (force = false) => {
+      if (!isFullSizeMode) return;
+      const coverEl = coverRef.current;
+      const imgEl = imgRef.current;
+      if (!coverEl || !imgEl || !imgEl.complete || imgEl.naturalHeight === 0) {
+        return;
+      }
+      const scrollParent = findScrollParent(coverEl);
+      if (!scrollParent) return;
+
+      const fullH = coverEl.getBoundingClientRect().height;
+      const croppedH = getCroppedCoverHeight();
+      const targetOffset = Math.max(0, Math.round(fullH - croppedH));
+      setExtraScrollablePx(targetOffset);
+
+      const scrollKey = `${page.id}::${page.coverValue ?? ""}::${coverSizeMode}`;
+      if (!force && lastAutoScrolledKeyRef.current === scrollKey) return;
+      if (fullH <= 40) return;
+
+      lastAutoScrolledKeyRef.current = scrollKey;
+      if (targetOffset > 8) {
+        scrollParent.scrollTop = targetOffset;
+        setIsFullCoverExpanded(false);
+      } else {
+        setIsFullCoverExpanded(true);
+      }
+    },
+    [coverSizeMode, isFullSizeMode, page.coverValue, page.id]
+  );
+
+  // Ao abrir uma nota com capa em "Tamanho real", começa posicionada na faixa cortada;
+  // rolar para cima expande e revela a imagem inteira naturalmente!
+  useEffect(() => {
+    if (!isFullSizeMode) {
+      setExtraScrollablePx(0);
+      setIsFullCoverExpanded(false);
+      lastAutoScrolledKeyRef.current = null;
+      return;
+    }
+
+    const raf = window.requestAnimationFrame(() => {
+      alignScrollToCroppedPreview(false);
+    });
+
+    const scrollParent = findScrollParent(coverRef.current);
+    if (!scrollParent) {
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    const onScroll = () => {
+      const coverEl = coverRef.current;
+      if (!coverEl) return;
+      const fullH = coverEl.getBoundingClientRect().height;
+      const croppedH = getCroppedCoverHeight();
+      const targetOffset = Math.max(0, Math.round(fullH - croppedH));
+      setExtraScrollablePx(targetOffset);
+      setIsFullCoverExpanded(
+        targetOffset <= 8 || scrollParent.scrollTop < Math.max(24, targetOffset * 0.35)
+      );
+    };
+
+    const onResize = () => {
+      const coverEl = coverRef.current;
+      if (!coverEl) return;
+      const fullH = coverEl.getBoundingClientRect().height;
+      const croppedH = getCroppedCoverHeight();
+      setExtraScrollablePx(Math.max(0, Math.round(fullH - croppedH)));
+    };
+
+    scrollParent.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      scrollParent.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [alignScrollToCroppedPreview, isFullSizeMode, resolvedCoverImg]);
 
   useEffect(() => {
     setDraftPosY(page.coverPositionY ?? 50);
@@ -119,9 +234,27 @@ export function PageCoverHeader({
 
   if (page.coverType === "NONE" || !page.coverValue) return null;
 
-  const isImage = page.coverType === "IMAGE";
   const safeImageUrl = isImage ? sanitizeHrefUrl(resolvedCoverImg) : "";
   const effectivePosY = isRepositioning ? draftPosY : page.coverPositionY ?? 50;
+
+  const handleSetCoverSizeMode = (nextMode: "CROPPED" | "FULL") => {
+    if (readOnly || !isImage) return;
+    setIsRepositioning(false);
+    lastAutoScrolledKeyRef.current = null;
+    updatePage(page.id, { coverSizeMode: nextMode });
+    if (nextMode === "FULL") {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
+          alignScrollToCroppedPreview(true);
+        });
+      });
+      showToast("Capa em tamanho real! Role para cima para expandir a imagem inteira.");
+    } else {
+      const scrollParent = findScrollParent(coverRef.current);
+      if (scrollParent) scrollParent.scrollTo({ top: 0, behavior: "smooth" });
+      showToast("Capa ajustada no modo cortado padrão.");
+    }
+  };
 
   const handleUploadCoverFile = async (file: File) => {
     if (readOnly) return;
@@ -133,15 +266,23 @@ export function PageCoverHeader({
         showToast(uploaded.error);
         return;
       }
+      const nextMode = page.coverSizeMode ?? "CROPPED";
+      lastAutoScrolledKeyRef.current = null;
       updatePage(page.id, {
         coverType: "IMAGE",
         coverValue: uploaded.url,
         coverPositionY: 50,
+        coverSizeMode: nextMode,
       });
       setDraftPosY(50);
       setPickerOpen(false);
-      setIsRepositioning(true);
-      showToast("Capa aplicada! Arraste a foto para ajustar a posição.");
+      if (nextMode === "FULL") {
+        setIsRepositioning(false);
+        showToast("Capa em tamanho real aplicada! Role para cima para ver inteira.");
+      } else {
+        setIsRepositioning(true);
+        showToast("Capa aplicada! Arraste a foto para ajustar a posição.");
+      }
     } finally {
       setUploading(false);
     }
@@ -154,16 +295,24 @@ export function PageCoverHeader({
       showToast("Informe um endereço de imagem válido (https://...).");
       return;
     }
+    const nextMode = page.coverSizeMode ?? "CROPPED";
+    lastAutoScrolledKeyRef.current = null;
     updatePage(page.id, {
       coverType: "IMAGE",
       coverValue: safe,
       coverPositionY: 50,
+      coverSizeMode: nextMode,
     });
     setDraftPosY(50);
     setUrlDraft("");
     setPickerOpen(false);
-    setIsRepositioning(true);
-    showToast("Capa aplicada! Arraste a foto para ajustar o enquadramento.");
+    if (nextMode === "FULL") {
+      setIsRepositioning(false);
+      showToast("Capa em tamanho real aplicada! Role para cima para ver inteira.");
+    } else {
+      setIsRepositioning(true);
+      showToast("Capa aplicada! Arraste a foto para ajustar o enquadramento.");
+    }
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -236,8 +385,9 @@ export function PageCoverHeader({
         void handleUploadCoverFile(file);
       }}
       className={cn(
-        "group/cover relative w-full h-44 sm:h-52 md:h-56 overflow-hidden border-b border-sam-border select-none",
-        isRepositioning && isImage
+        "group/cover relative w-full overflow-hidden border-b border-sam-border select-none",
+        isFullSizeMode ? "min-h-44 sm:min-h-52 md:min-h-56" : "h-44 sm:h-52 md:h-56",
+        isRepositioning && isImage && !isFullSizeMode
           ? isDragging
             ? "cursor-grabbing touch-none ring-2 ring-inset ring-sam-accent"
             : "cursor-grab touch-none ring-2 ring-inset ring-sam-accent/70"
@@ -254,12 +404,55 @@ export function PageCoverHeader({
       {isImage && safeImageUrl !== "#" && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          ref={imgRef}
           src={safeImageUrl}
           alt="Capa da nota"
           draggable={false}
-          style={{ objectPosition: `center ${effectivePosY}%` }}
-          className="w-full h-full object-cover pointer-events-none select-none"
+          onLoad={() => {
+            if (isFullSizeMode) {
+              window.requestAnimationFrame(() => alignScrollToCroppedPreview(false));
+            }
+          }}
+          style={isFullSizeMode ? undefined : { objectPosition: `center ${effectivePosY}%` }}
+          className={cn(
+            "w-full pointer-events-none select-none",
+            isFullSizeMode ? "h-auto block" : "h-full object-cover"
+          )}
         />
+      )}
+
+      {/* Botão sutil para expandir/recolher a capa em tamanho real (além do scroll natural para cima) */}
+      {isFullSizeMode && extraScrollablePx > 20 && (
+        <button
+          type="button"
+          data-cover-ui
+          onClick={() => {
+            const scrollParent = findScrollParent(coverRef.current);
+            if (!scrollParent) return;
+            scrollParent.scrollTo({
+              top: isFullCoverExpanded ? extraScrollablePx : 0,
+              behavior: "smooth",
+            });
+          }}
+          className="absolute bottom-3 left-3 z-20 px-2.5 py-1 rounded-sam-sm bg-black/55 hover:bg-black/75 backdrop-blur-md text-white/95 text-[11px] font-medium shadow-sm flex items-center gap-1.5 opacity-85 md:opacity-0 md:group-hover/cover:opacity-100 transition-opacity"
+          title={
+            isFullCoverExpanded
+              ? "Rolar de volta para o início da nota"
+              : "Rolar para cima para ver a imagem de capa inteira"
+          }
+        >
+          {isFullCoverExpanded ? (
+            <>
+              <ArrowDown className="w-3.5 h-3.5" />
+              <span>Voltar para a nota</span>
+            </>
+          ) : (
+            <>
+              <ArrowUp className="w-3.5 h-3.5" />
+              <span>Ver capa inteira</span>
+            </>
+          )}
+        </button>
       )}
 
       {/* Instrução central suave durante o reposicionamento */}
@@ -317,6 +510,33 @@ export function PageCoverHeader({
               </button>
 
               {isImage && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSetCoverSizeMode(isFullSizeMode ? "CROPPED" : "FULL")
+                  }
+                  className="px-2.5 py-1 rounded-sam-sm bg-sam-elevated/90 backdrop-blur-md border border-sam-border text-sam-ink-primary hover:bg-sam-elevated text-[11px] font-medium shadow-sm flex items-center gap-1.5 transition-colors"
+                  title={
+                    isFullSizeMode
+                      ? "Voltar ao modo cortado com altura fixa"
+                      : "Mostrar imagem em tamanho real (expande ao rolar para cima)"
+                  }
+                >
+                  {isFullSizeMode ? (
+                    <>
+                      <Minimize2 className="w-3.5 h-3.5 text-sam-accent" />
+                      <span>Cortada</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="w-3.5 h-3.5 text-sam-accent" />
+                      <span>Tamanho real</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {isImage && !isFullSizeMode && (
                 <button
                   type="button"
                   onClick={() => {
@@ -445,8 +665,68 @@ export function PageCoverHeader({
                     </div>
                   </form>
 
+                  {/* Escolha do modo de exibição da capa: Cortada vs Tamanho real */}
+                  <div className="space-y-1.5 pt-1 border-t border-sam-border/70">
+                    <div className="text-[11px] font-medium text-sam-ink-secondary">
+                      Exibição da imagem de capa
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isImage) {
+                            handleSetCoverSizeMode("CROPPED");
+                          } else {
+                            updatePage(page.id, { coverSizeMode: "CROPPED" });
+                          }
+                        }}
+                        className={cn(
+                          "px-2.5 py-2 rounded-sam-md border text-left transition-colors",
+                          (page.coverSizeMode ?? "CROPPED") === "CROPPED"
+                            ? "border-sam-accent bg-sam-accent-soft/50 text-sam-ink-primary"
+                            : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:bg-sam-subtle"
+                        )}
+                      >
+                        <div className="flex items-center gap-1 font-semibold text-[11px]">
+                          <Minimize2 className="w-3 h-3 text-sam-accent shrink-0" />
+                          <span>Cortada</span>
+                        </div>
+                        <div className="text-[10px] text-sam-ink-muted leading-tight mt-0.5">
+                          Altura fixa com arraste
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isImage) {
+                            handleSetCoverSizeMode("FULL");
+                          } else {
+                            updatePage(page.id, { coverSizeMode: "FULL" });
+                          }
+                        }}
+                        className={cn(
+                          "px-2.5 py-2 rounded-sam-md border text-left transition-colors",
+                          page.coverSizeMode === "FULL"
+                            ? "border-sam-accent bg-sam-accent-soft/50 text-sam-ink-primary"
+                            : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:bg-sam-subtle"
+                        )}
+                      >
+                        <div className="flex items-center gap-1 font-semibold text-[11px]">
+                          <Maximize2 className="w-3 h-3 text-sam-accent shrink-0" />
+                          <span>Tamanho real</span>
+                        </div>
+                        <div className="text-[10px] text-sam-ink-muted leading-tight mt-0.5">
+                          Expande ao rolar p/ cima
+                        </div>
+                      </button>
+                    </div>
+                  </div>
+
                   <p className="text-[10px] text-sam-ink-muted leading-snug">
-                    Dica: depois de escolher uma foto, você pode arrastá-la para cima ou para baixo para enquadrar exatamente o ponto desejado.
+                    {page.coverSizeMode === "FULL"
+                      ? "No modo Tamanho real, a nota abre mostrando a capa cortada — role para cima para revelar a foto completa."
+                      : "No modo Cortada, você pode arrastar a foto para cima ou para baixo para escolher o enquadramento."}
                   </p>
                 </>
               )}

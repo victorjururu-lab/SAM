@@ -694,7 +694,10 @@ export function SamBlockEditor({
         className={cn(
           "sam-editor-shell px-4 sm:px-6 md:px-14 pt-5 md:pt-8 transition-all",
           noteAlignClass,
-          noteWidthClass
+          noteWidthClass,
+          page.coverType === "IMAGE" &&
+            page.coverSizeMode === "FULL" &&
+            "min-h-[calc(100dvh-12rem)]"
         )}
       >
         {/* Ícone + Título da Nota + Alternância Escrita Fluida / Markdown (.md) */}

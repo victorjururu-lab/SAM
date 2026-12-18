@@ -135,6 +135,8 @@ export interface SamPage {
   coverType: CoverType;
   coverValue: string | null;
   coverPositionY: number;
+  /** Modo de exibição da imagem de capa: cortada (padrão) ou tamanho real (expande ao rolar para cima) */
+  coverSizeMode?: "CROPPED" | "FULL";
   fontFamily: PageFontFamily;
   smallText: boolean;
   fullWidth: boolean;
