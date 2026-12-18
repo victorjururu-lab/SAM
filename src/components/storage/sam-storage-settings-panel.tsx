@@ -74,6 +74,7 @@ export function SamStorageSettingsPanel() {
     usedBytes: number;
     limitBytes: number;
     fileCount: number;
+    globalFull: boolean;
   } | null>(null);
 
   const [syncProgress, setSyncProgress] = useState<{
@@ -109,6 +110,7 @@ export function SamStorageSettingsPanel() {
               usedBytes?: number;
               limitBytes?: number;
               fileCount?: number;
+              globalFull?: boolean;
             } | null
           ) => {
             if (data && typeof data.usedBytes === "number") {
@@ -116,6 +118,7 @@ export function SamStorageSettingsPanel() {
                 usedBytes: data.usedBytes,
                 limitBytes: data.limitBytes ?? FIREBASE_LIMIT_BYTES,
                 fileCount: data.fileCount ?? 0,
+                globalFull: Boolean(data.globalFull),
               });
             }
           }
@@ -262,8 +265,9 @@ export function SamStorageSettingsPanel() {
   const usedBytes = firebaseQuota?.usedBytes ?? 0;
   const limitBytes = firebaseQuota?.limitBytes ?? FIREBASE_LIMIT_BYTES;
   const quotaPct = Math.min(100, Math.round((usedBytes / Math.max(1, limitBytes)) * 100));
-  const quotaNearLimit = quotaPct >= 85;
-  const quotaFull = usedBytes >= limitBytes;
+  const quotaNearLimit = quotaPct >= 85 || Boolean(firebaseQuota?.globalFull);
+  const globalFull = Boolean(firebaseQuota?.globalFull);
+  const quotaFull = usedBytes >= limitBytes || globalFull;
 
   return (
     <div className="space-y-3 text-xs">
@@ -450,8 +454,15 @@ export function SamStorageSettingsPanel() {
               <div className="min-w-0">
                 <div className="font-semibold text-sam-ink-primary flex items-center gap-1.5 flex-wrap">
                   <span>Nuvem padrão do SAM</span>
-                  <span className="text-[9px] px-1.5 py-0.2 rounded-full bg-sam-subtle text-sam-ink-secondary font-medium">
-                    Limite 500 MB
+                  <span
+                    className={cn(
+                      "text-[9px] px-1.5 py-0.2 rounded-full font-medium",
+                      globalFull
+                        ? "bg-rose-500/15 text-sam-danger"
+                        : "bg-sam-subtle text-sam-ink-secondary"
+                    )}
+                  >
+                    {globalFull ? "Cota global atingida" : "Limite 500 MB"}
                   </span>
                 </div>
                 <p className="text-[11px] text-sam-ink-muted mt-0.5 leading-snug">
@@ -502,7 +513,9 @@ export function SamStorageSettingsPanel() {
               <div className="flex items-center gap-1 text-[10px] text-sam-danger font-medium pt-0.5">
                 <AlertTriangle className="w-3 h-3 shrink-0" />
                 <span>
-                  Limite de 500 MB atingido — conecte seu Google Drive acima para continuar enviando arquivos.
+                  {globalFull
+                    ? "A cota gratuita global da nuvem do SAM (4,8 GB) foi atingida — use seu Google Drive (15 GB grátis) ou o armazenamento neste aparelho."
+                    : "Limite de 500 MB atingido — conecte seu Google Drive acima para continuar enviando arquivos."}
                 </span>
               </div>
             )}

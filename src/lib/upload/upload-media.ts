@@ -119,7 +119,9 @@ async function uploadToFirebaseCloud(file: File): Promise<SamUploadResult> {
       return {
         ok: false,
         error: errBody.error || "Não foi possível enviar este arquivo.",
-        quotaExceeded: errBody.code === "FIREBASE_QUOTA_EXCEEDED",
+        quotaExceeded:
+          errBody.code === "FIREBASE_QUOTA_EXCEEDED" ||
+          errBody.code === "FIREBASE_GLOBAL_QUOTA_EXCEEDED",
       };
     }
     const data = (await res.json()) as {

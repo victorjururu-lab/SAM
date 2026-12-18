@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { FieldValue } from "firebase-admin/firestore";
 import {
   getAdminFirestore,
   getAdminStorageBucket,
@@ -15,7 +16,57 @@ const UPLOAD_DIR = process.env.K_SERVICE
   : process.env.SAM_STORAGE_ROOT || "X:/sam/.data/uploads";
 
 const MAX_UPLOAD_BYTES = 15 * 1024 * 1024; // 15 MB por arquivo
-const MAX_USER_FIREBASE_STORAGE_BYTES = 500 * 1024 * 1024; // 500 MB por usuário na nuvem do SAM
+const MAX_USER_FIREBASE_STORAGE_BYTES = 500 * 1024 * 1024; // 500 MB por usuário
+const MAX_GLOBAL_FIREBASE_STORAGE_BYTES = Math.floor(4.8 * 1024 * 1024 * 1024); // 4,8 GB global (margem de 200 MB abaixo dos 5 GB grátis)
+
+async function getGlobalFirebaseStorageUsage(): Promise<{
+  totalUsedBytes: number;
+  totalFileCount: number;
+}> {
+  const db = getAdminFirestore();
+  const ref = db.doc("sam_system/storageQuota");
+  const snap = await ref.get();
+  if (snap.exists) {
+    const data = snap.data() as {
+      totalUsedBytes?: number;
+      totalFileCount?: number;
+    };
+    if (typeof data.totalUsedBytes === "number") {
+      return {
+        totalUsedBytes: Math.max(0, data.totalUsedBytes),
+        totalFileCount: Math.max(0, data.totalFileCount ?? 0),
+      };
+    }
+  }
+
+  let totalUsedBytes = 0;
+  let totalFileCount = 0;
+  try {
+    const bucket = getAdminStorageBucket();
+    const [files] = await bucket.getFiles({ prefix: "users/" });
+    for (const f of files) {
+      const sz = Number(f.metadata?.size ?? 0);
+      if (Number.isFinite(sz) && sz > 0) totalUsedBytes += sz;
+      totalFileCount++;
+    }
+  } catch {
+    // Se o bucket ainda não estiver acessível, começa em 0
+  }
+
+  await ref
+    .set(
+      {
+        totalUsedBytes,
+        totalFileCount,
+        limitBytes: MAX_GLOBAL_FIREBASE_STORAGE_BYTES,
+        updatedAt: new Date().toISOString(),
+      },
+      { merge: true }
+    )
+    .catch(() => {});
+
+  return { totalUsedBytes, totalFileCount };
+}
 
 async function getUserFirebaseStorageUsage(uid: string): Promise<{
   usedBytes: number;
@@ -88,9 +139,28 @@ export async function POST(request: Request) {
     const mimeType = file.type || "application/octet-stream";
     const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 
-    // Na nuvem (Firebase App Hosting), aplica limite de 500 MB por usuário no Firebase Storage
+    // Na nuvem (Firebase App Hosting), aplica trava global de 4,8 GB + limite de 500 MB por usuário
     if (isFirebaseServerEnabled()) {
-      const usage = await getUserFirebaseStorageUsage(user.uid);
+      const [globalUsage, usage] = await Promise.all([
+        getGlobalFirebaseStorageUsage(),
+        getUserFirebaseStorageUsage(user.uid),
+      ]);
+
+      if (
+        globalUsage.totalUsedBytes + bytes.length >
+        MAX_GLOBAL_FIREBASE_STORAGE_BYTES
+      ) {
+        return NextResponse.json(
+          {
+            code: "FIREBASE_GLOBAL_QUOTA_EXCEEDED",
+            error:
+              "A cota gratuita da nuvem do SAM (4,8 GB) foi atingida. Conecte seu Google Drive (15 GB grátis) ou use o armazenamento no aparelho em Cofres → Arquivos para continuar enviando sem limites.",
+            globalFull: true,
+          },
+          { status: 403 }
+        );
+      }
+
       if (usage.usedBytes + bytes.length > MAX_USER_FIREBASE_STORAGE_BYTES) {
         return NextResponse.json(
           {
@@ -127,18 +197,33 @@ export async function POST(request: Request) {
         });
 
         const nextUsed = usage.usedBytes + bytes.length;
-        const nextCount = usage.fileCount + 1;
-        await getAdminFirestore()
-          .doc(`users/${user.uid}/sam/storageMeta`)
-          .set(
-            {
-              usedBytes: nextUsed,
-              fileCount: nextCount,
-              updatedAt: new Date().toISOString(),
-            },
-            { merge: true }
-          )
-          .catch(() => {});
+        const db = getAdminFirestore();
+        const nowIso = new Date().toISOString();
+        await Promise.all([
+          db
+            .doc(`users/${user.uid}/sam/storageMeta`)
+            .set(
+              {
+                usedBytes: FieldValue.increment(bytes.length),
+                fileCount: FieldValue.increment(1),
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+            .catch(() => {}),
+          db
+            .doc("sam_system/storageQuota")
+            .set(
+              {
+                totalUsedBytes: FieldValue.increment(bytes.length),
+                totalFileCount: FieldValue.increment(1),
+                limitBytes: MAX_GLOBAL_FIREBASE_STORAGE_BYTES,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+            .catch(() => {}),
+        ]);
 
         const publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(
           objectPath
@@ -210,12 +295,17 @@ export async function GET(request: Request) {
           fileCount: 0,
         });
       }
-      const usage = await getUserFirebaseStorageUsage(user.uid);
+      const [globalUsage, usage] = await Promise.all([
+        getGlobalFirebaseStorageUsage(),
+        getUserFirebaseStorageUsage(user.uid),
+      ]);
       return NextResponse.json({
         cloudEnabled: true,
         usedBytes: usage.usedBytes,
         limitBytes: MAX_USER_FIREBASE_STORAGE_BYTES,
         fileCount: usage.fileCount,
+        globalFull:
+          globalUsage.totalUsedBytes >= MAX_GLOBAL_FIREBASE_STORAGE_BYTES,
       });
     }
 
