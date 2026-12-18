@@ -281,7 +281,50 @@ export function buildSmartContextForLlm(params: {
 }): string {
   const { payload, hitPageIds, maxTotalChars, maxPerPageChars } = params;
   const pages = activeNotes(payload);
-  if (pages.length === 0) return "O cofre atual ainda não tem anotações.";
+  const pdfChunks = (payload.ragChunks ?? []).filter((c) =>
+    c.id.startsWith("pdf_chunk_")
+  );
+
+  if (pages.length === 0 && pdfChunks.length === 0) {
+    return "O cofre atual ainda não tem anotações.";
+  }
+
+  const sections: string[] = [];
+  let usedChars = 0;
+
+  // 0. Trechos exatos recuperados de PDFs indexados (livros, apostilas, manuais de centenas de páginas)
+  if (pdfChunks.length > 0) {
+    const pdfBudget = Math.min(12000, Math.floor(maxTotalChars * 0.55));
+    const pdfEntries: string[] = [];
+    let pdfUsed = 0;
+    const seenPdf = new Set<string>();
+
+    for (const chunk of pdfChunks) {
+      const content = chunk.content.trim();
+      if (!content) continue;
+      const dedupKey = `${chunk.headingBreadcrumb}:${content.slice(0, 80)}`;
+      if (seenPdf.has(dedupKey)) continue;
+      seenPdf.add(dedupKey);
+
+      const hostPage = pages.find((p) => p.id === chunk.pageId);
+      const hostHint =
+        hostPage && hostPage.id !== "__chat_attachment__"
+          ? ` (anexado na nota "${hostPage.title}")`
+          : "";
+      const entry = `[PDF: ${chunk.headingBreadcrumb || "Documento PDF"}${hostHint}]\n${content}`;
+      if (pdfUsed + entry.length + 2 > pdfBudget && pdfEntries.length > 0) {
+        break;
+      }
+      pdfEntries.push(entry);
+      pdfUsed += entry.length + 2;
+    }
+
+    if (pdfEntries.length > 0) {
+      const pdfSection = `=== TRECHOS DE DOCUMENTOS PDF ANEXADOS ===\n${pdfEntries.join("\n\n")}`;
+      sections.push(pdfSection);
+      usedChars += pdfSection.length + 2;
+    }
+  }
 
   const orderedIds: string[] = [];
   const pushUnique = (id?: string | null) => {
@@ -303,12 +346,9 @@ export function buildSmartContextForLlm(params: {
     for (const id of remaining) pushUnique(id);
   }
 
-  const sections: string[] = [];
-  let usedChars = 0;
-
   for (const pid of orderedIds) {
     const p = pages.find((x) => x.id === pid);
-    if (!p) continue;
+    if (!p || p.id === "__chat_attachment__") continue;
     const isPriority = hitPageIds.includes(pid) || pid === payload.activePageId;
     const budgetForPage = Math.min(
       isPriority ? maxPerPageChars : Math.floor(maxPerPageChars * 0.6),

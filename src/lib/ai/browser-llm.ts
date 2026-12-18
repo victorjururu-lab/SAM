@@ -665,9 +665,13 @@ class SamBrowserLlmManager {
     const canUseCache =
       !params.hasAttachments && (params.payload.history?.length ?? 0) <= 2;
     const memoriesSig = params.memories.map((m) => m.text).join("|");
+    const pdfSig = (params.payload.ragChunks ?? [])
+      .filter((c) => c.id.startsWith("pdf_chunk_"))
+      .map((c) => c.id)
+      .join(",");
     const cacheKey = canUseCache
       ? simpleHash(
-          `${activeTier}|${params.answerLength}|${params.payload.scopeType}|${params.payload.scopePageId ?? ""}|${params.payload.activePageId ?? ""}|${memoriesSig}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
+          `${activeTier}|${params.answerLength}|${params.payload.scopeType}|${params.payload.scopePageId ?? ""}|${params.payload.activePageId ?? ""}|${memoriesSig}|${pdfSig}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
         )
       : null;
 
@@ -736,9 +740,9 @@ class SamBrowserLlmManager {
       const fixedSystemPrompt = `Você é o SAM, assistente pessoal do caderno de anotações do usuário no cofre "${params.payload.vaultName}".
 ${styleRule}
 Regras:
-1. Use EXCLUSIVAMENTE os trechos das anotações e quadros fornecidos na mensagem do usuário ao responder sobre o conteúdo do cofre.
+1. Use EXCLUSIVAMENTE os trechos das anotações, quadros e documentos PDF fornecidos na mensagem do usuário ao responder sobre o conteúdo do cofre.
 2. Nunca invente fatos, datas ou nomes. Se não estiver escrito nos trechos, diga: "Não encontrei isso nas suas anotações."
-3. Cite o nome da nota em negrito (ex: **Minha Nota**).${memoryLine}`;
+3. Cite o nome da nota ou do PDF e página em negrito (ex: **Minha Nota** ou **Livro.pdf · Pág. 195**).${memoryLine}`;
 
       const safeHistory = compact
         ? []

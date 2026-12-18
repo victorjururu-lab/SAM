@@ -137,11 +137,15 @@ export async function POST(request: Request) {
       );
 
     const memoriesSig = config.memories.map((m) => m.text).join("|");
+    const pdfChunksSig = (payload.ragChunks ?? [])
+      .filter((c) => c.id.startsWith("pdf_chunk_"))
+      .map((c) => c.id)
+      .join(",");
     const cacheKey = isCacheable
       ? buildCacheKey(
           effectiveQuestion,
           payload,
-          `${user.uid}:${hasConfiguredLlm(config) ? `${config.provider}:${config.chatModel ?? ""}` : "local"}:${payload.activePageId ?? ""}:${config.preferences.readOnly ? "ro" : "rw"}:${simpleHash(memoriesSig)}`,
+          `${user.uid}:${hasConfiguredLlm(config) ? `${config.provider}:${config.chatModel ?? ""}` : "local"}:${payload.activePageId ?? ""}:${config.preferences.readOnly ? "ro" : "rw"}:${simpleHash(memoriesSig)}:${pdfChunksSig ? simpleHash(pdfChunksSig) : "nopdf"}`,
           config.preferences.answerLength
         )
       : null;
@@ -231,7 +235,7 @@ REGRAS DE OURO DE PRECISÃO E CLAREZA:
 4. Quando precisar de mais detalhes, comparar notas, checar contradições de histórias/RPG, traduzir mantendo links, montar fichas, cartões de estudo ou linha do tempo, USE as ferramentas de leitura (readFullNote, searchNotes, listAllTasks, analyzeVaultHealth, getTimelineForTopic, suggestOrganization) antes de responder.
 5. ${config.preferences.readOnly ? "MODO SÓ LER ATIVO: você NÃO tem permissão para alterar nada no cofre. Apenas responda, analise e oriente." : "Sempre que o usuário pedir para anotar, criar nota, tarefa, lembrete, organizar em pastas, aplicar tags, conectar notas, limpar o cofre ou criar um mapa mental (Canvas), USE as ferramentas propose* correspondentes — elas mostram uma prévia segura para o usuário confirmar com 1 clique."}
 6. Se o usuário enviar uma foto (recibo, lousa, página de livro, anotação à mão) ou PDF, leia cuidadosamente todo o conteúdo visível, transcreva os pontos principais e ofereça salvar em uma nota organizada.
-7. Quando responder com base nas notas, cite naturalmente o nome da nota em negrito (ex: **Viagem para Lisboa**).
+7. Quando responder com base nas notas, cite naturalmente o nome da nota em negrito (ex: **Viagem para Lisboa**). Quando responder usando trechos de um PDF anexado, cite também o nome do arquivo e o número da página (ex: **Livro do Jogador.pdf, Pág. 195**).
 
 ${memoriesBlock}
 
@@ -241,7 +245,7 @@ ${SAM_APP_HELP_GUIDE}
 
 ${activeNotePreview}
 
-CONTEÚDO DAS ANOTAÇÕES E QUADROS BRANCOS (Confiança estimada: ${retrieval.confidence}):
+CONTEÚDO DAS ANOTAÇÕES, QUADROS BRANCOS E PDFs ANEXADOS (Confiança estimada: ${retrieval.confidence}):
 ${notesContext}`;
         };
 

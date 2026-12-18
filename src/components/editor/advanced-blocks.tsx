@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import katex from "katex";
 import { common, createLowlight } from "lowlight";
 import {
@@ -12,12 +12,14 @@ import {
   Globe,
   Image as ImageIcon,
   ListTree,
+  Loader2,
   Music,
   Paperclip,
   Play,
   Plus,
   RefreshCw,
   Sigma,
+  Sparkles,
   Trash2,
   Upload,
   Video,
@@ -29,6 +31,12 @@ import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn, escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
+import {
+  getPdfIndexMetaForBlock,
+  indexPdfFileForAi,
+  indexPdfFromUrlForAi,
+  type PdfIndexMeta,
+} from "@/lib/ai/rag/pdf-rag-indexer";
 
 // 1. BLOCO SINCRONIZADO
 export function SyncedBlockRenderer({
@@ -607,10 +615,82 @@ export function MediaAndEmbedBlockRenderer({
   block: SamBlock;
   readOnly: boolean;
 }) {
-  const { updateBlock, pages, openPageInTab, showToast } = useWorkspaceStore();
+  const { activeVaultId, updateBlock, pages, openPageInTab, showToast } =
+    useWorkspaceStore();
   const fileRef = useRef<HTMLInputElement>(null);
   const [urlInput, setUrlInput] = useState(block.props.url || "");
   const resolvedMediaUrl = useResolvedMediaUrl(block.props.url);
+  const [pdfMeta, setPdfMeta] = useState<PdfIndexMeta | null>(null);
+  const [pdfIndexing, setPdfIndexing] = useState<{
+    cur: number;
+    total: number;
+  } | null>(null);
+
+  const isPdfBlock =
+    block.type === "PDF_EMBED" ||
+    block.props.mimeType === "application/pdf" ||
+    Boolean(block.props.fileName?.toLowerCase().endsWith(".pdf"));
+
+  useEffect(() => {
+    if (!isPdfBlock || !block.props.url) {
+      setPdfMeta(null);
+      return;
+    }
+    let cancelled = false;
+    const refresh = () => {
+      void getPdfIndexMetaForBlock(activeVaultId, block.id).then((meta) => {
+        if (!cancelled) setPdfMeta(meta);
+      });
+    };
+    refresh();
+    window.addEventListener("sam-pdf-index-updated", refresh);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("sam-pdf-index-updated", refresh);
+    };
+  }, [activeVaultId, block.id, block.props.url, isPdfBlock]);
+
+  const handleManualPdfIndex = async () => {
+    if (!block.props.url || pdfIndexing) return;
+    const hostPage = pages.find((p) => p.id === block.pageId);
+    const fileName = block.props.fileName || "Documento.pdf";
+    setPdfIndexing({ cur: 0, total: 1 });
+    try {
+      const doc = await indexPdfFromUrlForAi({
+        url: block.props.url,
+        workspaceId: activeVaultId,
+        pageId: block.pageId,
+        blockId: block.id,
+        ancestryPath: hostPage?.ancestryPath ?? "/",
+        fileName,
+        onProgress: (cur, total) => setPdfIndexing({ cur, total }),
+      });
+      setPdfMeta({
+        fileName: doc.fileName,
+        totalPages: doc.totalPages,
+        pagesWithText: doc.pagesWithText,
+        chunkCount: doc.chunkCount,
+        indexedAt: doc.indexedAt,
+      });
+      if (doc.pagesWithText > 0) {
+        showToast(
+          `PDF "${fileName}" indexado para a IA (${doc.pagesWithText}/${doc.totalPages} págs.)!`
+        );
+      } else {
+        showToast(
+          `"${fileName}" parece ser um PDF escaneado (sem texto selecionável).`
+        );
+      }
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : `Não foi possível ler "${fileName}" para a IA.`
+      );
+    } finally {
+      setPdfIndexing(null);
+    }
+  };
 
   if (block.type === "SUBPAGE") {
     const sub = pages.find((p) => p.id === block.targetPageId);
@@ -663,6 +743,43 @@ export function MediaAndEmbedBlockRenderer({
           ? `"${uploaded.fileName}" salvo neste aparelho!`
           : `"${uploaded.fileName}" enviado com sucesso!`
     );
+
+    const isUploadedPdf =
+      file.type === "application/pdf" ||
+      file.name.toLowerCase().endsWith(".pdf");
+    if (isUploadedPdf) {
+      const hostPage = pages.find((p) => p.id === block.pageId);
+      setPdfIndexing({ cur: 0, total: 1 });
+      void indexPdfFileForAi({
+        file,
+        workspaceId: activeVaultId,
+        pageId: block.pageId,
+        blockId: block.id,
+        ancestryPath: hostPage?.ancestryPath ?? "/",
+        fileName: uploaded.fileName,
+        onProgress: (cur, total) => setPdfIndexing({ cur, total }),
+      })
+        .then((doc) => {
+          setPdfMeta({
+            fileName: doc.fileName,
+            totalPages: doc.totalPages,
+            pagesWithText: doc.pagesWithText,
+            chunkCount: doc.chunkCount,
+            indexedAt: doc.indexedAt,
+          });
+          if (doc.pagesWithText > 0) {
+            showToast(
+              `IA pronta para responder sobre "${doc.fileName}" (${doc.pagesWithText}/${doc.totalPages} págs.)!`
+            );
+          }
+        })
+        .catch(() => {
+          // O usuário ainda pode tentar manualmente pelo botão "Indexar para IA"
+        })
+        .finally(() => {
+          setPdfIndexing(null);
+        });
+    }
   };
 
   const friendlyLabels: Record<string, { title: string; accept?: string; icon: React.ReactNode }> = {
@@ -773,22 +890,59 @@ export function MediaAndEmbedBlockRenderer({
   if (block.type === "PDF_EMBED") {
     return (
       <div className="my-2.5 rounded-sam-lg overflow-hidden border border-sam-border bg-sam-surface">
-        <div className="px-3 py-2 bg-sam-elevated border-b border-sam-border flex items-center justify-between text-xs">
-          <span className="flex items-center gap-2 font-medium text-sam-ink-primary truncate">
+        <div className="px-3 py-2 bg-sam-elevated border-b border-sam-border flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="flex items-center gap-2 font-medium text-sam-ink-primary truncate min-w-0">
             <FileText className="w-4 h-4 text-rose-500 shrink-0" />
             <span className="truncate">
               {block.props.fileName || "Documento PDF"}
             </span>
           </span>
-          <a
-            href={safeMediaUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-sam-accent hover:underline flex items-center gap-1 shrink-0"
-          >
-            <span>Abrir em tela cheia</span>
-            <ExternalLink className="w-3 h-3" />
-          </a>
+          <div className="flex items-center gap-2 shrink-0">
+            {pdfIndexing ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-accent-soft text-sam-accent text-[11px] font-medium">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>
+                  Lendo pág. {pdfIndexing.cur}/{pdfIndexing.total}
+                </span>
+              </span>
+            ) : pdfMeta ? (
+              pdfMeta.pagesWithText > 0 ? (
+                <span
+                  title={`${pdfMeta.pagesWithText} de ${pdfMeta.totalPages} páginas indexadas para busca exata pela IA`}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 text-[11px] font-medium"
+                >
+                  <Sparkles className="w-3 h-3" />
+                  <span>IA pronta · {pdfMeta.totalPages} págs</span>
+                </span>
+              ) : (
+                <span
+                  title="Este PDF parece conter apenas imagens escaneadas sem camada de texto selecionável"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20 text-[11px] font-medium"
+                >
+                  Sem texto (escaneado)
+                </span>
+              )
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleManualPdfIndex()}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-subtle hover:bg-sam-accent-soft hover:text-sam-accent border border-sam-border text-[11px] font-medium text-sam-ink-secondary transition-colors"
+                title="Extrai o texto página por página para a IA responder perguntas sobre este PDF"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>Indexar para IA</span>
+              </button>
+            )}
+            <a
+              href={safeMediaUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sam-accent hover:underline flex items-center gap-1 shrink-0"
+            >
+              <span>Abrir</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
+          </div>
         </div>
         <iframe
           src={safeMediaUrl}

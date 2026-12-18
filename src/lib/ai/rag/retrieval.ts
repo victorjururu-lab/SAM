@@ -73,6 +73,7 @@ export interface RetrievalOptions {
   /** Vetores reais das consultas */
   queryVectors?: number[][] | null;
   now?: Date;
+  maxPerPage?: number;
 }
 
 interface DocStats {
@@ -316,7 +317,8 @@ export function retrieveRelevant(opts: RetrievalOptions): RetrievalResult {
       return inter / union > 0.75;
     });
     if (tooSimilar) continue;
-    if (count >= 3 && !analysis.mentionedPageIds.includes(cand.d.page.id)) continue;
+    const perPageLimit = opts.maxPerPage ?? 3;
+    if (count >= perPageLimit && !analysis.mentionedPageIds.includes(cand.d.page.id)) continue;
     selected.push(cand);
     perPage.set(cand.d.page.id, count + 1);
   }
@@ -372,13 +374,19 @@ export function hitsToCitations(hits: RetrievalHit[], max = 6): SamAiCitationIte
   const seen = new Set<string>();
   const out: SamAiCitationItem[] = [];
   for (const h of hits) {
-    const key = `${h.page.id}::${h.chunk.blockId ?? "root"}`;
+    const isPdfChunk = h.chunk.id.startsWith("pdf_chunk_");
+    const key = isPdfChunk
+      ? `${h.page.id}::${h.chunk.headingBreadcrumb}`
+      : `${h.page.id}::${h.chunk.blockId ?? "root"}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({
       citationIndex: out.length + 1,
       pageId: h.page.id,
-      pageTitle: h.page.title || "Sem título",
+      pageTitle:
+        isPdfChunk && h.page.id === "__chat_attachment__"
+          ? h.chunk.headingBreadcrumb || "Documento PDF"
+          : h.page.title || "Sem título",
       blockId: h.chunk.blockId,
       headingBreadcrumb: h.chunk.headingBreadcrumb,
       quoteSnippet:

@@ -58,6 +58,10 @@ import {
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
 import { runClientPrecisionRetrievalAsync } from "@/lib/ai/rag/client-retrieval";
+import {
+  indexPdfFileForAi,
+  selectRelevantPdfChunksForQuestion,
+} from "@/lib/ai/rag/pdf-rag-indexer";
 import { tryClientInstantResponse } from "@/lib/ai/agent/client-instant-actions";
 import {
   BROWSER_LLM_TIERS,
@@ -65,7 +69,7 @@ import {
   useBrowserLlmState,
   type BrowserLlmTier,
 } from "@/lib/ai/browser-llm";
-import { cn, generateId } from "@/lib/utils/cn";
+import { cn, generateId, simpleHash } from "@/lib/utils/cn";
 import { samFetch } from "@/lib/firebase/client";
 import { useSamAuth } from "@/components/auth/sam-auth-gate";
 import { loadGuestAiPreferences } from "@/lib/storage/guest-storage";
@@ -174,6 +178,7 @@ export function AiAgentSidePanel({
     rejectAiToolProposal,
     setAiMessageFeedback,
     openPageInTab,
+    showToast,
   } = useWorkspaceStore();
 
   const [input, setInput] = useState("");
@@ -305,8 +310,79 @@ export function AiAgentSidePanel({
     if (!files) return;
     const added: SamAiAttachment[] = [];
     for (const file of Array.from(files).slice(0, 3)) {
-      if (file.size > 6 * 1024 * 1024) continue;
-      if (file.type.startsWith("image/") || file.type === "application/pdf") {
+      const isPdf =
+        file.type === "application/pdf" ||
+        file.name.toLowerCase().endsWith(".pdf");
+
+      if (isPdf) {
+        if (file.size > 50 * 1024 * 1024) {
+          showToast(`"${file.name}" passa de 50 MB.`);
+          continue;
+        }
+        try {
+          let lastToastAt = 0;
+          showToast(`Indexando PDF "${file.name}" para a IA...`);
+          const indexed = await indexPdfFileForAi({
+            file,
+            workspaceId: activeVaultId,
+            pageId: "__chat_attachment__",
+            blockId: `chat_pdf_${simpleHash(`${file.name}:${file.size}`)}`,
+            ancestryPath: "/",
+            fileName: file.name,
+            onProgress: (cur, total) => {
+              const nowMs = Date.now();
+              if (nowMs - lastToastAt > 1200 || cur === total) {
+                lastToastAt = nowMs;
+                showToast(`Lendo "${file.name}" (pág. ${cur}/${total})...`);
+              }
+            },
+          });
+
+          if (indexed.pagesWithText > 0) {
+            showToast(
+              `"${file.name}" pronto para a IA (${indexed.pagesWithText}/${indexed.totalPages} págs. indexadas)!`
+            );
+            added.push({
+              name: file.name,
+              mimeType: "application/pdf",
+              text: `[PDF "${file.name}" indexado com ${indexed.totalPages} páginas (${indexed.pagesWithText} com texto). Os trechos exatos mais relevantes são carregados automaticamente a cada pergunta.]`,
+            });
+          } else if (file.size <= 6 * 1024 * 1024) {
+            // PDF escaneado como imagem (sem camada de texto): envia base64 para IA multimodal na nuvem
+            const dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.readAsDataURL(file);
+            });
+            const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+            showToast(`"${file.name}" parece escaneado — será lido por visão na nuvem.`);
+            added.push({ name: file.name, mimeType: "application/pdf", dataBase64: base64 });
+          } else {
+            showToast(
+              `"${file.name}" parece conter apenas imagens escaneadas (sem texto selecionável) e passa de 6 MB.`
+            );
+          }
+        } catch {
+          if (file.size <= 6 * 1024 * 1024) {
+            const dataUrl = await new Promise<string>((resolve) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(String(reader.result ?? ""));
+              reader.readAsDataURL(file);
+            });
+            const base64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+            added.push({ name: file.name, mimeType: "application/pdf", dataBase64: base64 });
+          } else {
+            showToast(`Não consegui ler o PDF "${file.name}".`);
+          }
+        }
+        continue;
+      }
+
+      if (file.size > 6 * 1024 * 1024) {
+        showToast(`"${file.name}" passa do limite de 6 MB para anexo direto.`);
+        continue;
+      }
+      if (file.type.startsWith("image/")) {
         const dataUrl = await new Promise<string>((resolve) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result ?? ""));
@@ -417,14 +493,67 @@ export function AiAgentSidePanel({
         linkTargets: extractLinkTargets(b.html),
       }));
 
-      // Compacta trechos para o servidor (sem enviar os arrays numéricos de 128 floats)
-      const liteChunks = ragChunks.map(({ embedding: _emb, ...rest }) => rest);
-
       // Histórico recente desta conversa para perguntas de continuação ("e o dela?")
       const history = activeConv.messages.slice(-8).map((m) => ({
         role: m.role,
         content: m.content.slice(0, 700),
       }));
+
+      const effectiveQ =
+        trimmed || "Analise o conteúdo anexo e resuma os pontos principais.";
+
+      // Compacta trechos para o servidor + injeta os trechos mais relevantes dos PDFs indexados (página por página)
+      const baseChunks = ragChunks.map(({ embedding: _emb, ...rest }) => rest);
+      const pdfRetrieval = await selectRelevantPdfChunksForQuestion({
+        workspaceId: activeVaultId,
+        question: effectiveQ,
+        history,
+        pages,
+        scopeType,
+        scopePageId: effectiveScopePageId,
+        topK: 12,
+      });
+      const liteChunks = [...baseChunks, ...pdfRetrieval.chunks];
+
+      const pagesForPayload =
+        pdfRetrieval.chunks.some((c) => c.pageId === "__chat_attachment__") &&
+        !pages.some((p) => p.id === "__chat_attachment__")
+          ? [
+              ...pages,
+              {
+                id: "__chat_attachment__",
+                workspaceId: activeVaultId,
+                teamspaceId: null,
+                parentPageId: null,
+                parentDatabaseId: null,
+                parentItemPageId: null,
+                kind: "NOTE" as const,
+                ancestryPath: "/",
+                sortOrder: "zz",
+                title: "PDF Anexado no Chat",
+                visibility: "PRIVATE" as const,
+                ownerId: "system",
+                iconType: "LUCIDE" as const,
+                iconValue: "file",
+                coverType: "NONE" as const,
+                coverValue: null,
+                coverPositionY: 50,
+                fontFamily: "SANS" as const,
+                smallText: false,
+                fullWidth: false,
+                isLocked: false,
+                isFavorite: false,
+                isTemplate: false,
+                showBacklinks: false,
+                showTableOfContents: false,
+                isInTrash: false,
+                createdById: "system",
+                lastEditedById: "system",
+                createdAt: now,
+                updatedAt: now,
+              },
+            ]
+          : pages;
 
       const fullPayload: SamAiPayload = {
         vaultId: activeVaultId,
@@ -433,7 +562,7 @@ export function AiAgentSidePanel({
         scopeType,
         scopePageId: effectiveScopePageId,
         activePageId,
-        pages,
+        pages: pagesForPayload,
         blocks: liteBlocks,
         databases: activeDatabases.map((d) => ({
           id: d.id,
@@ -484,7 +613,7 @@ export function AiAgentSidePanel({
           id: generateId("msg"),
           role: "assistant",
           content:
-            "Para analisar fotos ou PDFs na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o assistente funciona 100% offline no aparelho com texto e anotações.",
+            "Para analisar fotos ou PDFs escaneados por visão na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o assistente lê PDFs com texto e todas as suas anotações 100% offline no aparelho.",
           groundedFound: false,
           confidence: "NONE",
           engineLabel: "Modo Convidado",
@@ -495,8 +624,6 @@ export function AiAgentSidePanel({
 
       // Em modo Offline/Local (sem anexos visuais), executa busca híbrida local + atalho instantâneo 0-GPU
       if (!useCloudLlm && !isVaultPrivate && !hasVisualAttachments) {
-        const effectiveQ =
-          trimmed || "Analise o conteúdo anexo e resuma os pontos principais.";
         const retrieval = await runClientPrecisionRetrievalAsync({
           question: effectiveQ,
           payload: fullPayload,

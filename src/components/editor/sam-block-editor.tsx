@@ -75,6 +75,7 @@ import {
   inferBlockTypeForFile,
   uploadSamFile,
 } from "@/lib/upload/upload-media";
+import { indexPdfFileForAi } from "@/lib/ai/rag/pdf-rag-indexer";
 import {
   buildWikiHyperlinkHtml,
   convertBracketLinksToHyperlinks,
@@ -213,6 +214,7 @@ export function SamBlockEditor({
   renderDatabaseEmbed,
 }: SamBlockEditorProps) {
   const {
+    activeVaultId,
     blocks,
     highlightedBlockId,
     selectedBlockIds,
@@ -352,6 +354,27 @@ export function SamBlockEditor({
       );
       cursorId = created.id;
       showToast(`"${uploaded.fileName}" inserido na nota!`);
+
+      if (blockType === "PDF_EMBED") {
+        void indexPdfFileForAi({
+          file,
+          workspaceId: activeVaultId,
+          pageId: page.id,
+          blockId: created.id,
+          ancestryPath: page.ancestryPath,
+          fileName: uploaded.fileName,
+        })
+          .then((doc) => {
+            if (doc.pagesWithText > 0) {
+              showToast(
+                `IA pronta para responder sobre "${doc.fileName}" (${doc.pagesWithText}/${doc.totalPages} págs.)!`
+              );
+            }
+          })
+          .catch(() => {
+            // Pode indexar manualmente depois pelo botão no bloco do PDF
+          });
+      }
     }
   };
 

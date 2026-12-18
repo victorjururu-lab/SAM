@@ -46,6 +46,7 @@ import type {
   SamPage,
 } from "@/types/workspace";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { indexPdfFileForAi } from "@/lib/ai/rag/pdf-rag-indexer";
 
 const CARD_COLOR_STYLES: Record<
   CanvasColorKey,
@@ -304,6 +305,7 @@ let canvasClipboardCache: {
 
 export function SamCanvasBoard({ page }: { page: SamPage }) {
   const {
+    activeVaultId,
     canvases,
     pages,
     blocks,
@@ -1480,7 +1482,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         showToast(uploaded.error);
         continue;
       }
-      addCanvasNode(page.id, {
+      const created = addCanvasNode(page.id, {
         type: cardType,
         x: Math.round(base.x + offset),
         y: Math.round(base.y + offset),
@@ -1488,6 +1490,24 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         url: uploaded.url,
         color: cardType === "PDF_CARD" ? "rose" : "emerald",
       });
+      if (isPdf) {
+        void indexPdfFileForAi({
+          file,
+          workspaceId: activeVaultId,
+          pageId: page.id,
+          blockId: created.id,
+          ancestryPath: page.ancestryPath,
+          fileName: uploaded.fileName,
+        })
+          .then((doc) => {
+            if (doc.pagesWithText > 0) {
+              showToast(
+                `IA pronta para responder sobre "${doc.fileName}" (${doc.pagesWithText}/${doc.totalPages} págs.)!`
+              );
+            }
+          })
+          .catch(() => {});
+      }
       offset += 24;
     }
   };
@@ -1505,7 +1525,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       return;
     }
     const center = getViewportCenterWorld();
-    addCanvasNode(page.id, {
+    const created = addCanvasNode(page.id, {
       type: cardType,
       x: center.x,
       y: center.y,
@@ -1513,6 +1533,28 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       url: uploaded.url,
       color: cardType === "PDF_CARD" ? "rose" : "emerald",
     });
+    if (
+      cardType === "PDF_CARD" ||
+      file.type === "application/pdf" ||
+      file.name.toLowerCase().endsWith(".pdf")
+    ) {
+      void indexPdfFileForAi({
+        file,
+        workspaceId: activeVaultId,
+        pageId: page.id,
+        blockId: created.id,
+        ancestryPath: page.ancestryPath,
+        fileName: uploaded.fileName,
+      })
+        .then((doc) => {
+          if (doc.pagesWithText > 0) {
+            showToast(
+              `IA pronta para responder sobre "${doc.fileName}" (${doc.pagesWithText}/${doc.totalPages} págs.)!`
+            );
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   // Colar imagem da área de transferência (Ctrl+V) direto no Quadro Canvas
