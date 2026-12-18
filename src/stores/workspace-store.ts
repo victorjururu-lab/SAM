@@ -3498,6 +3498,20 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const board = state.canvases?.[canvasPageId];
     if (!board) return;
     const idSet = new Set(nodeIds);
+    const removedPdfNodeIds = board.nodes
+      .filter((n) => idSet.has(n.id) && n.type === "PDF_CARD")
+      .map((n) => n.id);
+
+    if (removedPdfNodeIds.length > 0 && typeof window !== "undefined") {
+      const vaultId = state.activeVaultId;
+      void import("@/lib/ai/rag/pdf-rag-indexer")
+        .then(({ removePdfIndexForBlock }) => {
+          removedPdfNodeIds.forEach((id) => {
+            void removePdfIndexForBlock(vaultId, id);
+          });
+        })
+        .catch(() => {});
+    }
 
     set({
       canvases: {
@@ -3928,9 +3942,30 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     }
 
     const affectedPages = new Set<string>();
+    const removedPdfBlockIds: string[] = [];
     state.blocks.forEach((b) => {
-      if (toRemove.has(b.id)) affectedPages.add(b.pageId);
+      if (toRemove.has(b.id)) {
+        affectedPages.add(b.pageId);
+        if (
+          b.type === "PDF_EMBED" ||
+          b.props.mimeType === "application/pdf" ||
+          b.props.fileName?.toLowerCase().endsWith(".pdf")
+        ) {
+          removedPdfBlockIds.push(b.id);
+        }
+      }
     });
+
+    if (removedPdfBlockIds.length > 0 && typeof window !== "undefined") {
+      const vaultId = state.activeVaultId;
+      void import("@/lib/ai/rag/pdf-rag-indexer")
+        .then(({ removePdfIndexForBlock }) => {
+          removedPdfBlockIds.forEach((id) => {
+            void removePdfIndexForBlock(vaultId, id);
+          });
+        })
+        .catch(() => {});
+    }
 
     let remaining = state.blocks.filter((b) => !toRemove.has(b.id));
 

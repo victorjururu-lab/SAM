@@ -22,6 +22,7 @@ import { readZipEntries } from "@/lib/import-export/zip-backup";
 import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { buildWikiHyperlinkHtml } from "@/lib/utils/wiki-links";
 import { uploadSamFile } from "@/lib/upload/upload-media";
+import { saveLocalMediaBlob } from "@/lib/storage/local-media-store";
 import { indexPdfFileForAi } from "@/lib/ai/rag/pdf-rag-indexer";
 import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
 
@@ -838,6 +839,8 @@ export async function importObsidianOrNotionAsVault(params: {
   currentUserId: string;
   currentUserName?: string;
   currentUserEmail?: string;
+  /** Quando importando no cofre atual (MERGE_ACTIVE), usa o ID real do cofre para indexar PDFs corretamente */
+  targetWorkspaceId?: string;
   onProgress?: (label: string) => void;
 }): Promise<ExternalImportResult> {
   const { currentUserId, onProgress } = params;
@@ -859,7 +862,7 @@ export async function importObsidianOrNotionAsVault(params: {
   const detectedSource = detectSource(collected.files, params.source);
   const isNotion = detectedSource === "NOTION";
   const now = new Date().toISOString();
-  const workspaceId = generateId("vault");
+  const workspaceId = params.targetWorkspaceId || generateId("vault");
   const vaultName =
     collected.defaultVaultName ||
     (isNotion ? "Cofre do Notion" : "Cofre do Obsidian");
@@ -932,8 +935,25 @@ export async function importObsidianOrNotionAsVault(params: {
     try {
       const realFile = await vFile.getFile();
       const uploaded = await uploadSamFile(realFile);
-      if (!uploaded.ok) return null;
-      uploadedMediaUrlCache.set(cacheKey, uploaded.url);
+      let resolvedUrl: string | null = uploaded.ok ? uploaded.url : null;
+      let resolvedFileName = uploaded.ok ? uploaded.fileName : realFile.name;
+
+      // Se falhar na Nuvem do SAM (ex.: PDF > 15 MB ou cota cheia), salva localmente no IndexedDB para nunca perder o anexo!
+      if (!resolvedUrl) {
+        try {
+          const savedLocal = await saveLocalMediaBlob(
+            realFile,
+            realFile.name,
+            realFile.type || "application/octet-stream"
+          );
+          resolvedUrl = savedLocal.url;
+          resolvedFileName = realFile.name;
+        } catch {
+          return null;
+        }
+      }
+
+      uploadedMediaUrlCache.set(cacheKey, resolvedUrl);
       stats.mediaFiles++;
       if (
         realFile.type === "application/pdf" ||
@@ -944,10 +964,10 @@ export async function importObsidianOrNotionAsVault(params: {
           pageId: ctx.pageId,
           blockId: ctx.blockId,
           ancestryPath: ctx.ancestryPath,
-          fileName: uploaded.fileName,
+          fileName: resolvedFileName,
         });
       }
-      return uploaded.url;
+      return resolvedUrl;
     } catch {
       return null;
     }

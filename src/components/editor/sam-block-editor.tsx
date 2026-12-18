@@ -332,7 +332,16 @@ export function SamBlockEditor({
     let cursorId = afterBlockId ?? lastRootId;
     for (const file of files) {
       showToast(`Enviando "${file.name}"...`);
-      const uploaded = await uploadSamFile(file);
+      let lastPctToast = 0;
+      const uploaded = await uploadSamFile(file, {
+        onProgress: (pct) => {
+          const nowMs = Date.now();
+          if (pct < 100 && nowMs - lastPctToast > 900) {
+            lastPctToast = nowMs;
+            showToast(`Enviando "${file.name}" (${pct}%)...`);
+          }
+        },
+      });
       if (!uploaded.ok) {
         showToast(uploaded.error);
         continue;
@@ -697,7 +706,7 @@ export function SamBlockEditor({
           noteWidthClass,
           page.coverType === "IMAGE" &&
             page.coverSizeMode === "FULL" &&
-            "min-h-[calc(100dvh-12rem)]"
+            "min-h-[calc(100dvh-9rem)]"
         )}
       >
         {/* Ícone + Título da Nota + Alternância Escrita Fluida / Markdown (.md) */}

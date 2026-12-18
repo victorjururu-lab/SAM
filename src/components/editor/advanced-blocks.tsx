@@ -28,7 +28,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamBlock } from "@/types/workspace";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn, escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { cn, escapeHtml, sanitizeHrefUrl, sanitizeInlineHtml } from "@/lib/utils/cn";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import {
@@ -151,8 +151,8 @@ function SyncedEditableLine({
     <div
       contentEditable={!readOnly}
       suppressContentEditableWarning
-      onBlur={(e) => onChange(e.currentTarget.innerHTML)}
-      dangerouslySetInnerHTML={{ __html: html }}
+      onBlur={(e) => onChange(sanitizeInlineHtml(e.currentTarget.innerHTML))}
+      dangerouslySetInnerHTML={{ __html: sanitizeInlineHtml(html) }}
       className="px-2.5 py-1.5 rounded bg-sam-elevated/80 border border-sam-border/60 text-sm text-sam-ink-primary focus:outline-none focus:border-sam-ai"
     />
   );
@@ -721,7 +721,16 @@ export function MediaAndEmbedBlockRenderer({
     if (!file) return;
 
     showToast(`Enviando "${file.name}"...`);
-    const uploaded = await uploadSamFile(file);
+    let lastPctToast = 0;
+    const uploaded = await uploadSamFile(file, {
+      onProgress: (pct) => {
+        const nowMs = Date.now();
+        if (pct < 100 && nowMs - lastPctToast > 900) {
+          lastPctToast = nowMs;
+          showToast(`Enviando "${file.name}" (${pct}%)...`);
+        }
+      },
+    });
     if (!uploaded.ok) {
       showToast(uploaded.error);
       return;

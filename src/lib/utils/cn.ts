@@ -71,3 +71,17 @@ export function sanitizeHrefUrl(raw?: string | null): string {
   }
   return "#";
 }
+
+/**
+ * Remove scripts, iframes, manipuladores de evento (`on*=`) e URLs `javascript:`
+ * antes de injetar HTML editável (`dangerouslySetInnerHTML`), preservando negrito, itálico, código e links.
+ */
+export function sanitizeInlineHtml(raw?: string | null): string {
+  const input = String(raw ?? "");
+  if (!input) return "";
+  return input
+    .replace(/<(script|iframe|object|embed|style|svg|math|form|meta|link)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(script|iframe|object|embed|style|svg|math|form|meta|link)\b[^>]*\/?>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/\s+(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data:text\/html)[^"]*"|'\s*(?:javascript|vbscript|data:text\/html)[^']*')/gi, ' $1="#"');
+}

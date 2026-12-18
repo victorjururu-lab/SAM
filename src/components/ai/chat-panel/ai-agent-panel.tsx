@@ -1911,6 +1911,7 @@ export function AiAgentSidePanel({
                         <button
                           type="button"
                           onClick={() =>
+                            activeConv &&
                             setAiMessageFeedback(
                               activeConv.id,
                               msg.id,
@@ -1929,6 +1930,7 @@ export function AiAgentSidePanel({
                         <button
                           type="button"
                           onClick={() =>
+                            activeConv &&
                             setAiMessageFeedback(
                               activeConv.id,
                               msg.id,
@@ -2016,6 +2018,7 @@ export function AiAgentSidePanel({
                               <button
                                 type="button"
                                 onClick={() =>
+                                  activeConv &&
                                   confirmAiToolProposal(activeConv.id, msg.id, tp.id)
                                 }
                                 className="flex-1 py-2 md:py-1.5 px-3 rounded-xl md:rounded-lg bg-sam-accent text-white font-medium hover:bg-sam-accent-hover flex items-center justify-center gap-1.5"
@@ -2026,6 +2029,7 @@ export function AiAgentSidePanel({
                               <button
                                 type="button"
                                 onClick={() =>
+                                  activeConv &&
                                   rejectAiToolProposal(activeConv.id, msg.id, tp.id)
                                 }
                                 className="py-2 md:py-1.5 px-3 rounded-xl md:rounded-lg bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary"
@@ -2041,6 +2045,7 @@ export function AiAgentSidePanel({
                               <button
                                 type="button"
                                 onClick={() =>
+                                  activeConv &&
                                   undoAiToolProposal(activeConv.id, msg.id, tp.id)
                                 }
                                 className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded bg-white/70 dark:bg-black/25 hover:opacity-80 text-sam-ink-primary"

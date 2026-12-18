@@ -12,6 +12,8 @@ import {
   getLocalMediaRecord,
   isLocalMediaUrl,
 } from "@/lib/storage/local-media-store";
+import { getValidGoogleDriveToken } from "@/lib/storage/google-drive-storage";
+import { connectGoogleDriveWithPopup } from "@/lib/firebase/client";
 
 const PDF_IDB_NAME = "sam_pdf_rag_index_v1";
 const PDF_IDB_STORE = "docs";
@@ -633,7 +635,15 @@ export async function indexPdfFileForAi(params: {
   return indexExtractedPdfPagesForAi({ ...rest, totalPages, pages });
 }
 
-/** Carrega um PDF a partir de URL (`sam-local-media://`, Firebase Storage ou local) e o indexa para a IA */
+function extractGoogleDriveFileId(url: string): string | null {
+  const m1 = url.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/i);
+  if (m1?.[1]) return m1[1];
+  const m2 = url.match(/drive\.google\.com\/(?:open|uc)\?[^#]*\bid=([a-zA-Z0-9_-]+)/i);
+  if (m2?.[1]) return m2[1];
+  return null;
+}
+
+/** Carrega um PDF a partir de URL (`sam-local-media://`, Google Drive, Firebase Storage ou link direto) e o indexa para a IA */
 export async function indexPdfFromUrlForAi(params: {
   url: string;
   workspaceId: string;
@@ -646,17 +656,57 @@ export async function indexPdfFromUrlForAi(params: {
   const { url, ...rest } = params;
   let source: Blob | ArrayBuffer;
 
+  const driveId = extractGoogleDriveFileId(url);
   if (isLocalMediaUrl(url)) {
     const rec = await getLocalMediaRecord(url);
     if (!rec?.blob) {
       throw new Error("Arquivo PDF local não encontrado neste aparelho.");
     }
     source = rec.blob;
+  } else if (driveId) {
+    let token = getValidGoogleDriveToken();
+    if (!token) {
+      const reauth = await connectGoogleDriveWithPopup();
+      if (!reauth.ok || !reauth.accessToken) {
+        throw new Error(
+          "Conecte ou renove sua permissão do Google Drive em Cofres → Arquivos para indexar este PDF para a IA."
+        );
+      }
+      token = reauth.accessToken;
+    }
+
+    const fetchDrivePdf = (accessToken: string) =>
+      fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          driveId
+        )}?alt=media`,
+        { headers: { Authorization: `Bearer ${accessToken}` } }
+      );
+
+    let res = await fetchDrivePdf(token);
+    if (res.status === 401) {
+      const reauth = await connectGoogleDriveWithPopup();
+      if (reauth.ok && reauth.accessToken) {
+        res = await fetchDrivePdf(reauth.accessToken);
+      }
+    }
+    if (!res.ok) {
+      throw new Error(
+        `Não foi possível baixar o PDF do Google Drive (${res.status}). Verifique a conexão em Cofres → Arquivos.`
+      );
+    }
+    source = await res.blob();
   } else {
     const res = await fetch(url);
     if (!res.ok) {
       throw new Error(
         "Não foi possível baixar o PDF para leitura (verifique se o link permite acesso direto)."
+      );
+    }
+    const contentType = (res.headers.get("content-type") ?? "").toLowerCase();
+    if (contentType.includes("text/html")) {
+      throw new Error(
+        "Este link abriu uma página da web em vez do arquivo PDF direto."
       );
     }
     source = await res.blob();

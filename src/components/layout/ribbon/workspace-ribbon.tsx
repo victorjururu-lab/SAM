@@ -140,6 +140,8 @@ export function WorkspaceIconRibbon({
         currentUserId,
         currentUserName: user?.displayName ?? undefined,
         currentUserEmail: user?.email ?? undefined,
+        targetWorkspaceId:
+          importTargetMode === "MERGE_ACTIVE" ? activeVaultId : undefined,
         onProgress: (label) => setImportingStatus(label),
       });
 

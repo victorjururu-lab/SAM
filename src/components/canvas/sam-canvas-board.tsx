@@ -1477,7 +1477,16 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         ? "PDF_CARD"
         : "IMAGE_CARD";
       showToast(`Enviando "${file.name}"...`);
-      const uploaded = await uploadSamFile(file);
+      let lastPctToast = 0;
+      const uploaded = await uploadSamFile(file, {
+        onProgress: (pct) => {
+          const nowMs = Date.now();
+          if (pct < 100 && nowMs - lastPctToast > 900) {
+            lastPctToast = nowMs;
+            showToast(`Enviando "${file.name}" (${pct}%)...`);
+          }
+        },
+      });
       if (!uploaded.ok) {
         showToast(uploaded.error);
         continue;
@@ -1519,7 +1528,17 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    const uploaded = await uploadSamFile(file);
+    showToast(`Enviando "${file.name}"...`);
+    let lastPctToast = 0;
+    const uploaded = await uploadSamFile(file, {
+      onProgress: (pct) => {
+        const nowMs = Date.now();
+        if (pct < 100 && nowMs - lastPctToast > 900) {
+          lastPctToast = nowMs;
+          showToast(`Enviando "${file.name}" (${pct}%)...`);
+        }
+      },
+    });
     if (!uploaded.ok) {
       showToast(uploaded.error);
       return;

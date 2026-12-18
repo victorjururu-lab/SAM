@@ -34,7 +34,8 @@ export type SamUploadResult =
   | { ok: false; error: string; quotaExceeded?: boolean };
 
 async function uploadToGoogleDriveWithReauth(
-  file: File
+  file: File,
+  onProgress?: (percent: number) => void
 ): Promise<SamUploadResult> {
   let token = getValidGoogleDriveToken();
   if (!token) {
@@ -51,7 +52,7 @@ async function uploadToGoogleDriveWithReauth(
   }
 
   try {
-    const uploaded = await uploadFileToGoogleDrive(file, token);
+    const uploaded = await uploadFileToGoogleDrive(file, token, onProgress);
     return {
       ok: true,
       url: uploaded.url,
@@ -66,7 +67,11 @@ async function uploadToGoogleDriveWithReauth(
       const reauth = await connectGoogleDriveWithPopup();
       if (reauth.ok && reauth.accessToken) {
         try {
-          const retried = await uploadFileToGoogleDrive(file, reauth.accessToken);
+          const retried = await uploadFileToGoogleDrive(
+            file,
+            reauth.accessToken,
+            onProgress
+          );
           return {
             ok: true,
             url: retried.url,
@@ -128,7 +133,10 @@ async function uploadToFirebaseCloud(file: File): Promise<SamUploadResult> {
   }
 }
 
-export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
+export async function uploadSamFile(
+  rawFile: File,
+  opts?: { onProgress?: (percent: number) => void }
+): Promise<SamUploadResult> {
   // 1. Compressão automática inteligente de fotos (ex: 5 MB -> ~200 KB)
   const file = getCompressImagesEnabled()
     ? await compressImageInBrowser(rawFile)
@@ -144,7 +152,7 @@ export async function uploadSamFile(rawFile: File): Promise<SamUploadResult> {
     (preferredMode === "AUTO" && Boolean(validDriveToken));
 
   if (shouldUseDrive) {
-    return uploadToGoogleDriveWithReauth(file);
+    return uploadToGoogleDriveWithReauth(file, opts?.onProgress);
   }
 
   // 3. Convidados (sem Google Drive) OU quem escolheu "Somente neste aparelho":
