@@ -13,6 +13,7 @@ import {
   HardDrive,
   LayoutGrid,
   LayoutTemplate,
+  Loader2,
   Moon,
   Network,
   Paintbrush,
@@ -44,6 +45,10 @@ import {
   buildVaultBackupZip,
   parseVaultBackupFile,
 } from "@/lib/import-export/zip-backup";
+import {
+  importObsidianOrNotionAsVault,
+  type ExternalImportSource,
+} from "@/lib/import-export/external-importers";
 import { parseMarkdownToBlocks } from "@/lib/import-export/converters";
 import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { SamStorageSettingsPanel } from "@/components/storage/sam-storage-settings-panel";
@@ -90,6 +95,10 @@ export function WorkspaceIconRibbon({
 
   const backupRestoreInputRef = useRef<HTMLInputElement>(null);
   const batchImportInputRef = useRef<HTMLInputElement>(null);
+  const obsidianZipInputRef = useRef<HTMLInputElement>(null);
+  const obsidianFolderInputRef = useRef<HTMLInputElement>(null);
+  const notionZipInputRef = useRef<HTMLInputElement>(null);
+  const notionFolderInputRef = useRef<HTMLInputElement>(null);
 
   const {
     config: appearance,
@@ -99,7 +108,13 @@ export function WorkspaceIconRibbon({
   const isDark = appearance.isDark;
   const isHoriz = orientation === "horizontal";
 
-  const [tabMode, setTabMode] = useState<"LIST" | "NEW" | "OPEN_FOLDER" | "STORAGE">("LIST");
+  const [tabMode, setTabMode] = useState<
+    "LIST" | "IMPORT" | "NEW" | "OPEN_FOLDER" | "STORAGE"
+  >("LIST");
+  const [importTargetMode, setImportTargetMode] = useState<
+    "NEW_VAULT" | "MERGE_ACTIVE"
+  >("NEW_VAULT");
+  const [importingStatus, setImportingStatus] = useState<string | null>(null);
   const [newVaultName, setNewVaultName] = useState("");
   const [newVaultIcon, setNewVaultIcon] = useState("book");
   const [externalFolderPath, setExternalFolderPath] = useState("X:\\sam\\Cofres");
@@ -109,7 +124,53 @@ export function WorkspaceIconRibbon({
 
   const currentVault = vaultsMeta.find((v) => v.id === activeVaultId);
   const { canInstall, installApp } = usePwaInstall();
-  const { cloudEnabled } = useSamAuth();
+  const { cloudEnabled, user } = useSamAuth();
+
+  const runExternalImport = async (opts: {
+    source: ExternalImportSource;
+    zipFile?: File;
+    folderFiles?: File[];
+  }) => {
+    setImportingStatus("Preparando importação...");
+    try {
+      const res = await importObsidianOrNotionAsVault({
+        source: opts.source,
+        zipFile: opts.zipFile,
+        folderFiles: opts.folderFiles,
+        currentUserId,
+        currentUserName: user?.displayName ?? undefined,
+        currentUserEmail: user?.email ?? undefined,
+        onProgress: (label) => setImportingStatus(label),
+      });
+
+      restoreVaultFromBackup({
+        snapshot: res.snapshot,
+        vaultName: res.vaultName,
+        mode: importTargetMode,
+      });
+
+      const parts: string[] = [];
+      if (res.stats.notes > 0) parts.push(`${res.stats.notes} nota(s)`);
+      if (res.stats.folders > 0) parts.push(`${res.stats.folders} pasta(s)`);
+      if (res.stats.canvases > 0) parts.push(`${res.stats.canvases} Canvas`);
+      if (res.stats.databases > 0) parts.push(`${res.stats.databases} coleção(ões)`);
+      if (res.stats.mediaFiles > 0) parts.push(`${res.stats.mediaFiles} mídia(s)`);
+
+      const originLabel = res.stats.sourceDetected === "NOTION" ? "Notion" : "Obsidian";
+      showToast(
+        `Importado do ${originLabel}: ${parts.join(", ") || "cofre pronto"}!`
+      );
+      setVaultSwitcherOpen(false);
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? err.message
+          : "Não foi possível importar os arquivos selecionados."
+      );
+    } finally {
+      setImportingStatus(null);
+    }
+  };
 
   useEffect(() => {
     if (!isVaultSwitcherOpen) return;
@@ -296,39 +357,52 @@ export function WorkspaceIconRibbon({
             </div>
 
             {/* Abas do Gerenciador de Cofres */}
-            <div className="px-4 pt-3 flex items-center gap-1 border-b border-sam-border">
+            <div className="px-4 pt-3 flex items-center gap-1 border-b border-sam-border overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setTabMode("LIST")}
                 className={cn(
-                  "px-3 py-1.5 border-b-2 font-medium transition-colors",
+                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors whitespace-nowrap",
                   tabMode === "LIST"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
                 )}
               >
-                Meus Cofres
+                Cofres
+              </button>
+              <button
+                type="button"
+                onClick={() => setTabMode("IMPORT")}
+                className={cn(
+                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
+                  tabMode === "IMPORT"
+                    ? "border-sam-accent text-sam-accent"
+                    : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
+                )}
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                Obsidian / Notion
               </button>
               {!cloudEnabled && (
                 <button
                   type="button"
                   onClick={() => setTabMode("OPEN_FOLDER")}
                   className={cn(
-                    "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1.5",
+                    "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
                     tabMode === "OPEN_FOLDER"
                       ? "border-sam-accent text-sam-accent"
                       : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
                   )}
                 >
                   <FolderOpen className="w-3.5 h-3.5" />
-                  Abrir Pasta .md do Computador
+                  Pasta Local
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setTabMode("STORAGE")}
                 className={cn(
-                  "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1",
+                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
                   tabMode === "STORAGE"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
@@ -341,7 +415,7 @@ export function WorkspaceIconRibbon({
                 type="button"
                 onClick={() => setTabMode("NEW")}
                 className={cn(
-                  "px-3 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1",
+                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
                   tabMode === "NEW"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
@@ -354,6 +428,200 @@ export function WorkspaceIconRibbon({
 
             <div className="p-4 max-h-[75vh] overflow-y-auto">
               {tabMode === "STORAGE" && <SamStorageSettingsPanel />}
+
+              {tabMode === "IMPORT" && (
+                <div className="space-y-3">
+                  <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+                    Traga suas notas do <strong>Obsidian</strong> ou do{" "}
+                    <strong>Notion</strong> mantendo pastas, títulos, tags, links{" "}
+                    <code>[[ ]]</code>, quadros Canvas, coleções e imagens/PDFs.
+                  </p>
+
+                  {/* Destino da importação */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={Boolean(importingStatus)}
+                      onClick={() => setImportTargetMode("NEW_VAULT")}
+                      className={cn(
+                        "p-2 rounded-sam-md border text-left transition-colors",
+                        importTargetMode === "NEW_VAULT"
+                          ? "border-sam-accent bg-sam-accent-soft/50 text-sam-ink-primary"
+                          : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:bg-sam-subtle"
+                      )}
+                    >
+                      <div className="font-semibold text-[11px]">Criar novo cofre</div>
+                      <div className="text-[10px] text-sam-ink-muted">
+                        Recomendado · isolado
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(importingStatus)}
+                      onClick={() => setImportTargetMode("MERGE_ACTIVE")}
+                      className={cn(
+                        "p-2 rounded-sam-md border text-left transition-colors",
+                        importTargetMode === "MERGE_ACTIVE"
+                          ? "border-sam-accent bg-sam-accent-soft/50 text-sam-ink-primary"
+                          : "border-sam-border bg-sam-surface text-sam-ink-secondary hover:bg-sam-subtle"
+                      )}
+                    >
+                      <div className="font-semibold text-[11px]">No cofre atual</div>
+                      <div className="text-[10px] text-sam-ink-muted">
+                        Cria uma pasta dentro
+                      </div>
+                    </button>
+                  </div>
+
+                  {importingStatus && (
+                    <div className="p-2.5 rounded-sam-md bg-sam-accent-soft/60 border border-sam-accent/30 text-sam-accent flex items-center gap-2 text-[11px] font-medium">
+                      <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      <span>{importingStatus}</span>
+                    </div>
+                  )}
+
+                  {/* Card OBSIDIAN */}
+                  <div className="p-3 rounded-sam-lg bg-sam-surface border border-sam-border space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-sam-ink-primary text-xs">
+                        Obsidian
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted">
+                        .md · .canvas · anexos
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-sam-ink-muted leading-snug">
+                      Selecione a pasta inteira do seu cofre do Obsidian ou um arquivo{" "}
+                      <code>.zip</code> compactado dele. Preserva hierarquia de pastas,
+                      callouts, tags, links <code>[[ ]]</code> e quadros Canvas.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(importingStatus)}
+                        onClick={() => obsidianFolderInputRef.current?.click()}
+                        className="py-2 px-2.5 rounded-sam-md bg-sam-accent text-sam-accent-fg hover:bg-sam-accent-hover font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5" />
+                        <span>Pasta do Cofre</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(importingStatus)}
+                        onClick={() => obsidianZipInputRef.current?.click()}
+                        className="py-2 px-2.5 rounded-sam-md bg-sam-elevated border border-sam-border hover:border-sam-accent text-sam-ink-primary font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <Archive className="w-3.5 h-3.5 text-sam-accent" />
+                        <span>Arquivo .zip</span>
+                      </button>
+                    </div>
+                    <input
+                      ref={obsidianFolderInputRef}
+                      type="file"
+                      multiple
+                      webkitdirectory=""
+                      className="hidden"
+                      onChange={(e) => {
+                        const list = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (list.length > 0) {
+                          void runExternalImport({
+                            source: "OBSIDIAN",
+                            folderFiles: list,
+                          });
+                        }
+                      }}
+                    />
+                    <input
+                      ref={obsidianZipInputRef}
+                      type="file"
+                      accept=".zip"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) {
+                          void runExternalImport({
+                            source: "OBSIDIAN",
+                            zipFile: f,
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+
+                  {/* Card NOTION */}
+                  <div className="p-3 rounded-sam-lg bg-sam-surface border border-sam-border space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-sam-ink-primary text-xs">
+                        Notion
+                      </span>
+                      <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-muted">
+                        Markdown &amp; CSV (.zip)
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-sam-ink-muted leading-snug">
+                      No Notion, vá em <strong>Settings → Export → Markdown &amp; CSV</strong>{" "}
+                      e envie o <code>.zip</code> baixado aqui (funciona até com{" "}
+                      <code>.zip</code> dentro de <code>.zip</code>). Remove os códigos dos
+                      nomes e converte tabelas <code>.csv</code> em Coleções.
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(importingStatus)}
+                        onClick={() => notionZipInputRef.current?.click()}
+                        className="py-2 px-2.5 rounded-sam-md bg-sam-accent text-sam-accent-fg hover:bg-sam-accent-hover font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <Archive className="w-3.5 h-3.5" />
+                        <span>Export .zip</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(importingStatus)}
+                        onClick={() => notionFolderInputRef.current?.click()}
+                        className="py-2 px-2.5 rounded-sam-md bg-sam-elevated border border-sam-border hover:border-sam-accent text-sam-ink-primary font-medium flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+                      >
+                        <FolderOpen className="w-3.5 h-3.5 text-sam-accent" />
+                        <span>Pasta extraída</span>
+                      </button>
+                    </div>
+                    <input
+                      ref={notionZipInputRef}
+                      type="file"
+                      accept=".zip"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) {
+                          void runExternalImport({
+                            source: "NOTION",
+                            zipFile: f,
+                          });
+                        }
+                      }}
+                    />
+                    <input
+                      ref={notionFolderInputRef}
+                      type="file"
+                      multiple
+                      webkitdirectory=""
+                      className="hidden"
+                      onChange={(e) => {
+                        const list = Array.from(e.target.files ?? []);
+                        e.target.value = "";
+                        if (list.length > 0) {
+                          void runExternalImport({
+                            source: "NOTION",
+                            folderFiles: list,
+                          });
+                        }
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {tabMode === "LIST" && (
                 <div className="space-y-2">
@@ -519,12 +787,18 @@ export function WorkspaceIconRibbon({
                               mode: "NEW_VAULT",
                             });
                             setVaultSwitcherOpen(false);
-                          } catch (err) {
-                            showToast(
-                              err instanceof Error
-                                ? err.message
-                                : "Não foi possível ler o backup."
-                            );
+                          } catch {
+                            // Se o .zip não for backup nativo do SAM, tenta importar automaticamente como cofre Obsidian / Notion!
+                            if (file.name.toLowerCase().endsWith(".zip")) {
+                              await runExternalImport({
+                                source: "AUTO",
+                                zipFile: file,
+                              });
+                            } else {
+                              showToast(
+                                "Não foi possível ler este backup. Use um .zip do SAM, Obsidian ou Notion."
+                              );
+                            }
                           }
                         }}
                       />

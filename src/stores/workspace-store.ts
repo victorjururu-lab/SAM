@@ -247,7 +247,7 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   restoreVaultFromBackup: (params: {
     snapshot: SamWorkspaceSnapshot;
     vaultName?: string;
-    mode: "NEW_VAULT" | "REPLACE_ACTIVE";
+    mode: "NEW_VAULT" | "REPLACE_ACTIVE" | "MERGE_ACTIVE";
   }) => void;
   replacePageBlocksWithParsed: (pageId: string, newBlocks: SamBlock[]) => void;
 
@@ -3145,6 +3145,106 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   restoreVaultFromBackup: ({ snapshot, vaultName, mode }) => {
     const state = get();
     const now = new Date().toISOString();
+
+    if (mode === "MERGE_ACTIVE") {
+      const targetVaultId = state.activeVaultId;
+      const rootFolderId = generateId("folder");
+      const rootTitle = vaultName || snapshot.workspace?.name || "Importado";
+      const rootFolder: SamPage = {
+        id: rootFolderId,
+        workspaceId: targetVaultId,
+        kind: "FOLDER",
+        teamspaceId: null,
+        parentPageId: null,
+        parentDatabaseId: null,
+        parentItemPageId: null,
+        ancestryPath: "/",
+        sortOrder: `z${Date.now().toString(36)}`,
+        title: rootTitle,
+        visibility: "WORKSPACE",
+        iconType: "LUCIDE",
+        iconValue: "folder",
+        coverType: "NONE",
+        coverValue: null,
+        coverPositionY: 50,
+        fontFamily: "SANS",
+        smallText: false,
+        fullWidth: false,
+        isLocked: false,
+        showBacklinks: false,
+        showTableOfContents: false,
+        isFavorite: false,
+        isTemplate: false,
+        isInTrash: false,
+        ownerId: state.currentUserId,
+        createdById: state.currentUserId,
+        lastEditedById: state.currentUserId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const mergedPages: SamPage[] = [
+        ...state.pages,
+        rootFolder,
+        ...(snapshot.pages ?? []).map((p) => ({
+          ...p,
+          workspaceId: targetVaultId,
+          parentPageId: p.parentPageId ?? rootFolderId,
+          ancestryPath:
+            p.ancestryPath === "/"
+              ? `/${rootFolderId}/`
+              : `/${rootFolderId}${p.ancestryPath}`,
+        })),
+      ];
+      const mergedBlocks = [...state.blocks, ...(snapshot.blocks ?? [])];
+      const mergedDbs = [
+        ...state.databases,
+        ...(snapshot.databases ?? []).map((d) => ({
+          ...d,
+          workspaceId: targetVaultId,
+        })),
+      ];
+      const mergedProps = [...state.properties, ...(snapshot.properties ?? [])];
+      const mergedViews = [...state.views, ...(snapshot.views ?? [])];
+      const mergedCells = { ...state.cellValues, ...(snapshot.cellValues ?? {}) };
+      const mergedCanvases = {
+        ...(state.canvases ?? {}),
+        ...(snapshot.canvases ?? {}),
+      };
+      const mergedRag = [
+        ...state.ragChunks,
+        ...(snapshot.ragChunks ?? []).map((c) => ({
+          ...c,
+          workspaceId: targetVaultId,
+          ancestryPath:
+            c.ancestryPath === "/"
+              ? `/${rootFolderId}/`
+              : `/${rootFolderId}${c.ancestryPath}`,
+        })),
+      ];
+
+      set({
+        pages: mergedPages,
+        blocks: mergedBlocks,
+        databases: mergedDbs,
+        properties: mergedProps,
+        views: mergedViews,
+        cellValues: mergedCells,
+        canvases: mergedCanvases,
+        ragChunks: mergedRag,
+      });
+
+      const firstImported = (snapshot.pages ?? []).find(
+        (p) => !p.isInTrash && p.kind !== "FOLDER" && !p.parentDatabaseId
+      );
+      if (firstImported) {
+        get().openPageInTab(firstImported.id, { inNewTab: false });
+      }
+      get().persistToServer();
+      get().showToast(`Importado para a pasta "${rootTitle}" no cofre atual!`);
+      return;
+    }
+
     if (mode === "REPLACE_ACTIVE") {
       const targetId = state.activeVaultId;
       const normalized: SamWorkspaceSnapshot = {
@@ -3154,6 +3254,9 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           id: targetId,
           name: vaultName || snapshot.workspace?.name || state.workspace.name,
         },
+        pages: (snapshot.pages ?? []).map((p) => ({ ...p, workspaceId: targetId })),
+        databases: (snapshot.databases ?? []).map((d) => ({ ...d, workspaceId: targetId })),
+        ragChunks: (snapshot.ragChunks ?? []).map((c) => ({ ...c, workspaceId: targetId })),
       };
       const nextSnapshots = {
         ...state.vaultSnapshots,
@@ -3170,7 +3273,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       return;
     }
 
-    const newVaultId = generateId("vault");
+    const incomingId = snapshot.workspace?.id;
+    const newVaultId =
+      incomingId && !state.vaultSnapshots[incomingId] && incomingId !== state.activeVaultId
+        ? incomingId
+        : generateId("vault");
     const finalName = vaultName || `${snapshot.workspace?.name || "Cofre"} (Backup)`;
     const normalized: SamWorkspaceSnapshot = {
       ...snapshot,
@@ -3183,6 +3290,9 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-|-$/g, "") || newVaultId,
       },
+      pages: (snapshot.pages ?? []).map((p) => ({ ...p, workspaceId: newVaultId })),
+      databases: (snapshot.databases ?? []).map((d) => ({ ...d, workspaceId: newVaultId })),
+      ragChunks: (snapshot.ragChunks ?? []).map((c) => ({ ...c, workspaceId: newVaultId })),
     };
     const meta: SamVaultMeta = {
       id: newVaultId,
