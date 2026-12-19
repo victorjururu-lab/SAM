@@ -932,17 +932,52 @@ export async function selectRelevantPdfChunksForQuestion(params: {
   }
 
   const topK = params.topK ?? 10;
-  const res = retrieveRelevant({
-    query: params.question,
-    extraQueries: extraQueries.length > 0 ? extraQueries : undefined,
-    chunks: allPdfChunks,
-    pages: pagesForRetrieval,
-    scopeType: params.scopeType ?? "WORKSPACE",
-    scopePageId: params.scopePageId ?? null,
-    topK: Math.max(topK, 12),
-    candidatePool: 180,
-    maxPerPage: Math.max(8, topK),
-  });
+  const scopedChunks = allPdfChunks.filter(
+    (c) => c.pageId !== "__chat_attachment__"
+  );
+  const chatAttachmentChunks = allPdfChunks.filter(
+    (c) => c.pageId === "__chat_attachment__"
+  );
+
+  const scopedRes =
+    scopedChunks.length > 0
+      ? retrieveRelevant({
+          query: params.question,
+          extraQueries: extraQueries.length > 0 ? extraQueries : undefined,
+          chunks: scopedChunks,
+          pages: pagesForRetrieval,
+          scopeType: params.scopeType ?? "WORKSPACE",
+          scopePageId: params.scopePageId ?? null,
+          topK: Math.max(topK, 12),
+          candidatePool: 180,
+          maxPerPage: Math.max(8, topK),
+        })
+      : null;
+
+  // PDFs anexados diretamente no chat SEMPRE ficam visíveis mesmo com escopo "Só esta nota"
+  const chatRes =
+    chatAttachmentChunks.length > 0
+      ? retrieveRelevant({
+          query: params.question,
+          extraQueries: extraQueries.length > 0 ? extraQueries : undefined,
+          chunks: chatAttachmentChunks,
+          pages: pagesForRetrieval,
+          scopeType: "WORKSPACE",
+          scopePageId: null,
+          topK: Math.max(topK, 12),
+          candidatePool: 180,
+          maxPerPage: Math.max(8, topK),
+        })
+      : null;
+
+  const combinedHits = [
+    ...(scopedRes?.hits ?? []),
+    ...(chatRes?.hits ?? []),
+  ].sort((a, b) => b.score - a.score);
+
+  const res = {
+    hits: combinedHits.slice(0, Math.max(topK, 12)),
+  };
 
   // Se Busca Semântica Offline (E5 multilíngue PT ↔ EN) estiver ativa, funde com RRF!
   let orderedChunks: RagChunkLite[] = res.hits

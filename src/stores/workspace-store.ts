@@ -439,13 +439,15 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   ) => void;
   appendAiChatMessage: (
     conversationId: string,
-    message: SamAiChatMessage
+    message: SamAiChatMessage,
+    targetVaultId?: string
   ) => void;
   updateAiChatMessage: (
     conversationId: string,
     messageId: string,
     patch: Partial<SamAiChatMessage>,
-    persist?: boolean
+    persist?: boolean,
+    targetVaultId?: string
   ) => void;
   confirmAiToolProposal: (
     conversationId: string,
@@ -5262,12 +5264,29 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            vaultId: state.activeVaultId,
             mode,
             customPrompt,
             pageTitle: itemPage.title,
             pageContent: itemBlocksText,
           }),
         });
+        if (res.status === 403) {
+          const errData = (await res.json().catch(() => ({}))) as {
+            error?: string;
+            privacyBlocked?: boolean;
+          };
+          if (errData.privacyBlocked) {
+            get().updateCellValue(itemPage.id, propertyId, {
+              aiStatus: "IDLE",
+            });
+            get().showToast(
+              errData.error ||
+                "Este cofre está marcado como Privado nas configurações da IA."
+            );
+            return;
+          }
+        }
         if (res.ok) {
           const data = (await res.json()) as { result: string };
           get().updateCellValue(itemPage.id, propertyId, {
@@ -5386,9 +5405,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     get().persistToServer();
   },
 
-  appendAiChatMessage: (conversationId, message) => {
-    set((s) => ({
-      aiConversations: s.aiConversations.map((c) => {
+  appendAiChatMessage: (conversationId, message, targetVaultId) => {
+    const nowIso = new Date().toISOString();
+    const mapConvs = (convs: SamAiConversationSession[]) =>
+      convs.map((c) => {
         if (c.id !== conversationId) return c;
         const shouldRename =
           c.messages.filter((m) => m.role === "user").length === 0 &&
@@ -5396,28 +5416,71 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         return {
           ...c,
           title: shouldRename ? message.content.slice(0, 42) : c.title,
-          updatedAt: new Date().toISOString(),
+          updatedAt: nowIso,
           messages: [...c.messages, message],
         };
-      }),
-    }));
+      });
+
+    set((s) => {
+      if (targetVaultId && targetVaultId !== s.activeVaultId) {
+        const snap = s.vaultSnapshots[targetVaultId];
+        if (!snap) return {};
+        return {
+          vaultSnapshots: {
+            ...s.vaultSnapshots,
+            [targetVaultId]: {
+              ...snap,
+              aiConversations: mapConvs(snap.aiConversations ?? []),
+            },
+          },
+        };
+      }
+      return {
+        aiConversations: mapConvs(s.aiConversations),
+      };
+    });
     get().persistToServer();
   },
 
-  updateAiChatMessage: (conversationId, messageId, patch, persist = false) => {
-    rawSet((s) => ({
-      aiConversations: s.aiConversations.map((c) =>
+  updateAiChatMessage: (
+    conversationId,
+    messageId,
+    patch,
+    persist = false,
+    targetVaultId
+  ) => {
+    const nowIso = new Date().toISOString();
+    const mapConvs = (convs: SamAiConversationSession[]) =>
+      convs.map((c) =>
         c.id === conversationId
           ? {
               ...c,
-              updatedAt: new Date().toISOString(),
+              updatedAt: nowIso,
               messages: c.messages.map((m) =>
                 m.id === messageId ? { ...m, ...patch } : m
               ),
             }
           : c
-      ),
-    }));
+      );
+
+    rawSet((s) => {
+      if (targetVaultId && targetVaultId !== s.activeVaultId) {
+        const snap = s.vaultSnapshots[targetVaultId];
+        if (!snap) return {};
+        return {
+          vaultSnapshots: {
+            ...s.vaultSnapshots,
+            [targetVaultId]: {
+              ...snap,
+              aiConversations: mapConvs(snap.aiConversations ?? []),
+            },
+          },
+        };
+      }
+      return {
+        aiConversations: mapConvs(s.aiConversations),
+      };
+    });
     if (persist) {
       get().persistToServer();
     }

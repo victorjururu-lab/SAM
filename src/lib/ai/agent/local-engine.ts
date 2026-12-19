@@ -81,7 +81,7 @@ export const SAM_APP_HELP_TOPICS: Array<{ keywords: string[]; answer: string }> 
   {
     keywords: ["chave", "api", "gemini", "openai", "chatgpt", "claude", "ollama", "configurar ia", "conectar ia"],
     answer:
-      "Para deixar o Assistente ainda mais inteligente com **Gemini, ChatGPT, Claude ou Ollama (local no seu PC)**:\n\n1. Clique no ícone de **engrenagem (⚙️)** no topo deste painel do Assistente.\n2. Escolha o provedor desejado e cole sua chave (ou escolha **Ollama Local** para rodar 100% sem internet).\n3. Clique em **Salvar** — pronto! Suas notas continuam salvas só no seu computador (Disco X:).",
+      "Para deixar o Assistente ainda mais inteligente com **Gemini, ChatGPT, Claude ou Ollama (local no seu PC)**:\n\n1. Clique no ícone de **engrenagem (⚙️)** no topo deste painel do Assistente.\n2. Escolha o provedor desejado e cole sua chave (ou escolha **Ollama Local** para rodar 100% sem internet).\n3. Clique em **Salvar** — pronto! Se você quiser privacidade máxima, também pode marcar qualquer cofre como **Privado** nas configurações ou usar a IA Local no navegador.",
   },
 ];
 
@@ -196,7 +196,7 @@ export function runLocalAssistantEngine(params: {
 
   // ------------------------------------------------------------------ 3. AJUDA DE USO DO APP
   const asksHelp =
-    /(como (eu )?(uso|usar|crio|criar|faco|fazer|abro|abrir|movo|mover|arrasto|conecto|conectar|configuro|funciona)|o que (e|sao)|onde fica|ajuda com)/i.test(
+    /(como (eu )?(uso|usar|crio|criar|faco|fazer|abro|abrir|movo|mover|arrasto|arrastar|conecto|conectar|configuro|configurar|organizo|organizar|divido|dividir|separo|separar|funciona)|o que (e|sao)|onde fica|ajuda com)/i.test(
       qNorm
     );
   if (asksHelp) {

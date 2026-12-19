@@ -72,8 +72,31 @@ function buildCacheKey(question: string, payload: SamAiPayload, provider: string
     .map((p) => `${p.id}:${p.updatedAt}`)
     .sort()
     .join("|");
+  const canvasStamp = simpleHash(
+    Object.entries(payload.canvases ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(
+        ([cid, board]) =>
+          `${cid}:${(board?.nodes ?? [])
+            .map((n) => `${n.id}=${n.title ?? ""}|${n.text ?? ""}|${n.linkedPageId ?? ""}`)
+            .join(",")}:${(board?.edges ?? [])
+            .map((e) => `${e.fromNodeId}>${e.toNodeId}=${e.label ?? ""}`)
+            .join(",")}`
+      )
+      .join(";")
+  );
+  const cellsStamp = simpleHash(
+    Object.entries(payload.cellValues ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([pid, row]) => `${pid}:${JSON.stringify(row ?? {})}`)
+      .join(";")
+  );
+  const remStamp = (payload.reminders ?? [])
+    .map((r) => `${r.id}:${r.label}:${r.remindAt}:${r.triggered ? 1 : 0}`)
+    .sort()
+    .join("|");
   return simpleHash(
-    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}`
+    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}:${canvasStamp}:${cellsStamp}:${simpleHash(remStamp)}`
   );
 }
 
@@ -308,6 +331,8 @@ ${notesContext}`;
               });
             } else if (att.text) {
               extraAttachmentText += `\n\n[Conteúdo de "${att.name}"]:\n${att.text.slice(0, 12000)}`;
+            } else if (att.dataBase64) {
+              extraAttachmentText += `\n\n[Aviso: o arquivo visual "${att.name}" foi anexado, mas este provedor de IA aceita apenas texto e não recebeu a imagem. Avise o usuário de forma gentil que ele pode ativar o OCR offline ou usar o modo Automático/Gemini para ler imagens.]`;
             }
           }
           const textBody = `${effectiveQuestion}${extraAttachmentText}`;
@@ -348,7 +373,7 @@ ${notesContext}`;
             cand.provider === "openai" ||
             cand.provider === "anthropic";
           const useTools = cand.allowMultiStepTools || wantsWorkspaceTools;
-          const stepLimit = isGemini3 ? 1 : cand.allowMultiStepTools ? 6 : 2;
+          const stepLimit = isGemini3 ? 1 : cand.allowMultiStepTools ? 6 : 4;
           const systemPrompt = buildSystemPromptForCandidate(
             cand.maxContextChars,
             cand.maxPerPageChars
@@ -415,8 +440,39 @@ ${notesContext}`;
               }
             }
 
+            // Se o modelo chamou ferramentas de leitura (ex.: listAllTasks/analyzeVaultHealth) mas parou sem texto final
+            // (comum no Gemini 3 com stepLimit=1 ou ao atingir limite de passos), faz uma síntese direta sem tools!
+            let synthesizedText = result.text?.trim() || "";
+            const toolResultsList = (result as { toolResults?: Array<{ toolName?: string; result?: unknown }> }).toolResults ?? [];
+            if (!synthesizedText && toolResultsList.length > 0 && proposals.length === 0) {
+              try {
+                const toolSummary = toolResultsList
+                  .map((tr) => {
+                    const serialized = JSON.stringify(tr.result ?? "");
+                    return `[Resultado de ${tr.toolName || "consulta"}]: ${serialized.slice(0, 4000)}`;
+                  })
+                  .join("\n\n");
+                const synth = await generateText({
+                  model: activeModel,
+                  system: systemPrompt,
+                  messages: [
+                    ...messages,
+                    {
+                      role: "user",
+                      content: `Com base EXCLUSIVAMENTE nos dados consultados abaixo, responda à pergunta "${effectiveQuestion}" de forma clara, natural e direta em português (sem mencionar nomes técnicos de ferramentas):\n\n${toolSummary}`,
+                    },
+                  ],
+                  temperature: 0.2,
+                  abortSignal: ac.signal,
+                });
+                synthesizedText = synth.text?.trim() || "";
+              } catch {
+                // mantém fallback abaixo
+              }
+            }
+
             const finalAnswer =
-              result.text?.trim() ||
+              synthesizedText ||
               (proposals.length > 0
                 ? "Deixei tudo preparado na prévia aqui embaixo! É só clicar em **Aplicar** para confirmar (você pode desfazer depois se quiser)."
                 : "Não encontrei essa informação nas suas anotações.");

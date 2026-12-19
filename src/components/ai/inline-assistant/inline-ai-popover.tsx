@@ -21,6 +21,7 @@ import { samFetch } from "@/lib/firebase/client";
 import { useSamAuth } from "@/components/auth/sam-auth-gate";
 import { samBrowserLlm, useBrowserLlmState } from "@/lib/ai/browser-llm";
 import { splitSentences } from "@/lib/ai/rag/text-analysis";
+import { loadGuestAiPreferences } from "@/lib/storage/guest-storage";
 
 interface InlineAiPopoverProps {
   pageId: string;
@@ -36,7 +37,7 @@ export function InlineAiPopover({
   onInsertResult,
   onClose,
 }: InlineAiPopoverProps) {
-  const { pages, blocks, ragChunks } = useWorkspaceStore();
+  const { activeVaultId, pages, blocks, ragChunks } = useWorkspaceStore();
   const { isGuest } = useSamAuth();
   const browserLlm = useBrowserLlmState();
   const [customPrompt, setCustomPrompt] = useState("");
@@ -160,6 +161,36 @@ export function InlineAiPopover({
     setPreview(null);
     setIsTodoOutput(action === "EXTRACT_TODOS");
 
+    // Respeita bloqueio de privacidade do cofre tanto em Modo Convidado quanto em contas logadas
+    if (isGuest) {
+      const guestPrefs = loadGuestAiPreferences();
+      if (guestPrefs.preferences.blockedVaultIds.includes(activeVaultId)) {
+        setPreview(
+          "🔒 Este cofre está marcado como Privado nas configurações da IA. Desmarque a proteção para usar o Assistente de Escrita aqui."
+        );
+        setLoading(false);
+        return;
+      }
+    } else if (typeof navigator === "undefined" || navigator.onLine) {
+      try {
+        const cfgRes = await samFetch("/api/ai/config", { cache: "no-store" });
+        if (cfgRes.ok) {
+          const cfgData = (await cfgRes.json()) as {
+            preferences?: { blockedVaultIds?: string[] };
+          };
+          if (cfgData.preferences?.blockedVaultIds?.includes(activeVaultId)) {
+            setPreview(
+              "🔒 Este cofre está marcado como Privado nas configurações da IA. Desmarque a proteção para usar o Assistente de Escrita aqui."
+            );
+            setLoading(false);
+            return;
+          }
+        }
+      } catch {
+        // segue normalmente; o servidor também valida blockedVaultIds
+      }
+    }
+
     let ragContext = "";
     if (action === "DRAFT_WITH_RAG_CONTEXT" && customPrompt.trim()) {
       const res = retrieveRelevant({
@@ -210,6 +241,7 @@ export function InlineAiPopover({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          vaultId: activeVaultId,
           action,
           text: contextText,
           pageTitle: page?.title,
@@ -219,6 +251,19 @@ export function InlineAiPopover({
           ragContext,
         }),
       });
+      if (res.status === 403) {
+        const errData = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          privacyBlocked?: boolean;
+        };
+        if (errData.privacyBlocked) {
+          setPreview(
+            errData.error ||
+              "🔒 Este cofre está marcado como Privado nas configurações da IA."
+          );
+          return;
+        }
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { output?: string };
       setPreview(data.output ?? "Sem resposta gerada.");

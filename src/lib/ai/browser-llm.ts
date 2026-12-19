@@ -389,8 +389,22 @@ class SamBrowserLlmManager {
     for (const p of payload.pages) {
       if (p.updatedAt > latest) latest = p.updatedAt;
     }
-    const canvasCount = Object.keys(payload.canvases ?? {}).length;
-    return `${payload.vaultId}:${payload.pages.length}:${payload.blocks.length}:${payload.ragChunks.length}:${canvasCount}:${latest}`;
+    const canvasSig = Object.entries(payload.canvases ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(
+        ([cid, b]) =>
+          `${cid}:${(b?.nodes ?? [])
+            .map((n) => `${n.id}=${n.title ?? ""}|${n.text ?? ""}|${n.linkedPageId ?? ""}`)
+            .join(",")}:${(b?.edges ?? []).length}`
+      )
+      .join(";");
+    const cellsSig = Object.entries(payload.cellValues ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([pid, row]) => `${pid}:${JSON.stringify(row ?? {})}`)
+      .join(";");
+    return simpleHash(
+      `${payload.vaultId}:${payload.pages.length}:${payload.blocks.length}:${payload.ragChunks.length}:${latest}:${canvasSig}:${cellsSig}`
+    );
   }
 
   clearReplyCache() {
@@ -815,9 +829,15 @@ class SamBrowserLlmManager {
       .filter((c) => c.id.startsWith("pdf_chunk_"))
       .map((c) => c.id)
       .join(",");
+    const historySig = simpleHash(
+      (params.payload.history ?? [])
+        .slice(-4)
+        .map((h) => `${h.role}:${(h.content ?? "").slice(0, 160)}`)
+        .join("|")
+    );
     const cacheKey = canUseCache
       ? simpleHash(
-          `${activeTier}|${params.answerLength}|${params.payload.scopeType}|${params.payload.scopePageId ?? ""}|${params.payload.activePageId ?? ""}|${memoriesSig}|${pdfSig}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
+          `${activeTier}|${params.answerLength}|${params.payload.scopeType}|${params.payload.scopePageId ?? ""}|${params.payload.activePageId ?? ""}|${memoriesSig}|${pdfSig}|${historySig}|${this.computeVaultFingerprint(params.payload)}|${params.question.trim().toLowerCase()}`
         )
       : null;
 

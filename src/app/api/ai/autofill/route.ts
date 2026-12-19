@@ -13,6 +13,7 @@ interface AutofillRequest {
   customPrompt?: string;
   pageTitle: string;
   pageContent: string;
+  vaultId?: string;
 }
 
 export async function POST(request: Request) {
@@ -38,6 +39,21 @@ export async function POST(request: Request) {
     const pageTitle = typeof body.pageTitle === "string" ? body.pageTitle : "";
     const pageContent = typeof body.pageContent === "string" ? body.pageContent : "";
     const fullText = `${pageTitle}\n${pageContent}`.trim().slice(0, 8000);
+
+    if (
+      typeof body.vaultId === "string" &&
+      body.vaultId &&
+      cfg.preferences.blockedVaultIds.includes(body.vaultId)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Este cofre está marcado como Privado nas configurações da IA.",
+          privacyBlocked: true,
+        },
+        { status: 403 }
+      );
+    }
 
     const promptMap: Record<AutofillRequest["mode"], string> = {
       SUMMARY: "Resuma este item de banco de dados em no máximo 1 frase curta e informativa (máx 180 caracteres).",

@@ -2,6 +2,7 @@ import type { SamAiCitationItem, SamAiConfidence } from "@/types/workspace";
 import type { EffectiveAiConfig } from "@/lib/ai/providers/ai-config";
 import {
   buildCanvasSearchChunks,
+  buildDatabaseSearchChunks,
   type SamAiHistoryTurn,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
@@ -74,7 +75,12 @@ function localContextualize(
     }
   }
 
-  if (/\b(esta nota|essa nota|aqui|nesta pagina|desta nota|nesta nota)\b/i.test(normalizeText(question)) && activePageTitle) {
+  if (
+    /\b(esta nota|essa nota|aqui|nesta pagina|desta nota|nesta nota|este quadro|esse quadro|este canvas|esse canvas)\b/i.test(
+      normalizeText(question)
+    ) &&
+    activePageTitle
+  ) {
     extra.push(`${question} ${activePageTitle}`);
   }
 
@@ -148,11 +154,16 @@ export async function runPrecisionRetrieval(params: {
     reasoningSteps.push("Considerei o assunto das mensagens anteriores da nossa conversa.");
   }
 
-  // Inclui automaticamente todos os Quadros Brancos (Canvas) nos trechos pesquisáveis
+  // Inclui automaticamente todos os Quadros Brancos (Canvas) e propriedades de Coleções nos trechos pesquisáveis
   const canvasChunks = buildCanvasSearchChunks(payload);
+  const dbChunks = buildDatabaseSearchChunks(payload);
+  const extraStructuredChunks =
+    canvasChunks.length > 0 || dbChunks.length > 0
+      ? [...canvasChunks, ...dbChunks]
+      : [];
   const allSearchChunks =
-    canvasChunks.length > 0
-      ? [...payload.ragChunks, ...canvasChunks]
+    extraStructuredChunks.length > 0
+      ? [...payload.ragChunks, ...extraStructuredChunks]
       : payload.ragChunks;
 
   // Etapa 1 — Busca híbrida (palavras-chave BM25 + radicais PT-BR + sinônimos + Canvas + embeddings quando disponíveis)

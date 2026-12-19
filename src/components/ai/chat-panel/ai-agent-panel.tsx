@@ -162,6 +162,35 @@ function speakTextPt(text: string) {
   window.speechSynthesis.speak(u);
 }
 
+function formatEngineLabel(usedProvider?: string, modelId?: string): string {
+  switch (usedProvider) {
+    case "groq":
+      return `Groq · ${(modelId || "gpt-oss-120b").replace(/^openai\//i, "")}`;
+    case "nvidia":
+      return `NVIDIA · ${(modelId || "nemotron-3.5-super").replace(/^[^/]+\//i, "")}`;
+    case "google":
+      return modelId || "Gemini 3.5 Flash Lite";
+    case "mistral":
+      return `Mistral · ${modelId || "small"}`;
+    case "openrouter":
+      return `OpenRouter · ${modelId || "free"}`;
+    case "cloudflare":
+      return `Cloudflare · ${(modelId || "Llama 3.3 70B").replace(/^@cf\/[^/]+\//i, "")}`;
+    case "cohere":
+      return `Cohere · ${modelId || "command-a"}`;
+    case "openai":
+      return modelId || "ChatGPT";
+    case "anthropic":
+      return modelId || "Claude";
+    case "ollama":
+      return modelId || "Ollama Local";
+    case "privacy-guard":
+      return "Cofre Privado";
+    default:
+      return "Busca Rápida";
+  }
+}
+
 export function AiAgentSidePanel({
   embeddedInRightDock = false,
 }: {
@@ -347,9 +376,23 @@ export function AiAgentSidePanel({
   const handleAttachFiles = async (files: FileList | null) => {
     if (!files) return;
     const added: SamAiAttachment[] = [];
+    // Só pula o OCR offline quando o provedor ativo realmente suporta visão (Gemini/OpenAI/Claude);
+    // em provedores somente-texto (Groq, NVIDIA, Cloudflare, OpenRouter, Cohere) extrai texto no aparelho!
+    const hasMultimodalCloudProvider =
+      aiConfig.configured &&
+      (aiConfig.provider === "auto"
+        ? Boolean(
+            aiConfig.maskedKeys.google ||
+              aiConfig.maskedKeys.openai ||
+              aiConfig.maskedKeys.anthropic
+          )
+        : aiConfig.provider === "google" ||
+          aiConfig.provider === "openai" ||
+          aiConfig.provider === "anthropic");
     const preferOfflineOcr =
       isGuest ||
       !aiConfig.configured ||
+      !hasMultimodalCloudProvider ||
       browserLlm.prefs.preferLocalEngine ||
       (typeof navigator !== "undefined" && !navigator.onLine);
 
@@ -600,6 +643,8 @@ export function AiAgentSidePanel({
     const allAttachments = [...attachments, ...(opts?.extraAttachments ?? [])];
     if ((!trimmed && allAttachments.length === 0) || loading) return;
 
+    // Captura o cofre da requisição para nunca gravar a resposta no cofre errado se o usuário trocar de cofre
+    const requestVaultId = activeVaultId;
     // Garante sempre uma conversa ativa (mesmo em cofres recém-importados ou sem histórico prévio)
     const convId = activeConv?.id ?? createAiConversation();
     const prevConvMessages = activeConv?.messages ?? [];
@@ -608,17 +653,40 @@ export function AiAgentSidePanel({
     const displayText =
       trimmed || `Analisar ${allAttachments.map((a) => a.name).join(", ")}`;
 
-    appendAiChatMessage(convId, {
-      id: generateId("msg"),
-      role: "user",
-      content: displayText,
-      attachments: allAttachments.map((a) => ({ name: a.name, mimeType: a.mimeType })),
-      createdAt: now,
-    });
+    appendAiChatMessage(
+      convId,
+      {
+        id: generateId("msg"),
+        role: "user",
+        content: displayText,
+        attachments: allAttachments.map((a) => ({ name: a.name, mimeType: a.mimeType })),
+        createdAt: now,
+      },
+      requestVaultId
+    );
 
     setInput("");
     setAttachments([]);
     setActionsMenuOpen(false);
+
+    // Trava de privacidade do cofre para TODOS os usuários (convidados e logados, online ou offline)
+    if (isVaultPrivate) {
+      appendAiChatMessage(
+        convId,
+        {
+          id: generateId("msg"),
+          role: "assistant",
+          content: `🔒 O cofre **${currentVault?.name ?? "atual"}** está marcado como **Privado** nas configurações (⚙️), então o assistente não lê nenhuma anotação daqui.\n\nPara liberar a leitura, clique em **⚙️** e desmarque a proteção deste cofre.`,
+          groundedFound: false,
+          confidence: "NONE",
+          engineLabel: "Cofre Privado",
+          createdAt: new Date().toISOString(),
+        },
+        requestVaultId
+      );
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -741,32 +809,21 @@ export function AiAgentSidePanel({
       const hasVisualAttachments = allAttachments.some((a) => Boolean(a.dataBase64));
       const localTier = browserLlm.loadedTier ?? browserLlm.prefs.selectedTier;
 
-      // Em modo Convidado, se enviou imagem/PDF ou cofre está privado, resolve localmente sem chamar servidor
-      if (isGuest && isVaultPrivate) {
-        appendAiChatMessage(convId, {
-          id: generateId("msg"),
-          role: "assistant",
-          content:
-            "Este cofre está marcado como **privado** nas configurações (⚙️), então o assistente não lê o conteúdo dele.",
-          groundedFound: false,
-          confidence: "NONE",
-          engineLabel: "Cofre Privado",
-          createdAt: new Date().toISOString(),
-        });
-        return;
-      }
-
       if (isGuest && hasVisualAttachments) {
-        appendAiChatMessage(convId, {
-          id: generateId("msg"),
-          role: "assistant",
-          content:
-            "Para analisar imagens por visão na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o SAM usa OCR offline para fotos/PDFs escaneados e lê PDFs com texto 100% no aparelho.",
-          groundedFound: false,
-          confidence: "NONE",
-          engineLabel: "Modo Convidado",
-          createdAt: new Date().toISOString(),
-        });
+        appendAiChatMessage(
+          convId,
+          {
+            id: generateId("msg"),
+            role: "assistant",
+            content:
+              "Para analisar imagens por visão na nuvem, clique em **Entrar com Google** na barra lateral (suas notas locais podem ser importadas!). No Modo Convidado, o SAM usa OCR offline para fotos/PDFs escaneados e lê PDFs com texto 100% no aparelho.",
+            groundedFound: false,
+            confidence: "NONE",
+            engineLabel: "Modo Convidado",
+            createdAt: new Date().toISOString(),
+          },
+          requestVaultId
+        );
         return;
       }
 
@@ -814,18 +871,22 @@ export function AiAgentSidePanel({
             }
           }
 
-          appendAiChatMessage(convId, {
-            id: generateId("msg"),
-            role: "assistant",
-            content: instant.answer,
-            citations: instant.citations,
-            toolProposals: instant.toolProposals,
-            groundedFound: instant.groundedFound,
-            confidence: instant.confidence,
-            reasoningSteps: instant.reasoningSteps,
-            engineLabel: instant.engineLabel,
-            createdAt: new Date().toISOString(),
-          });
+          appendAiChatMessage(
+            convId,
+            {
+              id: generateId("msg"),
+              role: "assistant",
+              content: instant.answer,
+              citations: instant.citations,
+              toolProposals: instant.toolProposals,
+              groundedFound: instant.groundedFound,
+              confidence: instant.confidence,
+              reasoningSteps: instant.reasoningSteps,
+              engineLabel: instant.engineLabel,
+              createdAt: new Date().toISOString(),
+            },
+            requestVaultId
+          );
           if (aiConfig.preferences.voiceReply) {
             speakTextPt(instant.answer);
           }
@@ -844,19 +905,23 @@ export function AiAgentSidePanel({
                 ? `Encontrei ${retrieval.hits.length} trecho${retrieval.hits.length > 1 ? "s" : ""} relevante${retrieval.hits.length > 1 ? "s" : ""} · Escrevendo...`
                 : "Analisando suas anotações · Escrevendo...";
 
-          appendAiChatMessage(convId, {
-            id: replyMsgId,
-            role: "assistant",
-            content: initialStageText,
-            citations: retrieval.citations,
-            toolProposals: [],
-            groundedFound: retrieval.hits.length > 0,
-            confidence: retrieval.confidence,
-            reasoningSteps: retrieval.reasoningSteps,
-            engineLabel: tierLabel,
-            pending: true,
-            createdAt: new Date().toISOString(),
-          });
+          appendAiChatMessage(
+            convId,
+            {
+              id: replyMsgId,
+              role: "assistant",
+              content: initialStageText,
+              citations: retrieval.citations,
+              toolProposals: [],
+              groundedFound: retrieval.hits.length > 0,
+              confidence: retrieval.confidence,
+              reasoningSteps: retrieval.reasoningSteps,
+              engineLabel: tierLabel,
+              pending: true,
+              createdAt: new Date().toISOString(),
+            },
+            requestVaultId
+          );
 
           try {
             // Suaviza redesenhos da tela no celular (~12fps) em vez de redesenhar a cada token
@@ -873,7 +938,8 @@ export function AiAgentSidePanel({
                 convId,
                 replyMsgId,
                 { content: textToPaint, pending: true },
-                false
+                false,
+                requestVaultId
               );
             };
 
@@ -952,7 +1018,8 @@ export function AiAgentSidePanel({
                 engineLabel: generated.engineLabel,
                 pending: false,
               },
-              true
+              true,
+              requestVaultId
             );
 
             if (aiConfig.preferences.voiceReply && !generated.interrupted) {
@@ -971,7 +1038,7 @@ export function AiAgentSidePanel({
                   method: "POST",
                   headers: { "Content-Type": "application/json" },
                   body: JSON.stringify({
-                    question: trimmed,
+                    question: effectiveQ,
                     ...fullPayload,
                   }),
                 });
@@ -983,10 +1050,12 @@ export function AiAgentSidePanel({
                     groundedFound?: boolean;
                     confidence?: SamAiConfidence;
                     reasoningSteps?: string[];
+                    usedProvider?: string;
+                    modelId?: string;
                   };
                   const noteHint =
-                    localTier === "standard"
-                      ? "A IA Local Padrão encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações."
+                    localTier === "standard" || localTier === "advanced"
+                      ? `A IA Local ${BROWSER_LLM_TIERS[localTier].modelName} encontrou um limite do aparelho — experimente a **Versão Leve** nas configurações.`
                       : `A IA Local encontrou um erro (${reason.slice(0, 90)}).`;
                   updateAiChatMessage(
                     convId,
@@ -1001,10 +1070,11 @@ export function AiAgentSidePanel({
                         ...(fb.reasoningSteps ?? []),
                         `IA Local indisponível (${reason.slice(0, 120)})`,
                       ],
-                      engineLabel: "Busca Rápida",
+                      engineLabel: formatEngineLabel(fb.usedProvider, fb.modelId),
                       pending: false,
                     },
-                    true
+                    true,
+                    requestVaultId
                   );
                   return;
                 }
@@ -1034,7 +1104,8 @@ export function AiAgentSidePanel({
                 engineLabel: "Síntese Extrativa",
                 pending: false,
               },
-              true
+              true,
+              requestVaultId
             );
             return;
           }
@@ -1048,32 +1119,36 @@ export function AiAgentSidePanel({
             isGuest,
             hasWebGpu: browserLlm.hasWebGpu,
           });
-          appendAiChatMessage(convId, {
-            id: generateId("msg"),
-            role: "assistant",
-            content: extractiveAnswer,
-            citations: retrieval.citations,
-            toolProposals: buildHybridLocalProposal({
-              question: effectiveQ,
-              generatedAnswer: extractiveAnswer,
-              activePage: currentPage,
-              readOnly: aiConfig.preferences.readOnly,
-            }),
-            groundedFound: retrieval.hits.length > 0,
-            confidence: retrieval.confidence,
-            reasoningSteps: [
-              ...retrieval.reasoningSteps,
-              !browserLlm.hasWebGpu
-                ? "Síntese extrativa 0-GPU (navegador sem suporte a WebGPU)."
-                : "Síntese extrativa 100% local (sem chamadas ao servidor).",
-            ],
-            engineLabel: !browserLlm.hasWebGpu
-              ? "Síntese Local (sem WebGPU)"
-              : isGuest
-                ? "Síntese Local · Convidado"
-                : "Síntese Local · Offline",
-            createdAt: new Date().toISOString(),
-          });
+          appendAiChatMessage(
+            convId,
+            {
+              id: generateId("msg"),
+              role: "assistant",
+              content: extractiveAnswer,
+              citations: retrieval.citations,
+              toolProposals: buildHybridLocalProposal({
+                question: effectiveQ,
+                generatedAnswer: extractiveAnswer,
+                activePage: currentPage,
+                readOnly: aiConfig.preferences.readOnly,
+              }),
+              groundedFound: retrieval.hits.length > 0,
+              confidence: retrieval.confidence,
+              reasoningSteps: [
+                ...retrieval.reasoningSteps,
+                !browserLlm.hasWebGpu
+                  ? "Síntese extrativa 0-GPU (navegador sem suporte a WebGPU)."
+                  : "Síntese extrativa 100% local (sem chamadas ao servidor).",
+              ],
+              engineLabel: !browserLlm.hasWebGpu
+                ? "Síntese Local (sem WebGPU)"
+                : isGuest
+                  ? "Síntese Local · Convidado"
+                  : "Síntese Local · Offline",
+              createdAt: new Date().toISOString(),
+            },
+            requestVaultId
+          );
           return;
         }
       }
@@ -1111,43 +1186,27 @@ export function AiAgentSidePanel({
       const answerText =
         data.answer || "Desculpe, não consegui processar sua pergunta agora.";
 
-      const resolvedEngineLabel =
-        data.usedProvider === "groq"
-          ? `Groq · ${(data.modelId || "gpt-oss-120b").replace(/^openai\//i, "")}`
-          : data.usedProvider === "nvidia"
-            ? `NVIDIA · ${(data.modelId || "nemotron-3.5-super").replace(/^[^/]+\//i, "")}`
-            : data.usedProvider === "google"
-              ? data.modelId || "Gemini 3.5 Flash Lite"
-              : data.usedProvider === "mistral"
-                ? `Mistral · ${data.modelId || "small"}`
-                : data.usedProvider === "openrouter"
-                  ? `OpenRouter · ${data.modelId || "free"}`
-                  : data.usedProvider === "cloudflare"
-                    ? "Cloudflare · Llama 3.3 70B"
-                    : data.usedProvider === "cohere"
-                      ? `Cohere · ${data.modelId || "command-a"}`
-                      : data.usedProvider === "openai"
-                        ? data.modelId || "ChatGPT"
-                        : data.usedProvider === "anthropic"
-                          ? data.modelId || "Claude"
-                          : data.usedProvider === "ollama"
-                            ? data.modelId || "Ollama Local"
-                            : data.usedProvider === "privacy-guard"
-                              ? "Cofre Privado"
-                              : "Busca Rápida";
+      const resolvedEngineLabel = formatEngineLabel(
+        data.usedProvider,
+        data.modelId
+      );
 
-      appendAiChatMessage(convId, {
-        id: generateId("msg"),
-        role: "assistant",
-        content: answerText,
-        citations: data.citations ?? [],
-        toolProposals: data.toolProposals ?? [],
-        groundedFound: data.groundedFound ?? true,
-        confidence: data.confidence,
-        reasoningSteps: data.reasoningSteps,
-        engineLabel: resolvedEngineLabel,
-        createdAt: new Date().toISOString(),
-      });
+      appendAiChatMessage(
+        convId,
+        {
+          id: generateId("msg"),
+          role: "assistant",
+          content: answerText,
+          citations: data.citations ?? [],
+          toolProposals: data.toolProposals ?? [],
+          groundedFound: data.groundedFound ?? true,
+          confidence: data.confidence,
+          reasoningSteps: data.reasoningSteps,
+          engineLabel: resolvedEngineLabel,
+          createdAt: new Date().toISOString(),
+        },
+        requestVaultId
+      );
 
       if (data.savedMemories && data.savedMemories.length > 0) {
         loadConfig();
@@ -1157,26 +1216,34 @@ export function AiAgentSidePanel({
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") {
-        appendAiChatMessage(convId, {
-          id: generateId("msg"),
-          role: "assistant",
-          content: "_(Resposta interrompida.)_",
-          groundedFound: false,
-          confidence: "NONE",
-          createdAt: new Date().toISOString(),
-        });
+        appendAiChatMessage(
+          convId,
+          {
+            id: generateId("msg"),
+            role: "assistant",
+            content: "_(Resposta interrompida.)_",
+            groundedFound: false,
+            confidence: "NONE",
+            createdAt: new Date().toISOString(),
+          },
+          requestVaultId
+        );
       } else {
         const detail = err instanceof Error ? err.message : "";
-        appendAiChatMessage(convId, {
-          id: generateId("msg"),
-          role: "assistant",
-          content: detail
-            ? `Não consegui concluir a resposta agora (${detail.slice(0, 140)}). Pode tentar novamente?`
-            : "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
-          groundedFound: false,
-          confidence: "NONE",
-          createdAt: new Date().toISOString(),
-        });
+        appendAiChatMessage(
+          convId,
+          {
+            id: generateId("msg"),
+            role: "assistant",
+            content: detail
+              ? `Não consegui concluir a resposta agora (${detail.slice(0, 140)}). Pode tentar novamente?`
+              : "Tive um probleminha de conexão. Pode tentar perguntar de novo?",
+            groundedFound: false,
+            confidence: "NONE",
+            createdAt: new Date().toISOString(),
+          },
+          requestVaultId
+        );
       }
     } finally {
       cloudAbortRef.current = null;

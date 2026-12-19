@@ -29,6 +29,7 @@ interface InlineAiRequest {
   targetLanguage?: string;
   customPrompt?: string;
   ragContext?: string;
+  vaultId?: string;
 }
 
 export async function POST(request: Request) {
@@ -58,6 +59,21 @@ export async function POST(request: Request) {
       );
     }
     const sourceText = (body.text ?? "").trim();
+
+    if (
+      typeof body.vaultId === "string" &&
+      body.vaultId &&
+      cfg.preferences.blockedVaultIds.includes(body.vaultId)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Este cofre está marcado como Privado nas configurações da IA. Desmarque a proteção para usar a IA na nuvem aqui.",
+          privacyBlocked: true,
+        },
+        { status: 403 }
+      );
+    }
 
     const instructions: Record<InlineAiRequest["action"], string> = {
       SUMMARIZE_PAGE:
@@ -116,13 +132,22 @@ export async function POST(request: Request) {
               [modelId]
             );
             if (discovered) {
+              const retryAc = new AbortController();
+              const retryTimer = setTimeout(() => retryAc.abort(), 22000);
               try {
                 modelId = discovered;
                 model = createModelForProvider(cand.provider, cand.apiKey, discovered);
-                const { text } = await generateText({ model, system, prompt });
+                const { text } = await generateText({
+                  model,
+                  system,
+                  prompt,
+                  abortSignal: retryAc.signal,
+                });
                 if (text.trim()) return NextResponse.json({ output: text.trim() });
               } catch {
                 // segue para próximo candidato
+              } finally {
+                clearTimeout(retryTimer);
               }
             }
           }
