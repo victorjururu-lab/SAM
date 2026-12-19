@@ -48,6 +48,7 @@ GUIA DE USO DO APLICATIVO SAM (USE PARA EXPLICAR AO USU√ÅRIO QUANDO ELE TIVER D√
 
 interface ChatRequestBody extends Partial<SamAiPayload> {
   question: string;
+  bypassCache?: boolean;
 }
 
 interface CachedReply {
@@ -189,6 +190,7 @@ export async function POST(request: Request) {
     }
 
     const isCacheable =
+      !body.bypassCache &&
       (payload.history?.length ?? 0) === 0 &&
       (payload.attachments?.length ?? 0) === 0 &&
       payload.mode === "CHAT" &&

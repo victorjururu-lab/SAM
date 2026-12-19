@@ -372,6 +372,8 @@ export async function runClientPrecisionRetrievalAsync(params: {
   }
 
   const scopedChunks = allSearchChunks.filter((c) => {
+    // PDFs anexados diretamente no chat sempre ficam incluídos mesmo em "Só esta nota"
+    if (c.pageId === "__chat_attachment__") return true;
     const page = pageMap.get(c.pageId);
     if (!page) return false;
     if (payload.scopeType === "PAGE_SUBTREE" && payload.scopePageId) {
@@ -392,7 +394,11 @@ export async function runClientPrecisionRetrievalAsync(params: {
     base.standaloneQuestion,
     scopedChunks.map((c) => ({
       id: c.id,
-      text: `${pageMap.get(c.pageId)?.title ?? ""} · ${c.headingBreadcrumb}: ${c.content}`,
+      text: `${
+        c.pageId === "__chat_attachment__"
+          ? "PDF Anexado no Chat"
+          : (pageMap.get(c.pageId)?.title ?? "")
+      } · ${c.headingBreadcrumb}: ${c.content}`,
     }))
   );
 

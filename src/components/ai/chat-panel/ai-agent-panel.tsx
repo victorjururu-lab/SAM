@@ -148,18 +148,53 @@ function createSpeechRecognizer(): BrowserSpeechRecognition | null {
   return rec;
 }
 
-function speakTextPt(text: string) {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+function speakTextPt(text: string, onEnd?: () => void) {
+  if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+    onEnd?.();
+    return;
+  }
   window.speechSynthesis.cancel();
   const clean = text
     .replace(/[#*_`>|]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  if (!clean) return;
+  if (!clean) {
+    onEnd?.();
+    return;
+  }
   const u = new SpeechSynthesisUtterance(clean);
   u.lang = "pt-BR";
   u.rate = 1.04;
+  u.onend = () => onEnd?.();
+  u.onerror = () => onEnd?.();
   window.speechSynthesis.speak(u);
+}
+
+async function copyTextSafely(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fallback abaixo
+    }
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    ta.style.pointerEvents = "none";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 function formatEngineLabel(usedProvider?: string, modelId?: string): string {
@@ -637,6 +672,7 @@ export function AiAgentSidePanel({
       mode?: "CHAT" | "MEETING_SUMMARY" | "DAILY_BRIEFING" | "WEEKLY_REVIEW" | "VAULT_CLEANUP";
       extraAttachments?: SamAiAttachment[];
       forceEngine?: "cloud" | "local";
+      bypassCache?: boolean;
     }
   ) => {
     const trimmed = questionText.trim();
@@ -1161,6 +1197,7 @@ export function AiAgentSidePanel({
         signal: abortController.signal,
         body: JSON.stringify({
           question: trimmed,
+          bypassCache: opts?.bypassCache,
           ...fullPayload,
         }),
       });
@@ -1840,27 +1877,38 @@ export function AiAgentSidePanel({
                       )}
                     </div>
 
-                    {/* Fontes compactas em pílulas (sem ocupar meia tela) */}
+                    {/* Fontes compactas em pílulas (PDFs anexados no chat não tentam abrir página inexistente) */}
                     {msg.citations && msg.citations.length > 0 && (
                       <div className="flex flex-wrap gap-1.5 px-0.5">
-                        {msg.citations.map((cit) => (
-                          <button
-                            key={`${msg.id}_cit_${cit.citationIndex}`}
-                            type="button"
-                            onClick={(e) =>
-                              openPageInTab(cit.pageId, {
-                                highlightBlockId: cit.blockId,
-                                inNewTab: e.ctrlKey || e.metaKey,
-                              })
-                            }
-                            title={cit.quoteSnippet}
-                            className="inline-flex items-center gap-1 max-w-[210px] px-2.5 py-1 rounded-full bg-sam-elevated hover:bg-sam-accent-soft/40 border border-sam-border hover:border-sam-accent/40 text-[11px] text-sam-ink-secondary hover:text-sam-accent transition-colors"
-                          >
-                            <FileText className="w-3 h-3 shrink-0 opacity-75" />
-                            <span className="truncate">{cit.pageTitle}</span>
-                            <ArrowUpRight className="w-3 h-3 shrink-0 opacity-60" />
-                          </button>
-                        ))}
+                        {msg.citations.map((cit) =>
+                          cit.pageId === "__chat_attachment__" ? (
+                            <span
+                              key={`${msg.id}_cit_${cit.citationIndex}`}
+                              title={cit.quoteSnippet}
+                              className="inline-flex items-center gap-1 max-w-[230px] px-2.5 py-1 rounded-full bg-sam-subtle border border-sam-border text-[11px] text-sam-ink-secondary cursor-default"
+                            >
+                              <Paperclip className="w-3 h-3 shrink-0 opacity-75" />
+                              <span className="truncate">{cit.pageTitle}</span>
+                            </span>
+                          ) : (
+                            <button
+                              key={`${msg.id}_cit_${cit.citationIndex}`}
+                              type="button"
+                              onClick={(e) =>
+                                openPageInTab(cit.pageId, {
+                                  highlightBlockId: cit.blockId,
+                                  inNewTab: e.ctrlKey || e.metaKey,
+                                })
+                              }
+                              title={cit.quoteSnippet}
+                              className="inline-flex items-center gap-1 max-w-[210px] px-2.5 py-1 rounded-full bg-sam-elevated hover:bg-sam-accent-soft/40 border border-sam-border hover:border-sam-accent/40 text-[11px] text-sam-ink-secondary hover:text-sam-accent transition-colors"
+                            >
+                              <FileText className="w-3 h-3 shrink-0 opacity-75" />
+                              <span className="truncate">{cit.pageTitle}</span>
+                              <ArrowUpRight className="w-3 h-3 shrink-0 opacity-60" />
+                            </button>
+                          )
+                        )}
                       </div>
                     )}
 
@@ -1879,10 +1927,14 @@ export function AiAgentSidePanel({
                       <div className="flex flex-wrap items-center gap-1 px-1 text-[10px] text-sam-ink-faint">
                         <button
                           type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.content);
-                            setCopiedMsgId(msg.id);
-                            setTimeout(() => setCopiedMsgId(null), 1500);
+                          onClick={async () => {
+                            const ok = await copyTextSafely(msg.content);
+                            if (ok) {
+                              setCopiedMsgId(msg.id);
+                              setTimeout(() => setCopiedMsgId(null), 1500);
+                            } else {
+                              showToast("Não foi possível copiar neste navegador.");
+                            }
                           }}
                           className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
                           title="Copiar resposta"
@@ -1926,7 +1978,9 @@ export function AiAgentSidePanel({
                             type="button"
                             onClick={() => {
                               samBrowserLlm.clearReplyCache();
-                              void sendQuestion(prevUserMsg.content);
+                              void sendQuestion(prevUserMsg.content, {
+                                bypassCache: true,
+                              });
                             }}
                             className="p-1.5 md:p-1 rounded-lg hover:bg-sam-subtle hover:text-sam-ink-primary transition-colors"
                             title="Refazer resposta"
@@ -1945,6 +1999,7 @@ export function AiAgentSidePanel({
                               onClick={() =>
                                 void sendQuestion(prevUserMsg.content, {
                                   forceEngine: "cloud",
+                                  bypassCache: true,
                                 })
                               }
                               className="inline-flex items-center gap-1 px-1.5 py-1 rounded-lg hover:bg-sam-accent-soft/60 text-sam-accent transition-colors"
@@ -1963,7 +2018,11 @@ export function AiAgentSidePanel({
                               setSpeakingMsgId(null);
                             } else {
                               setSpeakingMsgId(msg.id);
-                              speakTextPt(msg.content);
+                              speakTextPt(msg.content, () => {
+                                setSpeakingMsgId((cur) =>
+                                  cur === msg.id ? null : cur
+                                );
+                              });
                             }
                           }}
                           className={cn(
@@ -2393,17 +2452,34 @@ export function AiAgentSidePanel({
                 <Plus className={cn("w-4 h-4 transition-transform", actionsMenuOpen && "rotate-45")} />
               </button>
 
-              <input
-                type="text"
+              <textarea
+                rows={1}
                 data-sam-native-undo="true"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  e.currentTarget.style.height = "auto";
+                  e.currentTarget.style.height = `${Math.min(
+                    e.currentTarget.scrollHeight,
+                    128
+                  )}px`;
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    if ((input.trim() || attachments.length > 0) && !loading) {
+                      const form = e.currentTarget.form;
+                      e.currentTarget.style.height = "auto";
+                      form?.requestSubmit();
+                    }
+                  }
+                }}
                 placeholder={
                   scopeType === "PAGE_SUBTREE"
                     ? `Pergunte sobre "${currentPage?.title ?? "esta nota"}"...`
                     : "Mensagem para o SAM..."
                 }
-                className="flex-1 bg-transparent py-1.5 md:py-1 text-[15px] md:text-xs text-sam-ink-primary placeholder:text-sam-ink-muted focus:outline-none min-w-0"
+                className="flex-1 bg-transparent py-1.5 md:py-1 text-[15px] md:text-xs text-sam-ink-primary placeholder:text-sam-ink-muted focus:outline-none min-w-0 resize-none max-h-32 overflow-y-auto leading-snug"
               />
 
               <button

@@ -231,10 +231,16 @@ export function tryClientInstantResponse(params: {
     };
   }
 
-  // 3) Criar Lembrete
-  const remMatch = question.match(
-    /(?:lembre[- ]me|me lembre|crie um lembrete|criar lembrete|agende|agendar)\s+(?:de\s+)?(.+)/i
-  );
+  // 3) Criar Lembrete (ancorado em pedido de ação, evitando falsos positivos em perguntas)
+  const isReminderLookup =
+    /\b(quais lembretes|meus lembretes|lista de lembretes|mostrar lembretes|lembretes pendentes|o que (?:eu )?pedi|voce viu se|tem algum lembrete|me lembre o que)\b/i.test(
+      qNorm
+    );
+  const remMatch = !isReminderLookup
+    ? question.match(
+        /^(?:por favor,?\s*)?(?:ei sam,?\s*)?(?:lembre[- ]me|me lembre|crie um lembrete|criar lembrete|agende|agendar)\s+(?:de\s+)?(.+)/i
+      )
+    : null;
   if (remMatch && !readOnly) {
     const rawBody = remMatch[1].trim();
     const parsed = parseDateTimePt(rawBody, now);
@@ -248,7 +254,12 @@ export function tryClientInstantResponse(params: {
         .replace(/\s{2,}/g, " ")
         .trim() || rawBody;
 
-    const activePage = payload.pages.find((p) => p.id === payload.activePageId);
+    const activePage = payload.pages.find(
+      (p) => p.id === payload.activePageId && !p.isInTrash && p.kind !== "FOLDER"
+    );
+    const fallbackNote = payload.pages.find(
+      (p) => !p.isInTrash && p.kind !== "FOLDER"
+    );
 
     const proposal: SamAiToolProposal = {
       id: generateId("tool"),
@@ -261,7 +272,7 @@ export function tryClientInstantResponse(params: {
       arguments: {
         label: label.slice(0, 90),
         remindAt: dueDate.toISOString(),
-        pageId: activePage?.id ?? payload.pages[0]?.id ?? "",
+        pageId: activePage?.id ?? fallbackNote?.id ?? "",
       },
       status: "AWAITING_CONFIRMATION",
     };

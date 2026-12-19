@@ -52,32 +52,32 @@ async function idbGetMany(keys: string[]): Promise<Map<string, number[]>> {
   const db = await openEmbedDb();
   if (!db) return out;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        db.close();
+      } catch {
+        // Ignora
+      }
+      resolve(out);
+    };
     try {
       const tx = db.transaction(IDB_STORE, "readonly");
       const store = tx.objectStore(IDB_STORE);
-      let pending = keys.length;
+      tx.oncomplete = finish;
+      tx.onerror = finish;
+      tx.onabort = finish;
       for (const key of keys) {
         const req = store.get(key);
         req.onsuccess = () => {
           const rec = req.result as StoredVectorRecord | undefined;
           if (rec?.vector?.length) out.set(key, rec.vector);
-          pending--;
-          if (pending === 0) {
-            db.close();
-            resolve(out);
-          }
-        };
-        req.onerror = () => {
-          pending--;
-          if (pending === 0) {
-            db.close();
-            resolve(out);
-          }
         };
       }
     } catch {
-      db.close();
-      resolve(out);
+      finish();
     }
   });
 }
@@ -144,7 +144,20 @@ class SamLocalEmbeddingsManager {
     number,
     { resolve: (v: unknown) => void; reject: (e: Error) => void }
   >();
+  private static readonly MAX_MEMORY_CACHE = 2500;
   private memoryCache = new Map<string, number[]>();
+
+  private setMemoryCache(key: string, vector: number[]) {
+    if (this.memoryCache.size >= SamLocalEmbeddingsManager.MAX_MEMORY_CACHE) {
+      const drop = Math.floor(SamLocalEmbeddingsManager.MAX_MEMORY_CACHE * 0.25);
+      let i = 0;
+      for (const k of this.memoryCache.keys()) {
+        this.memoryCache.delete(k);
+        if (++i >= drop) break;
+      }
+    }
+    this.memoryCache.set(key, vector);
+  }
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private loadingInFlight: Promise<boolean> | null = null;
   private listeners = new Set<() => void>();
@@ -426,7 +439,7 @@ class SamLocalEmbeddingsManager {
             for (let j = 0; j < idbKeys.length; j++) {
               const vec = fromIdb.get(idbKeys[j]);
               if (vec) {
-                this.memoryCache.set(idbKeys[j], vec);
+                this.setMemoryCache(idbKeys[j], vec);
               } else {
                 uncachedIdx.push(idbIdx[j]);
               }
@@ -447,7 +460,7 @@ class SamLocalEmbeddingsManager {
               const idx = uncachedIdx[b];
               const vec = computed?.[b];
               if (vec && vec.length > 0) {
-                this.memoryCache.set(keys[idx], vec);
+                this.setMemoryCache(keys[idx], vec);
                 records.push({ key: keys[idx], vector: vec, updatedAt: now });
               }
             }
@@ -515,7 +528,7 @@ class SamLocalEmbeddingsManager {
           const idx = idbLookupIdx[j];
           const vec = fromIdb.get(k);
           if (vec) {
-            this.memoryCache.set(k, vec);
+            this.setMemoryCache(k, vec);
             vectorsByIdx[idx] = vec;
           } else {
             missingIndices.push(idx);
@@ -546,7 +559,7 @@ class SamLocalEmbeddingsManager {
         const vec = computed[b + 1];
         if (vec && vec.length > 0) {
           vectorsByIdx[idx] = vec;
-          this.memoryCache.set(keys[idx], vec);
+          this.setMemoryCache(keys[idx], vec);
           newRecords.push({ key: keys[idx], vector: vec, updatedAt: now });
         }
       }

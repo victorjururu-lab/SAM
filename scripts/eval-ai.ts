@@ -22,6 +22,7 @@ interface EvalCase {
   expectAnswerRegex?: RegExp;
   expectNotAnswerRegex?: RegExp;
   expectProposalTool?: string;
+  expectNotProposalTool?: string;
   expectHitContentRegex?: RegExp;
 }
 
@@ -274,6 +275,13 @@ const CASES: EvalCase[] = [
     expectAnswerRegex: /engrenagem|Privado/i,
     expectNotAnswerRegex: /Disco X:/i,
   },
+  {
+    name: "Pergunta sobre lembretes não cria lembrete falso",
+    vaultId: "vault_pessoal",
+    question: "Quais lembretes eu tenho pendentes?",
+    expectGrounded: true,
+    expectNotProposalTool: "SET_REMINDER",
+  },
 ];
 
 async function main() {
@@ -373,6 +381,14 @@ async function main() {
     ) {
       errors.push(
         `ferramenta proposta esperada: ${tc.expectProposalTool} (recebidas: ${reply.toolProposals.map((t) => t.toolName).join(", ")})`
+      );
+    }
+    if (
+      tc.expectNotProposalTool &&
+      reply.toolProposals.some((tp) => tp.toolName === tc.expectNotProposalTool)
+    ) {
+      errors.push(
+        `ferramenta NÃO deveria ter sido proposta: ${tc.expectNotProposalTool}`
       );
     }
 

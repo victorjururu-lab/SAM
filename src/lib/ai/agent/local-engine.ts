@@ -216,7 +216,16 @@ export function runLocalAssistantEngine(params: {
   }
 
   // ------------------------------------------------------------------ 4. LEMBRETES
-  if (/\b(me lembre|lembrete|criar lembrete|me avise|avise-me)\b/i.test(qNorm)) {
+  const isReminderQuery =
+    /\b(quais lembretes|meus lembretes|lista de lembretes|mostrar lembretes|lembretes pendentes|o que (?:eu )?pedi|tem algum lembrete|me lembre o que)\b/i.test(
+      qNorm
+    );
+  if (
+    !isReminderQuery &&
+    /^(?:por favor,?\s*)?(?:ei sam,?\s*)?(?:me lembre|lembre[- ]me|lembrete:|crie um lembrete|criar lembrete|me avise|avise[- ]me)\b/i.test(
+      qNorm
+    )
+  ) {
     const parsedDt = parseDateTimePt(question, now);
     const label =
       question
@@ -231,18 +240,23 @@ export function runLocalAssistantEngine(params: {
     const remindDate = parsedDt?.date ?? new Date(now.getTime() + 24 * 60 * 60 * 1000);
     if (!parsedDt) remindDate.setHours(9, 0, 0, 0);
 
+    const safeTargetPage =
+      activePage && !activePage.isInTrash && activePage.kind !== "FOLDER"
+        ? activePage
+        : payload.pages.find((p) => !p.isInTrash && p.kind !== "FOLDER");
+
     addProposal({
       id: generateId("tool"),
       toolName: "SET_REMINDER",
       previewSummary: `Criar lembrete: "${label}"`,
       previewLines: [
         `Quando: ${formatDatePt(remindDate, true)}`,
-        ...(activePage ? [`Ligado à nota: ${activePage.title}`] : []),
+        ...(safeTargetPage ? [`Ligado à nota: ${safeTargetPage.title}`] : []),
       ],
       arguments: {
         label,
         remindAt: remindDate.toISOString(),
-        pageId: activePage?.id ?? payload.pages[0]?.id ?? "",
+        pageId: safeTargetPage?.id ?? "",
       },
       status: "AWAITING_CONFIRMATION",
     });
