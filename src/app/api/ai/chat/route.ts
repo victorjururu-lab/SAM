@@ -97,7 +97,7 @@ function buildCacheKey(question: string, payload: SamAiPayload, provider: string
     .sort()
     .join("|");
   return simpleHash(
-    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}:${canvasStamp}:${cellsStamp}:${simpleHash(remStamp)}`
+    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.scopeDatabaseId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}:${canvasStamp}:${cellsStamp}:${simpleHash(remStamp)}`
   );
 }
 

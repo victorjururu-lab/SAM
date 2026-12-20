@@ -110,11 +110,32 @@ function parseNumberLoose(v: string): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  );
+}
+
 function parseIsoDateLoose(v: string): string | null {
   const t = v.trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  const iso = t.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (iso) {
+    const y = Number(iso[1]);
+    const m = Number(iso[2]);
+    const d = Number(iso[3]);
+    return isValidCalendarDate(y, m, d) ? t : null;
+  }
   const br = t.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (br) return `${br[3]}-${br[2]}-${br[1]}`;
+  if (br) {
+    const d = Number(br[1]);
+    const m = Number(br[2]);
+    const y = Number(br[3]);
+    return isValidCalendarDate(y, m, d) ? `${br[3]}-${br[2]}-${br[1]}` : null;
+  }
   return null;
 }
 

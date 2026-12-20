@@ -149,9 +149,10 @@ export function computeAggregation(
     case "LATEST_DATE":
     case "DATE_RANGE_DAYS": {
       const timestamps = nonEmptyItems
-        .map(({ cell }) =>
-          cell?.dateStart ? new Date(cell.dateStart).getTime() : NaN
-        )
+        .map(({ page, cell }) => {
+          const scalar = extractComparableScalar(page, targetProp, cell);
+          return scalar ? new Date(String(scalar)).getTime() : NaN;
+        })
         .filter((n) => !Number.isNaN(n))
         .sort((a, b) => a - b);
       if (!timestamps.length) return { display: "—" };

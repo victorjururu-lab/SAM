@@ -51,6 +51,10 @@ export async function saveOfflineSyncCache(
         db.close();
         resolve();
       };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
     } catch {
       db.close();
       resolve();

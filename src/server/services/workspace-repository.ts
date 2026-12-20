@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type {
@@ -24,6 +25,21 @@ import { computeDeterministicEmbedding } from "@/lib/ai/rag/indexer";
 const DATA_DIR = process.env.SAM_DATA_DIR || "X:/sam/.data";
 const VAULTS_FILE = path.join(DATA_DIR, "vaults-v2.json");
 const FIRESTORE_CHUNK_CHARS = 550_000;
+const VAULT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const FIRESTORE_WRITE_LOCK_MS = 25_000;
+
+async function deleteDocsInBatches(
+  db: ReturnType<typeof getAdminFirestore>,
+  refs: FirebaseFirestore.DocumentReference[]
+): Promise<void> {
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = db.batch();
+    for (const ref of refs.slice(i, i + 400)) {
+      batch.delete(ref);
+    }
+    await batch.commit();
+  }
+}
 
 export class SamSyncConflictError extends Error {
   serverRevision: number;
@@ -146,105 +162,162 @@ async function saveToFirestore(
   storage: SamMultiVaultStorage,
   options?: { expectedRevision?: number; force?: boolean }
 ): Promise<{ revision: number; savedAt: string }> {
+  for (const vaultId of Object.keys(storage.vaultSnapshots)) {
+    if (!VAULT_ID_RE.test(vaultId)) {
+      throw new Error("Identificador de cofre inválido.");
+    }
+  }
+
   const db = getAdminFirestore();
   const metaRef = db.doc(`users/${uid}/sam/meta`);
-  const metaSnap = await metaRef.get();
-  const currentRevision = metaSnap.exists
-    ? Number((metaSnap.data() as { revision?: number }).revision ?? 1)
-    : 0;
+  const lockOwner = crypto.randomUUID();
 
-  if (
-    !options?.force &&
-    options?.expectedRevision !== undefined &&
-    currentRevision > options.expectedRevision
-  ) {
-    const serverStorage = await loadFromFirestore(uid);
-    throw new SamSyncConflictError(serverStorage, currentRevision);
-  }
+  // Trava atômica + checagem de revisão para evitar lost updates entre dispositivos simultâneos
+  const lockResult = await db.runTransaction(async (tx) => {
+    const metaSnap = await tx.get(metaRef);
+    const metaData = metaSnap.exists
+      ? (metaSnap.data() as {
+          revision?: number;
+          writeLockOwner?: string | null;
+          writeLockUntil?: number;
+        })
+      : {};
+    const currentRevision = Number(metaData.revision ?? 0);
+    const lockUntil = Number(metaData.writeLockUntil ?? 0);
+    const activeLock =
+      Boolean(metaData.writeLockOwner) && Date.now() < lockUntil;
 
-  const nextRevision = currentRevision + 1;
-  const now = new Date().toISOString();
-
-  // Escreve cada cofre (usando subcoleção chunks se ultrapassar 550 KB, eliminando limite de 1 MB)
-  const activeIds = new Set(Object.keys(storage.vaultSnapshots));
-  for (const [vaultId, snap] of Object.entries(storage.vaultSnapshots)) {
-    const compacted = stripEmbeddingsForCloud(snap);
-    const json = JSON.stringify(compacted);
-    const vaultRef = db.doc(`users/${uid}/vaults/${vaultId}`);
-    const chunksCol = vaultRef.collection("chunks");
-
-    if (json.length > FIRESTORE_CHUNK_CHARS) {
-      const totalChunks = Math.ceil(json.length / FIRESTORE_CHUNK_CHARS);
-      const existingChunks = await chunksCol.listDocuments();
-      // Divide em sub-lotes de até 6 chunks (~3,3 MB) para nunca exceder o limite de 10 MB por WriteBatch do Firestore
-      const CHUNKS_PER_BATCH = 6;
-      for (let start = 0; start < totalChunks; start += CHUNKS_PER_BATCH) {
-        const batch = db.batch();
-        const end = Math.min(totalChunks, start + CHUNKS_PER_BATCH);
-        for (let i = start; i < end; i++) {
-          const slice = json.slice(
-            i * FIRESTORE_CHUNK_CHARS,
-            (i + 1) * FIRESTORE_CHUNK_CHARS
-          );
-          batch.set(chunksCol.doc(String(i)), { index: i, data: slice });
-        }
-        await batch.commit();
-      }
-      const staleChunks = existingChunks.filter(
-        (oldChunk) => Number(oldChunk.id) >= totalChunks
-      );
-      if (staleChunks.length > 0) {
-        for (let s = 0; s < staleChunks.length; s += 400) {
-          const delBatch = db.batch();
-          for (const oldChunk of staleChunks.slice(s, s + 400)) {
-            delBatch.delete(oldChunk);
-          }
-          await delBatch.commit();
-        }
-      }
-      await vaultRef.set({
-        vaultId,
-        updatedAt: now,
-        chunkCount: totalChunks,
-        snapshotJson: "",
-      });
-    } else {
-      const existingChunks = await chunksCol.listDocuments();
-      const batch = db.batch();
-      for (const oldChunk of existingChunks) {
-        batch.delete(oldChunk);
-      }
-      batch.set(vaultRef, {
-        vaultId,
-        updatedAt: now,
-        chunkCount: 0,
-        snapshotJson: json,
-      });
-      await batch.commit();
+    if (
+      activeLock ||
+      (!options?.force &&
+        options?.expectedRevision !== undefined &&
+        currentRevision > options.expectedRevision)
+    ) {
+      return { acquired: false as const, currentRevision };
     }
-  }
 
-  // Remove cofres excluídos pelo usuário (e seus chunks)
-  const existing = await db.collection(`users/${uid}/vaults`).listDocuments();
-  for (const docRef of existing) {
-    if (!activeIds.has(docRef.id)) {
-      const staleChunks = await docRef.collection("chunks").listDocuments();
-      const delBatch = db.batch();
-      for (const c of staleChunks) delBatch.delete(c);
-      delBatch.delete(docRef);
-      await delBatch.commit();
-    }
-  }
-
-  await metaRef.set({
-    schemaVersion: 2,
-    activeVaultId: storage.activeVaultId,
-    vaultsMeta: storage.vaultsMeta,
-    revision: nextRevision,
-    updatedAt: now,
+    tx.set(
+      metaRef,
+      {
+        writeLockOwner: lockOwner,
+        writeLockUntil: Date.now() + FIRESTORE_WRITE_LOCK_MS,
+      },
+      { merge: true }
+    );
+    return { acquired: true as const, currentRevision };
   });
 
-  return { revision: nextRevision, savedAt: now };
+  if (!lockResult.acquired) {
+    const serverStorage = await loadFromFirestore(uid);
+    throw new SamSyncConflictError(serverStorage, lockResult.currentRevision);
+  }
+
+  const nextRevision = lockResult.currentRevision + 1;
+  const now = new Date().toISOString();
+
+  try {
+    // Escreve cada cofre (usando subcoleção chunks se ultrapassar 550 KB, eliminando limite de 1 MB)
+    const activeIds = new Set(Object.keys(storage.vaultSnapshots));
+    for (const [vaultId, snap] of Object.entries(storage.vaultSnapshots)) {
+      const compacted = stripEmbeddingsForCloud(snap);
+      const json = JSON.stringify(compacted);
+      const vaultRef = db.doc(`users/${uid}/vaults/${vaultId}`);
+      const chunksCol = vaultRef.collection("chunks");
+
+      if (json.length > FIRESTORE_CHUNK_CHARS) {
+        const totalChunks = Math.ceil(json.length / FIRESTORE_CHUNK_CHARS);
+        const existingChunks = await chunksCol.listDocuments();
+        // Divide em sub-lotes de até 6 chunks (~3,3 MB) para nunca exceder o limite de 10 MB por WriteBatch do Firestore
+        const CHUNKS_PER_BATCH = 6;
+        for (let start = 0; start < totalChunks; start += CHUNKS_PER_BATCH) {
+          const batch = db.batch();
+          const end = Math.min(totalChunks, start + CHUNKS_PER_BATCH);
+          for (let i = start; i < end; i++) {
+            const slice = json.slice(
+              i * FIRESTORE_CHUNK_CHARS,
+              (i + 1) * FIRESTORE_CHUNK_CHARS
+            );
+            batch.set(chunksCol.doc(String(i)), { index: i, data: slice });
+          }
+          await batch.commit();
+        }
+        const staleChunks = existingChunks.filter(
+          (oldChunk) => Number(oldChunk.id) >= totalChunks
+        );
+        if (staleChunks.length > 0) {
+          await deleteDocsInBatches(db, staleChunks);
+        }
+        await vaultRef.set({
+          vaultId,
+          updatedAt: now,
+          chunkCount: totalChunks,
+          snapshotJson: "",
+        });
+      } else {
+        const existingChunks = await chunksCol.listDocuments();
+        if (existingChunks.length > 0) {
+          await deleteDocsInBatches(db, existingChunks);
+        }
+        await vaultRef.set({
+          vaultId,
+          updatedAt: now,
+          chunkCount: 0,
+          snapshotJson: json,
+        });
+      }
+    }
+
+    // Remove cofres excluídos pelo usuário (e seus chunks em lotes de 400)
+    const existing = await db.collection(`users/${uid}/vaults`).listDocuments();
+    for (const docRef of existing) {
+      if (!activeIds.has(docRef.id)) {
+        const staleChunks = await docRef.collection("chunks").listDocuments();
+        if (staleChunks.length > 0) {
+          await deleteDocsInBatches(db, staleChunks);
+        }
+        await docRef.delete();
+      }
+    }
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(metaRef);
+      const data = snap.exists
+        ? (snap.data() as { writeLockOwner?: string | null; revision?: number })
+        : {};
+      if (data.writeLockOwner && data.writeLockOwner !== lockOwner) {
+        throw new SamSyncConflictError(storage, Number(data.revision ?? nextRevision));
+      }
+      tx.set(metaRef, {
+        schemaVersion: 2,
+        activeVaultId: storage.activeVaultId,
+        vaultsMeta: storage.vaultsMeta,
+        revision: nextRevision,
+        updatedAt: now,
+        writeLockOwner: null,
+        writeLockUntil: 0,
+      });
+    });
+
+    return { revision: nextRevision, savedAt: now };
+  } catch (err) {
+    // Libera o lock caso a escrita falhe no meio (best-effort)
+    await db
+      .runTransaction(async (tx) => {
+        const snap = await tx.get(metaRef);
+        const owner = snap.exists
+          ? (snap.data() as { writeLockOwner?: string | null }).writeLockOwner
+          : null;
+        if (owner === lockOwner) {
+          tx.set(
+            metaRef,
+            { writeLockOwner: null, writeLockUntil: 0 },
+            { merge: true }
+          );
+        }
+      })
+      .catch(() => {});
+    throw err;
+  }
 }
 
 export async function loadMultiVaultStorage(
@@ -310,11 +383,11 @@ export async function saveMultiVaultStorage(
     revision: nextRevision,
     updatedAt: savedAt,
   };
-  memoryVaults = enriched;
   await fs.mkdir(DATA_DIR, { recursive: true });
   const tmpFile = `${VAULTS_FILE}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
   await fs.writeFile(tmpFile, JSON.stringify(enriched, null, 2), "utf-8");
   await fs.rename(tmpFile, VAULTS_FILE);
+  memoryVaults = enriched;
 
   // Grava pastas e arquivos .md e .canvas reais no Disco X:
   try {

@@ -646,6 +646,15 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     });
   }, []);
 
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
   // =========================================================================
   // INTERAÇÃO NO FUNDO DO QUADRO:
   // - Botão do meio (scroll click) -> arrastar/mover o quadro (Pan)
@@ -658,6 +667,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     if (e.button === 1) {
       e.preventDefault();
       e.stopPropagation();
+      activeDragCleanupRef.current?.();
       setIsPanning(true);
       const startX = e.clientX - panRef.current.x;
       const startY = e.clientY - panRef.current.y;
@@ -669,7 +679,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         setIsPanning(false);
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
+        if (activeDragCleanupRef.current === onUp) {
+          activeDragCleanupRef.current = null;
+        }
       };
+      activeDragCleanupRef.current = onUp;
       window.addEventListener("mousemove", onMove);
       window.addEventListener("mouseup", onUp);
       return;
@@ -680,6 +694,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     if ((e.target as HTMLElement).closest("[data-canvas-edge]")) return;
 
     // Clique esquerdo no fundo vazio: fecha menus/edição e inicia área de seleção
+    activeDragCleanupRef.current?.();
     setEditingNodeId(null);
     setColorPickerOpen(false);
     setAlignMenuOpen(false);
@@ -732,7 +747,11 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setMarquee(null);
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
     };
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };

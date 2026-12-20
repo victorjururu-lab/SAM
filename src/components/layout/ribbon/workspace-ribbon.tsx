@@ -52,7 +52,7 @@ import {
 import { parseMarkdownToBlocks } from "@/lib/import-export/converters";
 import { parseCsvForDatabase } from "@/lib/import-export/csv-importer";
 import { SamStorageSettingsPanel } from "@/components/storage/sam-storage-settings-panel";
-import { cn } from "@/lib/utils/cn";
+import { cn, formatLocalIsoDate } from "@/lib/utils/cn";
 
 const VAULT_ICONS = [...SAM_VAULT_ICON_KEYS];
 
@@ -750,11 +750,11 @@ export function WorkspaceIconRibbon({
                           const slug = (st.workspace.name || "sam-cofre")
                             .toLowerCase()
                             .replace(/[^a-z0-9]+/gi, "-");
-                          const today = new Date().toISOString().slice(0, 10);
+                          const today = formatLocalIsoDate(new Date());
                           a.href = url;
                           a.download = `sam-backup-${slug}-${today}.zip`;
                           a.click();
-                          URL.revokeObjectURL(url);
+                          window.setTimeout(() => URL.revokeObjectURL(url), 1000);
                           showToast("Backup .zip do cofre baixado!");
                         }}
                         className="flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-sam-ink-primary font-medium transition-colors"

@@ -43,12 +43,22 @@ export async function PUT(request: Request) {
       typeof body !== "object" ||
       body.schemaVersion !== 2 ||
       !body.vaultSnapshots ||
-      typeof body.vaultSnapshots !== "object"
+      typeof body.vaultSnapshots !== "object" ||
+      Array.isArray(body.vaultSnapshots)
     ) {
       return NextResponse.json(
         { error: "Formato de cofres inválido." },
         { status: 400 }
       );
+    }
+    const VAULT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+    for (const vaultId of Object.keys(body.vaultSnapshots)) {
+      if (!VAULT_ID_RE.test(vaultId)) {
+        return NextResponse.json(
+          { error: "Identificador de cofre inválido." },
+          { status: 400 }
+        );
+      }
     }
 
     const revHeader = request.headers.get("x-sam-expected-revision");

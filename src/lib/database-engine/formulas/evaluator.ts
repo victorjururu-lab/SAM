@@ -3,6 +3,8 @@
  * Suporta expressões matemáticas, lógicas, manipulação de strings, datas e prop("Coluna").
  */
 
+import { formatLocalIsoDate } from "@/lib/utils/cn";
+
 export type FormulaValue = string | number | boolean | Date | null;
 
 type Token =
@@ -383,7 +385,7 @@ class FormulaParser {
         return String(args[0] ?? "");
       case "now":
       case "today":
-        return new Date().toISOString().slice(0, 10);
+        return formatLocalIsoDate(new Date());
       case "datebetween": {
         const d1 = args[0] ? new Date(String(args[0])).getTime() : NaN;
         const d2 = args[1] ? new Date(String(args[1])).getTime() : NaN;

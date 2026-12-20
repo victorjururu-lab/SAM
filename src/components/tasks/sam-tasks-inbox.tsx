@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn } from "@/lib/utils/cn";
+import { cn, formatLocalIsoDate } from "@/lib/utils/cn";
 
 export function SamTasksInboxView() {
   const {
@@ -37,7 +37,7 @@ export function SamTasksInboxView() {
   const [quickTaskText, setQuickTaskText] = useState("");
   const [newRemLabel, setNewRemLabel] = useState("");
   const [newRemDate, setNewRemDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
+    formatLocalIsoDate(new Date())
   );
 
   const activePageById = useMemo(() => {
@@ -118,7 +118,7 @@ export function SamTasksInboxView() {
   const handleAddReminder = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newRemLabel.trim()) return;
-    const fallbackDay = new Date().toISOString().slice(0, 10);
+    const fallbackDay = formatLocalIsoDate(new Date());
     const chosenDay = /^\d{4}-\d{2}-\d{2}$/.test(newRemDate.trim())
       ? newRemDate.trim()
       : fallbackDay;

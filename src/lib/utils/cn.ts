@@ -102,3 +102,11 @@ export function sanitizeInlineHtml(raw?: string | null): string {
   }
   return clean;
 }
+
+/** Formata uma data no fuso horário LOCAL como `YYYY-MM-DD` (evita virar "amanhã" após 21h BRT em UTC) */
+export function formatLocalIsoDate(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}

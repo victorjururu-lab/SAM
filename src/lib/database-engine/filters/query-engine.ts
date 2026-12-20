@@ -8,6 +8,7 @@ import {
   extractComparableScalar,
   isCellEmpty,
 } from "@/lib/database-engine/rollups/calculator";
+import { formatLocalIsoDate } from "@/lib/utils/cn";
 
 export function createEmptyFilterGroup(): FilterGroup {
   return {
@@ -78,14 +79,16 @@ function evaluateCondition(
     rawScalar = resolveComputedText(prop);
   }
 
-  // Operadores relativos de data
+  // Operadores relativos de data (usam data local do usuário para evitar virar "amanhã" após 21h BRT)
   if (cond.operator.startsWith("date_")) {
     if (!rawScalar) return false;
-    const d = new Date(String(rawScalar));
+    const rawStr = String(rawScalar).trim();
+    const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(rawStr);
+    const d = isDateOnly ? new Date(`${rawStr}T00:00:00`) : new Date(rawStr);
     if (Number.isNaN(d.getTime())) return false;
     const now = new Date();
-    const todayStr = now.toISOString().slice(0, 10);
-    const dStr = d.toISOString().slice(0, 10);
+    const todayStr = formatLocalIsoDate(now);
+    const dStr = isDateOnly ? rawStr : formatLocalIsoDate(d);
 
     if (cond.operator === "date_is_today") {
       return dStr === todayStr;
@@ -120,14 +123,20 @@ function evaluateCondition(
   }
 
   if (prop.type === "MULTI_SELECT") {
-    const names = (cell?.optionIds ?? [])
-      .map((id) => prop.options.find((o) => o.id === id)?.name?.toLowerCase() ?? "")
-      .join(" | ");
+    const rawTarget = String(cond.value ?? "").trim();
+    if (!rawTarget) return true;
+    const target = rawTarget.toLowerCase();
     const ids = cell?.optionIds ?? [];
-    const target = String(cond.value ?? "").toLowerCase();
-    const has = ids.includes(String(cond.value)) || names.includes(target);
-    if (cond.operator === "contains" || cond.operator === "eq") return has;
-    if (cond.operator === "not_contains" || cond.operator === "neq") return !has;
+    const optNames = ids
+      .map((id) => prop.options.find((o) => o.id === id)?.name?.toLowerCase() ?? "")
+      .filter(Boolean);
+    const exactMatch = ids.includes(rawTarget) || optNames.includes(target);
+    const partialMatch =
+      ids.includes(rawTarget) || optNames.some((n) => n.includes(target));
+    if (cond.operator === "eq") return exactMatch;
+    if (cond.operator === "neq") return !exactMatch;
+    if (cond.operator === "contains") return partialMatch;
+    if (cond.operator === "not_contains") return !partialMatch;
   }
 
   // Comparações numéricas / datas
@@ -136,17 +145,24 @@ function evaluateCondition(
     prop.type === "AUTO_ID" ||
     prop.type === "DATE"
   ) {
+    if (
+      cond.value === undefined ||
+      cond.value === null ||
+      String(cond.value).trim() === ""
+    ) {
+      return true;
+    }
     const valNum =
       prop.type === "DATE"
         ? rawScalar
           ? new Date(String(rawScalar)).getTime()
           : NaN
-        : Number(rawScalar);
+        : rawScalar === null || rawScalar === ""
+          ? NaN
+          : Number(rawScalar);
     const targetNum =
       prop.type === "DATE"
-        ? cond.value
-          ? new Date(String(cond.value)).getTime()
-          : NaN
+        ? new Date(String(cond.value)).getTime()
         : Number(cond.value);
 
     if (Number.isNaN(valNum) || Number.isNaN(targetNum)) return false;
