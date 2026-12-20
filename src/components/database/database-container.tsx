@@ -247,7 +247,7 @@ export function DatabaseItemSidePeekDrawer() {
         className="flex-1"
         onClick={() => setSidePeekPageId(null)}
       />
-      <div className="w-full max-w-2xl h-screen bg-sam-canvas border-l border-sam-border shadow-sam-float flex flex-col overflow-hidden animate-sam-spring-in">
+      <div className="w-full max-w-2xl h-dvh bg-sam-canvas border-l border-sam-border shadow-sam-float flex flex-col overflow-hidden animate-sam-spring-in">
         {/* Topo do Side Peek */}
         <div className="h-11 px-4 border-b border-sam-border bg-sam-surface flex items-center justify-between text-xs shrink-0">
           <button

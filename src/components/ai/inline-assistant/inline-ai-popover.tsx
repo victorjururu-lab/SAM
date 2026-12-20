@@ -162,6 +162,7 @@ export function InlineAiPopover({
     setIsTodoOutput(action === "EXTRACT_TODOS");
 
     // Respeita bloqueio de privacidade do cofre tanto em Modo Convidado quanto em contas logadas
+    let privacyVerified = false;
     if (isGuest) {
       const guestPrefs = loadGuestAiPreferences();
       if (guestPrefs.preferences.blockedVaultIds.includes(activeVaultId)) {
@@ -171,7 +172,10 @@ export function InlineAiPopover({
         setLoading(false);
         return;
       }
-    } else if (typeof navigator === "undefined" || navigator.onLine) {
+      privacyVerified = true;
+    } else if (typeof navigator !== "undefined" && !navigator.onLine) {
+      privacyVerified = true;
+    } else {
       try {
         const cfgRes = await samFetch("/api/ai/config", { cache: "no-store" });
         if (cfgRes.ok) {
@@ -185,9 +189,10 @@ export function InlineAiPopover({
             setLoading(false);
             return;
           }
+          privacyVerified = true;
         }
       } catch {
-        // segue normalmente; o servidor também valida blockedVaultIds
+        // Mantém privacyVerified = false (não roda IA local sem confirmar blockedVaultIds; servidor também valida)
       }
     }
 
@@ -206,9 +211,10 @@ export function InlineAiPopover({
     }
 
     const preferLocal =
-      isGuest ||
-      (typeof navigator !== "undefined" && !navigator.onLine) ||
-      (browserLlm.prefs.preferLocalEngine && samBrowserLlm.canRunLocallyNow());
+      privacyVerified &&
+      (isGuest ||
+        (typeof navigator !== "undefined" && !navigator.onLine) ||
+        (browserLlm.prefs.preferLocalEngine && samBrowserLlm.canRunLocallyNow()));
 
     if (preferLocal) {
       setUsedEngine("local");
@@ -265,11 +271,12 @@ export function InlineAiPopover({
         }
       }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = (await res.json()) as { output?: string };
-      setPreview(data.output ?? "Sem resposta gerada.");
+      const data = (await res.json()) as { output?: string; warning?: string };
+      const bodyText = data.output ?? "Sem resposta gerada.";
+      setPreview(data.warning ? `⚠️ ${data.warning}\n\n${bodyText}` : bodyText);
     } catch {
-      // Se a nuvem falhar e houver IA Local pronta, tenta localmente automaticamente!
-      if (samBrowserLlm.canRunLocallyNow()) {
+      // Se a nuvem falhar e a privacidade do cofre já tiver sido verificada, tenta IA Local
+      if (privacyVerified && samBrowserLlm.canRunLocallyNow()) {
         try {
           setUsedEngine("local");
           const prompt = buildLocalInlinePrompt(action, opts, ragContext);
@@ -284,7 +291,11 @@ export function InlineAiPopover({
           // cai no fallback determinístico abaixo
         }
       }
-      setPreview(buildDeterministicInlineFallback(action));
+      setPreview(
+        privacyVerified
+          ? buildDeterministicInlineFallback(action)
+          : "Não foi possível verificar as configurações de privacidade deste cofre agora. Tente novamente em instantes."
+      );
     } finally {
       setLoading(false);
     }

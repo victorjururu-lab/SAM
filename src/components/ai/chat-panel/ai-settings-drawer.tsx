@@ -131,15 +131,6 @@ const PROVIDERS: Array<{
     keyLinkLabel: "Abrir Google AI Studio",
   },
   {
-    id: "mistral",
-    label: "Mistral AI",
-    shortLabel: "Mistral",
-    hint: "Ótimo português · plano gratuito sem cartão",
-    defaultModel: "mistral-small-latest",
-    keyUrl: "https://console.mistral.ai/api-keys/",
-    keyLinkLabel: "Criar chave grátis",
-  },
-  {
     id: "openrouter",
     label: "OpenRouter (Grátis)",
     shortLabel: "OpenRouter",
@@ -248,12 +239,17 @@ export function AiSettingsDrawer({
 
   const handleClearLocalCache = async () => {
     setClearingCache(true);
-    await Promise.all([
-      samBrowserLlm.clearCachedModels(),
-      samLocalEmbeddings.clearCache(),
-    ]);
-    samBrowserLlm.clearReplyCache();
-    setClearingCache(false);
+    try {
+      await Promise.all([
+        samBrowserLlm.clearCachedModels(),
+        samLocalEmbeddings.clearCache(),
+      ]);
+      samBrowserLlm.clearReplyCache();
+    } catch {
+      setStatusMsg("Não foi possível limpar todo o cache local agora.");
+    } finally {
+      setClearingCache(false);
+    }
   };
 
   const saveProviderSettings = async (overrideProvider?: ClientAiConfigState["provider"]) => {
@@ -271,8 +267,15 @@ export function AiSettingsDrawer({
           ollamaBaseUrl: ollamaUrl,
         }),
       });
-      const data = await res.json();
-      if (data.ok) {
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        configured?: boolean;
+        provider?: ClientAiConfigState["provider"];
+        maskedKeys?: ClientAiConfigState["maskedKeys"];
+        serverDefaultActive?: boolean;
+      };
+      if (res.ok && data.ok) {
         setApiKeyInput("");
         samBrowserLlm.setPrefs({ preferLocalEngine: false });
         onUpdated({
@@ -283,6 +286,8 @@ export function AiSettingsDrawer({
         });
         await onRefresh();
         setStatusMsg("Salvo e ativado!");
+      } else {
+        setStatusMsg(data.error || "Não consegui salvar esta configuração.");
       }
     } catch {
       setStatusMsg("Não consegui salvar agora.");
@@ -330,17 +335,27 @@ export function AiSettingsDrawer({
   const updatePref = async (
     patch: Partial<ClientAiConfigState["preferences"]>
   ) => {
-    const nextPrefs = { ...config.preferences, ...patch };
+    const prevPrefs = config.preferences;
+    const nextPrefs = { ...prevPrefs, ...patch };
     onUpdated({ preferences: nextPrefs });
     if (isGuest) {
       saveGuestAiPreferences({ preferences: nextPrefs, memories: config.memories });
       return;
     }
-    await samFetch("/api/ai/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preferences: nextPrefs }),
-    });
+    try {
+      const res = await samFetch("/api/ai/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ preferences: nextPrefs }),
+      });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+    } catch {
+      // Reverte a tela para o estado real salvo no servidor (crítico para cofre privado e só-ler)
+      onUpdated({ preferences: prevPrefs });
+      setStatusMsg("Não foi possível salvar essa preferência no servidor. Tente novamente.");
+    }
   };
 
   const toggleVaultPrivacy = async (vaultId: string) => {

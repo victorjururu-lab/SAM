@@ -55,7 +55,7 @@ export function VersionHistoryModal() {
           <div className="flex items-center gap-2">
             <History className="w-4 h-4 text-sam-accent" />
             <h3 className="text-sm font-semibold text-sam-ink-primary">
-              Histórico de Versões — {page?.title}
+              Histórico de Versões — {page?.title || "Nota"}
             </h3>
           </div>
           <div className="flex items-center gap-2">
@@ -85,6 +85,10 @@ export function VersionHistoryModal() {
             pageVersions.map((ver) => {
               const author =
                 users.find((u) => u.id === ver.authorId)?.name ?? "Autor";
+              const parsedDate = new Date(ver.createdAt);
+              const dateLabel = Number.isNaN(parsedDate.getTime())
+                ? "—"
+                : parsedDate.toLocaleString("pt-BR");
               return (
                 <div
                   key={ver.id}
@@ -100,7 +104,7 @@ export function VersionHistoryModal() {
                       </span>
                     </div>
                     <div className="text-[11px] text-sam-ink-muted mt-0.5">
-                      Por {author} em {new Date(ver.createdAt).toLocaleString("pt-BR")} ·{" "}
+                      Por {author} em {dateLabel} ·{" "}
                       {ver.blocksSnapshot.length} bloco(s)
                     </div>
                   </div>

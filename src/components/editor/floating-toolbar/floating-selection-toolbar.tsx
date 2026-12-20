@@ -106,7 +106,10 @@ export function FloatingSelectionToolbar({
     restoreSelectionRange(savedRange);
     let rendered = escapeHtml(latex);
     try {
-      rendered = katex.renderToString(latex, { throwOnError: false });
+      rendered = katex.renderToString(latex, {
+        throwOnError: false,
+        output: "html",
+      });
     } catch {
       rendered = escapeHtml(latex);
     }
