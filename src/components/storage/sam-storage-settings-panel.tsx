@@ -183,6 +183,10 @@ export function SamStorageSettingsPanel() {
       showToast("Convidados podem usar somente o aparelho ou o Google Drive.");
       return;
     }
+    if (next === "GOOGLE_DRIVE" && !getValidGoogleDriveToken()) {
+      await handleConnectDrive();
+      return;
+    }
     setMode(next);
     setMediaStorageMode(next);
 

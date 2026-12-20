@@ -124,6 +124,9 @@ async function ensureSamDriveFolder(accessToken: string): Promise<string> {
         )}?fields=id,trashed`,
         { headers: { Authorization: `Bearer ${accessToken}` } }
       );
+      if (checkRes.status === 401) {
+        throw new Error("DRIVE_TOKEN_EXPIRED");
+      }
       if (checkRes.ok) {
         const meta = (await checkRes.json()) as { id?: string; trashed?: boolean };
         if (meta.id && !meta.trashed) return meta.id;
@@ -139,6 +142,9 @@ async function ensureSamDriveFolder(accessToken: string): Promise<string> {
     `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name)&pageSize=1`,
     { headers: { Authorization: `Bearer ${accessToken}` } }
   );
+  if (searchRes.status === 401) {
+    throw new Error("DRIVE_TOKEN_EXPIRED");
+  }
   if (searchRes.ok) {
     const data = (await searchRes.json()) as { files?: Array<{ id: string }> };
     if (data.files?.[0]?.id) {
@@ -162,6 +168,9 @@ async function ensureSamDriveFolder(accessToken: string): Promise<string> {
       }),
     }
   );
+  if (createRes.status === 401) {
+    throw new Error("DRIVE_TOKEN_EXPIRED");
+  }
   if (!createRes.ok) {
     const errText = await createRes.text().catch(() => "");
     throw new Error(
@@ -224,6 +233,7 @@ async function uploadResumableToGoogleDrive(
   }
 
   let offset = 0;
+  let stalledCount = 0;
   const total = file.size;
 
   while (offset < total) {
@@ -245,12 +255,23 @@ async function uploadResumableToGoogleDrive(
 
     if (chunkRes.status === 308) {
       // 308 Resume Incomplete: avança para o próximo pedaço (respeita header Range se enviado)
+      const prevOffset = offset;
       const rangeHeader = chunkRes.headers.get("Range");
       if (rangeHeader) {
         const match = rangeHeader.match(/bytes=0-(\d+)/);
         offset = match ? Number(match[1]) + 1 : end;
       } else {
         offset = end;
+      }
+      if (offset <= prevOffset) {
+        stalledCount++;
+        if (stalledCount >= 3) {
+          throw new Error(
+            "O envio retomável para o Google Drive parou de avançar. Tente enviar novamente."
+          );
+        }
+      } else {
+        stalledCount = 0;
       }
       onProgress?.(Math.min(99, Math.round((offset / total) * 100)));
       continue;

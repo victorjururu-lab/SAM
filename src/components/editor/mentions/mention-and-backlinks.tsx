@@ -17,7 +17,7 @@ import {
 } from "@/lib/import-export/converters";
 import { buildWikiHyperlinkHtml } from "@/lib/utils/wiki-links";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn } from "@/lib/utils/cn";
+import { cn, escapeHtml } from "@/lib/utils/cn";
 
 interface MentionMenuProps {
   mode: "AT_MENTION" | "WIKI_LINK";
@@ -130,8 +130,17 @@ export function MentionAndWikiPopup({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeIndex, matchingPages, query]);
 
-  const todayISO = new Date().toISOString().slice(0, 10);
-  const tomorrowISO = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
+  const toLocalIsoDate = (date: Date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+  const nowDate = new Date();
+  const todayISO = toLocalIsoDate(nowDate);
+  const tomorrowDate = new Date(nowDate);
+  tomorrowDate.setDate(tomorrowDate.getDate() + 1);
+  const tomorrowISO = toLocalIsoDate(tomorrowDate);
 
   return (
     <div className="mt-1 w-80 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 z-50 animate-sam-spring-in text-xs">
@@ -202,7 +211,7 @@ export function MentionAndWikiPopup({
               onMouseDown={(e) => {
                 e.preventDefault();
                 onInsertHtml(
-                  `<span class="sam-mention-user inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium text-[0.9em]" data-mention-user="${u.id}" contenteditable="false">@${u.name}</span>`
+                  `<span class="sam-mention-user inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium text-[0.9em]" data-mention-user="${escapeHtml(u.id)}" contenteditable="false">@${escapeHtml(u.name)}</span>`
                 );
               }}
               className="w-full text-left px-2 py-1.5 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"
