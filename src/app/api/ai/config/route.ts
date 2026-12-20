@@ -23,6 +23,20 @@ import {
 } from "@/lib/firebase/admin";
 import { generateId } from "@/lib/utils/cn";
 
+const ALLOWED_PROVIDERS = new Set<string>([
+  "auto",
+  "groq",
+  "nvidia",
+  "google",
+  "mistral",
+  "openrouter",
+  "cloudflare",
+  "cohere",
+  "openai",
+  "anthropic",
+  "ollama",
+]);
+
 function isAllowedOllamaUrl(raw?: string): boolean {
   if (!raw || !raw.trim()) return true;
   // Bloqueia SSRF na nuvem: Ollama local só existe no modo computador local
@@ -143,6 +157,16 @@ export async function PUT(request: Request) {
       removeMemoryId?: string;
       toggleBlockedVaultId?: string;
     };
+
+    if (
+      body.provider !== undefined &&
+      (typeof body.provider !== "string" || !ALLOWED_PROVIDERS.has(body.provider))
+    ) {
+      return NextResponse.json(
+        { error: "Provedor de IA inválido." },
+        { status: 400 }
+      );
+    }
 
     const next = await updateUserAiConfigFile(user.uid, (cur) => {
       const updated = { ...cur };
@@ -344,11 +368,35 @@ export async function POST(request: Request) {
       chatModel?: string;
       ollamaBaseUrl?: string;
     } = {};
-    try {
-      const text = await request.text();
-      if (text.trim()) body = JSON.parse(text);
-    } catch {
-      // corpo vazio permitido
+    const text = await request.text();
+    if (text.trim()) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        return NextResponse.json(
+          { error: "Corpo da requisição JSON inválido." },
+          { status: 400 }
+        );
+      }
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return NextResponse.json(
+          { error: "Formato de teste inválido." },
+          { status: 400 }
+        );
+      }
+      body = parsed as typeof body;
+    }
+
+    if (
+      body.targetProvider !== undefined &&
+      (typeof body.targetProvider !== "string" ||
+        !ALLOWED_PROVIDERS.has(body.targetProvider))
+    ) {
+      return NextResponse.json(
+        { error: "Provedor de IA inválido." },
+        { status: 400 }
+      );
     }
 
     const { raw, effective: baseEffective } = await getEffectiveAiConfigForUser(

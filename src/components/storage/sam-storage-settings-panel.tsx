@@ -34,6 +34,7 @@ import {
 } from "@/lib/storage/local-media-store";
 import {
   collectLocalMediaUrlsFromSnapshots,
+  deleteLocalMediaUrls,
   syncLocalMediaUrlsToCloud,
 } from "@/lib/upload/upload-media";
 import { cn } from "@/lib/utils/cn";
@@ -151,6 +152,7 @@ export function SamStorageSettingsPanel() {
 
         if (result.synced > 0) {
           replaceMediaUrlsInAllVaults(result.urlMap);
+          await deleteLocalMediaUrls(result.syncedLocalUrls);
         }
 
         if (result.quotaExceeded) {

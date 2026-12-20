@@ -31,6 +31,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samConfirm } from "@/stores/dialog-store";
 import { disconnectGoogleDrive } from "@/lib/storage/google-drive-storage";
+import { clearLocalMediaUrlCache } from "@/lib/storage/local-media-store";
 import { samBrowserLlm } from "@/lib/ai/browser-llm";
 
 interface SamAuthContextValue {
@@ -139,6 +140,7 @@ export function SamAuthGate({ children }: { children: React.ReactNode }) {
 
   const handleExitGuestMode = () => {
     disconnectGoogleDrive();
+    clearLocalMediaUrlCache();
     samBrowserLlm.clearReplyCache();
     useWorkspaceStore.getState().resetForAccountChange();
     setGuestModeActive(false);
@@ -147,6 +149,7 @@ export function SamAuthGate({ children }: { children: React.ReactNode }) {
 
   const handleSignOut = async () => {
     disconnectGoogleDrive();
+    clearLocalMediaUrlCache();
     samBrowserLlm.clearReplyCache();
     useWorkspaceStore.getState().resetForAccountChange();
     setGuestModeActive(false);

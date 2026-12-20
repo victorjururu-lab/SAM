@@ -102,7 +102,7 @@ export async function saveLocalMediaBlob(
       db.close();
       resolve();
     };
-    tx.onerror = () => {
+    const handleFailure = () => {
       const errName = tx.error?.name || "";
       db.close();
       reject(
@@ -113,6 +113,8 @@ export async function saveLocalMediaBlob(
         )
       );
     };
+    tx.onerror = handleFailure;
+    tx.onabort = handleFailure;
   });
 
   const url = `${LOCAL_MEDIA_PREFIX}${id}`;
@@ -171,11 +173,26 @@ export async function deleteLocalMediaByUrl(rawUrl: string): Promise<void> {
         db.close();
         resolve();
       };
+      tx.onabort = () => {
+        db.close();
+        resolve();
+      };
     } catch {
       db.close();
       resolve();
     }
   });
+}
+
+export function clearLocalMediaUrlCache(): void {
+  for (const cached of resolvedUrlCache.values()) {
+    try {
+      URL.revokeObjectURL(cached);
+    } catch {
+      /* ignora */
+    }
+  }
+  resolvedUrlCache.clear();
 }
 
 export async function resolveLocalMediaUrl(rawUrl: string): Promise<string> {
@@ -317,6 +334,10 @@ export async function clearUnusedLocalMedia(
         resolve({ removed, freedBytes });
       };
       tx.onerror = () => {
+        db.close();
+        resolve({ removed, freedBytes });
+      };
+      tx.onabort = () => {
         db.close();
         resolve({ removed, freedBytes });
       };

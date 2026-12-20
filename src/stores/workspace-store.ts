@@ -57,6 +57,7 @@ import {
 import { getFirebaseClientAuth } from "@/lib/firebase/client";
 import {
   collectLocalMediaUrlsFromSnapshots,
+  deleteLocalMediaUrls,
   syncLocalMediaUrlsToCloud,
 } from "@/lib/upload/upload-media";
 import { getValidGoogleDriveToken } from "@/lib/storage/google-drive-storage";
@@ -475,6 +476,7 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistInFlight = false;
 let persistDirty = false;
+let accountEpoch = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const ragReindexTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const initialMulti = createInitialMultiVaultStorage();
@@ -1317,10 +1319,12 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
 
   resetForAccountChange: () => {
+    accountEpoch += 1;
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
     }
+    persistInFlight = false;
     persistDirty = false;
     for (const key of Object.keys(vaultUndoHistories)) {
       delete vaultUndoHistories[key];
@@ -1366,6 +1370,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         persistDirty = true;
         return;
       }
+      const myEpoch = accountEpoch;
       persistInFlight = true;
       persistDirty = false;
       try {
@@ -1386,6 +1391,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
         if (isGuestModeActive()) {
           await saveGuestVaultStorage(payload, true);
+          if (myEpoch !== accountEpoch) return;
           rawSet({ savingState: "saved", hasPendingOfflineChanges: false });
           return;
         }
@@ -1417,6 +1423,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           baseRevision: state.serverRevision ?? 1,
           cachedAt: new Date().toISOString(),
         });
+        if (myEpoch !== accountEpoch) return;
 
         if (typeof navigator !== "undefined" && !navigator.onLine) {
           rawSet({
@@ -1442,12 +1449,14 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           headers,
           body: JSON.stringify(compactPayload),
         });
+        if (myEpoch !== accountEpoch) return;
 
         if (res.status === 409) {
           const conflictData = (await res.json().catch(() => ({}))) as {
             serverRevision?: number;
             serverStorage?: SamMultiVaultStorage;
           };
+          if (myEpoch !== accountEpoch) return;
           if (conflictData.serverStorage) {
             rawSet({
               savingState: "conflict",
@@ -1465,6 +1474,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           const okData = (await res.json().catch(() => ({}))) as {
             revision?: number;
           };
+          if (myEpoch !== accountEpoch) return;
           const nextRev = okData.revision ?? (state.serverRevision ?? 0) + 1;
           rawSet({
             serverRevision: nextRev,
@@ -1481,6 +1491,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           });
         } else {
           const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (myEpoch !== accountEpoch) return;
           console.error("[SAM] Falha ao salvar na nuvem:", res.status, errData.error);
           rawSet({ hasPendingOfflineChanges: true, savingState: "offline" });
           get().showToast(
@@ -1490,6 +1501,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           );
         }
       } catch (err) {
+        if (myEpoch !== accountEpoch) return;
         console.error("[SAM] Erro de rede ao salvar:", err);
         rawSet({
           isOffline: true,
@@ -1497,10 +1509,12 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           savingState: "offline",
         });
       } finally {
-        persistInFlight = false;
-        if (persistDirty) {
-          persistDirty = false;
-          void flushSave(false);
+        if (myEpoch === accountEpoch) {
+          persistInFlight = false;
+          if (persistDirty) {
+            persistDirty = false;
+            void flushSave(false);
+          }
         }
       }
     };
@@ -1587,22 +1601,9 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       });
     });
 
-    const payload: SamMultiVaultStorage = {
-      schemaVersion: 2,
-      activeVaultId: firstImportedId,
-      vaultsMeta: mergedMeta,
-      vaultSnapshots: mergedSnapshots,
-    };
-
-    try {
-      await samFetch("/api/workspaces", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-    } finally {
-      rawSet({ savingState: "saved" });
-    }
+    // Persiste via persistToServer (envia x-sam-expected-revision, remove embeddings,
+    // trata erros/offline e mantém serverRevision atualizado para evitar conflito 409)
+    get().persistToServer({ force: true });
 
     get().showToast(
       `Importado${importedVaults > 1 ? "s" : ""} ${importedVaults} cofre${importedVaults > 1 ? "s" : ""} (${importedNotes} nota${importedNotes === 1 ? "" : "s"})!`
@@ -1613,21 +1614,30 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       Object.values(mergedSnapshots)
     );
     if (localUrls.length > 0) {
+      const syncEpoch = accountEpoch;
       const target = getValidGoogleDriveToken()
         ? "GOOGLE_DRIVE"
         : "FIREBASE_CLOUD";
-      void syncLocalMediaUrlsToCloud({ localUrls, target }).then((syncRes) => {
-        if (syncRes.synced > 0) {
-          get().replaceMediaUrlsInAllVaults(syncRes.urlMap);
-          get().showToast(
-            `${syncRes.synced} arquivo(s) locais sincronizado(s) com a nuvem!`
-          );
-        } else if (syncRes.quotaExceeded) {
-          get().showToast(
-            "Limite de 500 MB atingido — conecte seu Google Drive em Cofres → Arquivos para sincronizar os arquivos restantes."
-          );
+      void syncLocalMediaUrlsToCloud({ localUrls, target }).then(
+        async (syncRes) => {
+          if (syncEpoch !== accountEpoch) return;
+          if (syncRes.synced > 0) {
+            get().replaceMediaUrlsInAllVaults(syncRes.urlMap);
+            await deleteLocalMediaUrls(syncRes.syncedLocalUrls);
+          }
+          if (syncRes.quotaExceeded) {
+            get().showToast(
+              syncRes.synced > 0
+                ? `${syncRes.synced} arquivo(s) enviado(s), mas o limite de 500 MB da nuvem foi atingido — conecte seu Google Drive para o restante.`
+                : "Limite de 500 MB atingido — conecte seu Google Drive em Cofres → Arquivos para sincronizar os arquivos restantes."
+            );
+          } else if (syncRes.synced > 0) {
+            get().showToast(
+              `${syncRes.synced} arquivo(s) locais sincronizado(s) com a nuvem!`
+            );
+          }
         }
-      });
+      );
     }
 
     return { importedVaults, importedNotes };

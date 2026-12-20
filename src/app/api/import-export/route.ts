@@ -143,42 +143,116 @@ export async function POST(request: Request) {
       );
     }
     const mimeType = file.type || "application/octet-stream";
-    const safeName = `${Date.now()}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
+    const uniqueSuffix = crypto.randomUUID().slice(0, 8);
+    const safeName = `${Date.now()}_${uniqueSuffix}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 
     // Na nuvem (Firebase App Hosting), aplica trava global de 4,8 GB + limite de 500 MB por usuário
     if (isFirebaseServerEnabled()) {
-      const [globalUsage, usage] = await Promise.all([
+      const db = getAdminFirestore();
+      const globalRef = db.doc("sam_system/storageQuota");
+      const userRef = db.doc(`users/${user.uid}/sam/storageMeta`);
+
+      // Inicializa contadores a partir do bucket real se os documentos ainda não existirem
+      const [globalInit, userInit] = await Promise.all([
         getGlobalFirebaseStorageUsage(),
         getUserFirebaseStorageUsage(user.uid),
       ]);
 
-      if (
-        globalUsage.totalUsedBytes + bytes.length >
-        MAX_GLOBAL_FIREBASE_STORAGE_BYTES
-      ) {
-        return NextResponse.json(
-          {
-            code: "FIREBASE_GLOBAL_QUOTA_EXCEEDED",
-            error:
-              "A cota gratuita da nuvem do SAM (4,8 GB) foi atingida. Conecte seu Google Drive (15 GB grátis) ou use o armazenamento no aparelho em Cofres → Arquivos para continuar enviando sem limites.",
-            globalFull: true,
-          },
-          { status: 403 }
-        );
-      }
+      // Reserva cota atomicamente em transação para evitar overshoot em uploads paralelos
+      const reservation = await db.runTransaction(async (tx) => {
+        const [gSnap, uSnap] = await Promise.all([
+          tx.get(globalRef),
+          tx.get(userRef),
+        ]);
+        const gData = gSnap.exists
+          ? (gSnap.data() as { totalUsedBytes?: number; totalFileCount?: number })
+          : { totalUsedBytes: globalInit.totalUsedBytes, totalFileCount: globalInit.totalFileCount };
+        const uData = uSnap.exists
+          ? (uSnap.data() as { usedBytes?: number; fileCount?: number })
+          : { usedBytes: userInit.usedBytes, fileCount: userInit.fileCount };
 
-      if (usage.usedBytes + bytes.length > MAX_USER_FIREBASE_STORAGE_BYTES) {
+        const curGlobal = Math.max(0, Number(gData.totalUsedBytes ?? 0));
+        const curUser = Math.max(0, Number(uData.usedBytes ?? 0));
+
+        if (curGlobal + bytes.length > MAX_GLOBAL_FIREBASE_STORAGE_BYTES) {
+          return { ok: false as const, reason: "global" as const, usedBytes: curUser };
+        }
+        if (curUser + bytes.length > MAX_USER_FIREBASE_STORAGE_BYTES) {
+          return { ok: false as const, reason: "user" as const, usedBytes: curUser };
+        }
+
+        const nowIso = new Date().toISOString();
+        tx.set(
+          globalRef,
+          {
+            totalUsedBytes: curGlobal + bytes.length,
+            totalFileCount: Math.max(0, Number(gData.totalFileCount ?? 0)) + 1,
+            limitBytes: MAX_GLOBAL_FIREBASE_STORAGE_BYTES,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        tx.set(
+          userRef,
+          {
+            usedBytes: curUser + bytes.length,
+            fileCount: Math.max(0, Number(uData.fileCount ?? 0)) + 1,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        return { ok: true as const, nextUsed: curUser + bytes.length };
+      });
+
+      if (!reservation.ok) {
+        if (reservation.reason === "global") {
+          return NextResponse.json(
+            {
+              code: "FIREBASE_GLOBAL_QUOTA_EXCEEDED",
+              error:
+                "A cota gratuita da nuvem do SAM (4,8 GB) foi atingida. Conecte seu Google Drive (15 GB grátis) ou use o armazenamento no aparelho em Cofres → Arquivos para continuar enviando sem limites.",
+              globalFull: true,
+            },
+            { status: 403 }
+          );
+        }
         return NextResponse.json(
           {
             code: "FIREBASE_QUOTA_EXCEEDED",
             error:
               "Você atingiu o limite de 500 MB na nuvem do SAM. Conecte seu Google Drive (15 GB grátis) em Cofres → Arquivos para continuar enviando sem limites.",
-            usedBytes: usage.usedBytes,
+            usedBytes: reservation.usedBytes,
             limitBytes: MAX_USER_FIREBASE_STORAGE_BYTES,
           },
           { status: 403 }
         );
       }
+
+      const releaseQuota = async () => {
+        const nowIso = new Date().toISOString();
+        await Promise.all([
+          userRef
+            .set(
+              {
+                usedBytes: FieldValue.increment(-bytes.length),
+                fileCount: FieldValue.increment(-1),
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+            .catch(() => {}),
+          globalRef
+            .set(
+              {
+                totalUsedBytes: FieldValue.increment(-bytes.length),
+                totalFileCount: FieldValue.increment(-1),
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            )
+            .catch(() => {}),
+        ]);
+      };
 
       try {
         const bucket = getAdminStorageBucket();
@@ -204,35 +278,6 @@ export async function POST(request: Request) {
           },
         });
 
-        const nextUsed = usage.usedBytes + bytes.length;
-        const db = getAdminFirestore();
-        const nowIso = new Date().toISOString();
-        await Promise.all([
-          db
-            .doc(`users/${user.uid}/sam/storageMeta`)
-            .set(
-              {
-                usedBytes: FieldValue.increment(bytes.length),
-                fileCount: FieldValue.increment(1),
-                updatedAt: nowIso,
-              },
-              { merge: true }
-            )
-            .catch(() => {}),
-          db
-            .doc("sam_system/storageQuota")
-            .set(
-              {
-                totalUsedBytes: FieldValue.increment(bytes.length),
-                totalFileCount: FieldValue.increment(1),
-                limitBytes: MAX_GLOBAL_FIREBASE_STORAGE_BYTES,
-                updatedAt: nowIso,
-              },
-              { merge: true }
-            )
-            .catch(() => {}),
-        ]);
-
         const publicUrl = `https://firebasestorage.googleapis.com/v0/b/${bucket.name}/o/${encodeURIComponent(
           objectPath
         )}?alt=media&token=${downloadToken}`;
@@ -243,11 +288,14 @@ export async function POST(request: Request) {
           sizeBytes: bytes.length,
           url: publicUrl,
           storage: "firebase-storage",
-          usedBytes: nextUsed,
+          usedBytes: reservation.nextUsed,
           limitBytes: MAX_USER_FIREBASE_STORAGE_BYTES,
         });
       } catch {
-        // Fallback seguro caso o bucket do Firebase Storage ainda não tenha sido ativado no Console
+        // Estorna a reserva de cota se o upload falhar no bucket
+        await releaseQuota();
+
+        // Fallback seguro apenas para imagens pequenas caso o bucket não esteja acessível
         if (
           bytes.length <= 450 * 1024 &&
           /^image\/(png|jpeg|jpg|webp|gif)$/i.test(mimeType)
@@ -258,10 +306,19 @@ export async function POST(request: Request) {
             sizeBytes: bytes.length,
             url: `data:${mimeType};base64,${bytes.toString("base64")}`,
             storage: "inline-data-url",
-            usedBytes: usage.usedBytes,
+            usedBytes: Math.max(0, reservation.nextUsed - bytes.length),
             limitBytes: MAX_USER_FIREBASE_STORAGE_BYTES,
           });
         }
+
+        // Nunca grava em /tmp efêmero no Cloud Run/App Hosting (arquivo seria perdido no restart)
+        return NextResponse.json(
+          {
+            error:
+              "O armazenamento na nuvem do SAM está temporariamente indisponível. Tente novamente em instantes ou use o Google Drive / armazenamento no aparelho em Cofres → Arquivos.",
+          },
+          { status: 503 }
+        );
       }
     }
 

@@ -119,6 +119,57 @@ export function createZipArchive(entries: ZipFileEntry[]): Blob {
   return new Blob([out], { type: "application/zip" });
 }
 
+const MAX_ENTRY_UNCOMPRESSED_BYTES = 128 * 1024 * 1024; // 128 MB por arquivo (anti zip-bomb)
+const MAX_TOTAL_UNCOMPRESSED_BYTES = 512 * 1024 * 1024; // 512 MB no total
+
+async function inflateDeflateWithLimit(
+  rawSlice: Uint8Array,
+  maxBytes: number
+): Promise<Uint8Array | null> {
+  const ds = new DecompressionStream("deflate-raw");
+  const writer = ds.writable.getWriter();
+  const reader = ds.readable.getReader();
+
+  const writePromise = writer
+    .write(new Uint8Array(rawSlice))
+    .then(() => writer.close())
+    .catch(() => {
+      // Silencia rejeição se o stream abortar por entrada corrompida ou limite excedido
+    });
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        await writer.abort().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+    await writePromise;
+  } catch {
+    await reader.cancel().catch(() => {});
+    await writer.abort().catch(() => {});
+    await writePromise;
+    return null;
+  }
+
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
 /** Lê arquivos armazenados (método Store ou Deflate via DecompressionStream) de um .zip */
 export async function readZipEntries(
   buffer: ArrayBuffer
@@ -127,6 +178,7 @@ export async function readZipEntries(
   const view = new DataView(buffer);
   const dec = new TextDecoder("utf-8");
   const result = new Map<string, Uint8Array>();
+  let totalInflated = 0;
 
   // Localiza EOCD (End of Central Directory)
   let eocdPos = -1;
@@ -150,6 +202,7 @@ export async function readZipEntries(
     }
     const method = view.getUint16(pos + 10, true);
     const compSize = view.getUint32(pos + 20, true);
+    const uncompSize = view.getUint32(pos + 24, true);
     const nameLen = view.getUint16(pos + 28, true);
     const extraLen = view.getUint16(pos + 30, true);
     const commentLen = view.getUint16(pos + 32, true);
@@ -176,17 +229,27 @@ export async function readZipEntries(
     const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
 
     if (method === 0) {
+      if (
+        rawSlice.byteLength > MAX_ENTRY_UNCOMPRESSED_BYTES ||
+        totalInflated + rawSlice.byteLength > MAX_TOTAL_UNCOMPRESSED_BYTES
+      ) {
+        throw new Error("Arquivo ZIP excede o limite de segurança de descompressão.");
+      }
+      totalInflated += rawSlice.byteLength;
       result.set(name, rawSlice);
     } else if (method === 8 && typeof DecompressionStream !== "undefined") {
-      try {
-        const ds = new DecompressionStream("deflate-raw");
-        const writer = ds.writable.getWriter();
-        void writer.write(new Uint8Array(rawSlice));
-        void writer.close();
-        const inflated = await new Response(ds.readable).arrayBuffer();
-        result.set(name, new Uint8Array(inflated));
-      } catch {
-        // Ignora entrada comprimida incompatível
+      if (uncompSize > MAX_ENTRY_UNCOMPRESSED_BYTES) {
+        throw new Error("Arquivo dentro do ZIP excede o limite de segurança (128 MB).");
+      }
+      const remainingTotal = MAX_TOTAL_UNCOMPRESSED_BYTES - totalInflated;
+      if (remainingTotal <= 0) {
+        throw new Error("Arquivo ZIP excede o limite de segurança de descompressão.");
+      }
+      const entryLimit = Math.min(MAX_ENTRY_UNCOMPRESSED_BYTES, remainingTotal);
+      const inflated = await inflateDeflateWithLimit(rawSlice, entryLimit);
+      if (inflated) {
+        totalInflated += inflated.byteLength;
+        result.set(name, inflated);
       }
     }
   }

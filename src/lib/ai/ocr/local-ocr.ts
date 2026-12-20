@@ -118,19 +118,21 @@ export async function extractTextFromScannedPdfOffline(
   }
 
   const tempUrl = URL.createObjectURL(file);
-  const pdfDoc = await pdfjs.getDocument({
-    url: tempUrl,
-    disableAutoFetch: true,
-    disableStream: false,
-  }).promise;
-  const totalPages = pdfDoc.numPages;
-  const limit = Math.min(totalPages, maxPages);
-
-  const tesseract = await loadTesseract();
+  let pdfDoc: Awaited<ReturnType<PdfJsRenderModule["getDocument"]>["promise"]> | null = null;
   let worker: TesseractWorker | null = null;
+  let totalPages = 0;
   const pages: Array<{ pageNumber: number; text: string }> = [];
 
   try {
+    pdfDoc = await pdfjs.getDocument({
+      url: tempUrl,
+      disableAutoFetch: true,
+      disableStream: false,
+    }).promise;
+    totalPages = pdfDoc.numPages;
+    const limit = Math.min(totalPages, maxPages);
+
+    const tesseract = await loadTesseract();
     worker = await tesseract.createWorker("por+eng", 1);
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
@@ -162,7 +164,7 @@ export async function extractTextFromScannedPdfOffline(
   } finally {
     await worker?.terminate?.().catch(() => {});
     try {
-      await pdfDoc.destroy?.();
+      await pdfDoc?.destroy?.();
     } catch {
       /* ignora */
     }

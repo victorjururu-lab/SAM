@@ -214,9 +214,18 @@ export function collectLocalMediaUrlsFromSnapshots(
   return Array.from(found);
 }
 
+export async function deleteLocalMediaUrls(urls: string[]): Promise<void> {
+  const unique = Array.from(new Set(urls));
+  for (const url of unique) {
+    await deleteLocalMediaByUrl(url).catch(() => {});
+  }
+}
+
 /**
  * Sincroniza automaticamente todos os arquivos já enviados localmente (`sam-local-media://`)
  * para o Google Drive pessoal do usuário ou para a Nuvem do SAM (Firebase, até 500 MB).
+ * Os blobs locais NÃO são apagados aqui — o chamador deve chamar `deleteLocalMediaUrls`
+ * somente após substituir e salvar os novos links nos cofres (evitando perda em caso de queda).
  */
 export async function syncLocalMediaUrlsToCloud(params: {
   localUrls: string[];
@@ -224,6 +233,7 @@ export async function syncLocalMediaUrlsToCloud(params: {
   onProgress?: (done: number, total: number) => void;
 }): Promise<{
   urlMap: Record<string, string>;
+  syncedLocalUrls: string[];
   synced: number;
   failed: number;
   quotaExceeded: boolean;
@@ -232,6 +242,7 @@ export async function syncLocalMediaUrlsToCloud(params: {
   const { localUrls, target, onProgress } = params;
   const uniqueUrls = Array.from(new Set(localUrls));
   const urlMap: Record<string, string> = {};
+  const syncedLocalUrls: string[] = [];
   let synced = 0;
   let failed = 0;
   let quotaExceeded = false;
@@ -258,8 +269,8 @@ export async function syncLocalMediaUrlsToCloud(params: {
 
     if (uploadRes.ok) {
       urlMap[localUrl] = uploadRes.url;
+      syncedLocalUrls.push(localUrl);
       synced++;
-      await deleteLocalMediaByUrl(localUrl).catch(() => {});
     } else {
       failed++;
       lastError = uploadRes.error;
@@ -271,7 +282,7 @@ export async function syncLocalMediaUrlsToCloud(params: {
   }
 
   onProgress?.(uniqueUrls.length, uniqueUrls.length);
-  return { urlMap, synced, failed, quotaExceeded, lastError };
+  return { urlMap, syncedLocalUrls, synced, failed, quotaExceeded, lastError };
 }
 
 export function inferBlockTypeForFile(
