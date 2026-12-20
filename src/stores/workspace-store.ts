@@ -4094,15 +4094,36 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const idx = siblings.findIndex((s) => s.id === blk.id);
     const nextRank = siblings[idx + 1]?.sortOrder ?? null;
 
-    const clone: SamBlock = {
-      ...structuredClone(blk),
-      id: generateId("blk"),
-      sortOrder: rankBetween(blk.sortOrder, nextRank),
-      createdAt: now,
-      updatedAt: now,
+    // Clona o bloco e TODOS os seus descendentes (ex.: detalhes recolhíveis de checklist/toggle/colunas)
+    const idMap = new Map<string, string>();
+    const clones: SamBlock[] = [];
+    const visited = new Set<string>();
+
+    const cloneTree = (source: SamBlock, newParentId: string | null, rank: string) => {
+      if (visited.has(source.id)) return;
+      visited.add(source.id);
+      const newId = generateId("blk");
+      idMap.set(source.id, newId);
+      clones.push({
+        ...structuredClone(source),
+        id: newId,
+        parentBlockId: newParentId,
+        sortOrder: rank,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const children = state.blocks
+        .filter((c) => c.pageId === source.pageId && c.parentBlockId === source.id)
+        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      for (const ch of children) {
+        cloneTree(ch, newId, ch.sortOrder);
+      }
     };
 
-    const nextBlocks = [...state.blocks, clone];
+    cloneTree(blk, blk.parentBlockId, rankBetween(blk.sortOrder, nextRank));
+
+    const nextBlocks = [...state.blocks, ...clones];
     set({ blocks: nextBlocks });
     samYjsCollab.syncBlocksToYjs(
       blk.pageId,
@@ -4119,6 +4140,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const target = state.blocks.find((b) => b.id === targetId);
     if (!dragged || !target || dragged.pageId !== target.pageId) return;
     if (dragged.type === "COLUMN_LIST" || dragged.type === "COLUMN") return;
+
+    // Impede ciclos na árvore (ex.: arrastar checklist/toggle pai para dentro de um próprio filho/neto)
+    const blockById = new Map(state.blocks.map((b) => [b.id, b]));
+    const visitedAncestors = new Set<string>();
+    let cursorParentId = target.parentBlockId;
+    while (cursorParentId && !visitedAncestors.has(cursorParentId)) {
+      if (cursorParentId === dragged.id) return;
+      visitedAncestors.add(cursorParentId);
+      cursorParentId = blockById.get(cursorParentId)?.parentBlockId ?? null;
+    }
 
     const now = new Date().toISOString();
     const pageId = dragged.pageId;

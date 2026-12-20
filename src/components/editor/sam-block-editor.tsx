@@ -514,7 +514,14 @@ export function SamBlockEditor({
     return count;
   };
 
-  const renderBlockTree = (blk: SamBlock): React.ReactNode => {
+  const renderBlockTree = (
+    blk: SamBlock,
+    visited: Set<string> = new Set()
+  ): React.ReactNode => {
+    if (visited.has(blk.id)) return null;
+    const nextVisited = new Set(visited);
+    nextVisited.add(blk.id);
+
     if (blk.type === "COLUMN_LIST") {
       const columns = pageBlocks.filter(
         (c) => c.parentBlockId === blk.id && c.type === "COLUMN"
@@ -527,7 +534,7 @@ export function SamBlockEditor({
           onResize={resizeAdjacentColumns}
           renderColumnChildren={(col) => {
             const inner = pageBlocks.filter((x) => x.parentBlockId === col.id);
-            return inner.map((child) => renderBlockTree(child));
+            return inner.map((child) => renderBlockTree(child, nextVisited));
           }}
         />
       );
@@ -640,7 +647,7 @@ export function SamBlockEditor({
       >
         {childBlocks.length > 0 && (
           <div className="pl-5 mt-1 border-l border-sam-border/60 space-y-0.5">
-            {childBlocks.map((ch) => renderBlockTree(ch))}
+            {childBlocks.map((ch) => renderBlockTree(ch, nextVisited))}
           </div>
         )}
       </SingleBlockRow>

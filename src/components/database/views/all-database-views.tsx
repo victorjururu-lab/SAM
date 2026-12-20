@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
   PointerSensor,
@@ -99,12 +99,22 @@ export function DatabaseTableView({
     return found?.widthPx ?? (isTitle ? 280 : 165);
   };
 
+  const activeResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeResizeCleanupRef.current?.();
+      activeResizeCleanupRef.current = null;
+    };
+  }, []);
+
   const startColumnResize = (
     propId: string,
     isTitle: boolean,
     e: React.MouseEvent
   ) => {
     e.preventDefault();
+    activeResizeCleanupRef.current?.();
     const startX = e.clientX;
     const startW = getColWidth(propId, isTitle);
 
@@ -127,8 +137,12 @@ export function DatabaseTableView({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (activeResizeCleanupRef.current === onUp) {
+        activeResizeCleanupRef.current = null;
+      }
     };
 
+    activeResizeCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -730,6 +744,15 @@ export function DatabaseTimelineView({
         p.type === "RELATION" && p.relationTargetDatabaseId === database.id
     );
 
+  const activeBarDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeBarDragCleanupRef.current?.();
+      activeBarDragCleanupRef.current = null;
+    };
+  }, []);
+
   if (!dateProp) {
     return (
       <div className="p-6 rounded-sam-lg border border-sam-border text-xs text-sam-ink-muted text-center">
@@ -781,6 +804,7 @@ export function DatabaseTimelineView({
   ) => {
     e.preventDefault();
     e.stopPropagation();
+    activeBarDragCleanupRef.current?.();
     const startX = e.clientX;
     const curr = cellValues[item.id]?.[dateProp.id];
     const baseStart = parseSafeDateMs(curr?.dateStart) ?? anchorMs + 3 * 86400000;
@@ -806,8 +830,12 @@ export function DatabaseTimelineView({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (activeBarDragCleanupRef.current === onUp) {
+        activeBarDragCleanupRef.current = null;
+      }
     };
 
+    activeBarDragCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -1030,7 +1058,11 @@ export function DatabaseCalendarView({
     properties.find((p) => p.id === view.datePropertyId && p.type === "DATE") ??
     properties.find((p) => p.type === "DATE");
 
-  const [cursorDate, setCursorDate] = useState(() => new Date());
+  const getLocalTodayUtcAnchor = () => {
+    const now = new Date();
+    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  };
+  const [cursorDate, setCursorDate] = useState(getLocalTodayUtcAnchor);
 
   if (!dateProp) {
     return (
@@ -1108,7 +1140,7 @@ export function DatabaseCalendarView({
           </button>
           <button
             type="button"
-            onClick={() => setCursorDate(new Date())}
+            onClick={() => setCursorDate(getLocalTodayUtcAnchor())}
             className="px-2.5 py-1 rounded bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors"
           >
             Hoje
