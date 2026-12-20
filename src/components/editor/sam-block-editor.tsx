@@ -539,6 +539,8 @@ export function SamBlockEditor({
       <SingleBlockRow
         key={blk.id}
         block={blk}
+        hasChildren={childBlocks.length > 0}
+        childrenCount={childBlocks.length}
         numberedIndex={
           blk.type === "NUMBERED_LIST_ITEM" ? getNumberedIndex(blk) : 1
         }
@@ -1220,6 +1222,8 @@ function MultiColumnRow({
 
 interface SingleBlockRowProps {
   block: SamBlock;
+  hasChildren?: boolean;
+  childrenCount?: number;
   numberedIndex: number;
   readOnly: boolean;
   isHighlighted: boolean;
@@ -1243,6 +1247,8 @@ interface SingleBlockRowProps {
 
 function SingleBlockRow({
   block,
+  hasChildren = false,
+  childrenCount = 0,
   numberedIndex,
   readOnly,
   isHighlighted,
@@ -1299,7 +1305,20 @@ function SingleBlockRow({
 
   const isToggleType =
     block.type === "TOGGLE" || block.type.startsWith("TOGGLE_HEADING_");
+  const isCollapsibleTask = block.type === "TASK_ITEM" && hasChildren;
+  const isCollapsible = isToggleType || isCollapsibleTask;
   const isOpen = block.props.open ?? true;
+
+  const handleAddTaskDetails = () => {
+    updateBlock(block.id, { props: { open: true } });
+    const created = addBlock(block.pageId, null, "PARAGRAPH", {}, block.id);
+    requestAnimationFrame(() => {
+      const el = document.querySelector<HTMLElement>(
+        `[data-sam-editable="${created.id}"]`
+      );
+      if (el) placeCaretAtStart(el);
+    });
+  };
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
@@ -1753,23 +1772,66 @@ function SingleBlockRow({
 
     if (block.type === "TASK_ITEM") {
       return (
-        <div className="flex items-start gap-2 py-0.5">
-          <input
-            type="checkbox"
-            disabled={readOnly}
-            checked={Boolean(block.props.checked)}
-            onChange={(e) =>
-              updateBlock(block.id, { props: { checked: e.target.checked } })
-            }
-            className="mt-1.5 w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0"
-          />
-          <div
-            className={cn(
-              "flex-1 min-w-0",
-              block.props.checked && "line-through opacity-55"
+        <div className="py-0.5 group/task">
+          <div className="flex items-start gap-1.5">
+            {hasChildren && (
+              <button
+                type="button"
+                onClick={() => updateBlock(block.id, { props: { open: !isOpen } })}
+                title={isOpen ? "Recolher detalhes" : "Expandir detalhes"}
+                aria-label={isOpen ? "Recolher detalhes" : "Expandir detalhes"}
+                aria-expanded={isOpen}
+                className="mt-1 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary shrink-0 transition-colors"
+              >
+                {isOpen ? (
+                  <ChevronDown className="w-4 h-4" />
+                ) : (
+                  <ChevronRight className="w-4 h-4" />
+                )}
+              </button>
             )}
-          >
-            {editableNode}
+            <input
+              type="checkbox"
+              disabled={readOnly}
+              checked={Boolean(block.props.checked)}
+              onChange={(e) =>
+                updateBlock(block.id, { props: { checked: e.target.checked } })
+              }
+              className={cn(
+                "mt-1.5 w-4 h-4 rounded accent-indigo-600 cursor-pointer shrink-0",
+                !hasChildren && "ml-0.5"
+              )}
+            />
+            <div
+              className={cn(
+                "flex-1 min-w-0",
+                block.props.checked && "line-through opacity-55"
+              )}
+            >
+              {editableNode}
+            </div>
+            {!readOnly && !hasChildren && (
+              <button
+                type="button"
+                onClick={handleAddTaskDetails}
+                title="Adicionar texto recolhível neste item"
+                aria-label="Adicionar texto recolhível neste item"
+                className="mt-1 px-1.5 py-0.5 rounded text-[11px] text-sam-ink-faint hover:text-sam-accent hover:bg-sam-subtle opacity-55 sm:opacity-0 sm:group-hover/task:opacity-100 sm:focus-within:opacity-100 transition-all shrink-0 inline-flex items-center gap-0.5"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Detalhes</span>
+              </button>
+            )}
+            {hasChildren && !isOpen && (
+              <button
+                type="button"
+                onClick={() => updateBlock(block.id, { props: { open: true } })}
+                title="Expandir detalhes"
+                className="mt-1 px-1.5 py-0.5 rounded-full bg-sam-subtle text-[10px] font-medium text-sam-ink-muted hover:text-sam-accent shrink-0"
+              >
+                {childrenCount} {childrenCount === 1 ? "detalhe" : "detalhes"}
+              </button>
+            )}
           </div>
         </div>
       );
@@ -1920,6 +1982,20 @@ function SingleBlockRow({
                     Pedir ajuda à IA
                   </button>
 
+                  {block.type === "TASK_ITEM" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleAddTaskDetails();
+                        setMenuOpen(false);
+                      }}
+                      className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 text-sam-accent" />
+                      Adicionar texto recolhível
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -2012,7 +2088,18 @@ function SingleBlockRow({
           {slashPopup}
           {mentionPopup}
           {inlineAiPopup}
-          {(!isToggleType || isOpen) && children}
+          {(!isCollapsible || isOpen) && children}
+          {isCollapsibleTask && isOpen && !readOnly && (
+            <div className="pl-6 mt-0.5">
+              <button
+                type="button"
+                onClick={handleAddTaskDetails}
+                className="text-[11px] text-sam-ink-faint hover:text-sam-accent transition-colors"
+              >
+                + Adicionar detalhe
+              </button>
+            </div>
+          )}
         </div>
       </div>
 

@@ -328,34 +328,52 @@ export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
   const safeBlockHtml = (b: SamBlock) =>
     b.html ? sanitizeInlineHtml(b.html) : escapeHtml(b.plainText || "");
 
-  const body = pageBlocks
-    .map((b) => {
-      switch (b.type) {
-        case "HEADING_1":
-          return `<h1>${safeBlockHtml(b)}</h1>`;
-        case "HEADING_2":
-          return `<h2>${safeBlockHtml(b)}</h2>`;
-        case "HEADING_3":
-          return `<h3>${safeBlockHtml(b)}</h3>`;
-        case "HEADING_4":
-          return `<h4>${safeBlockHtml(b)}</h4>`;
-        case "HEADING_5":
-          return `<h5>${safeBlockHtml(b)}</h5>`;
-        case "HEADING_6":
-          return `<h6>${safeBlockHtml(b)}</h6>`;
-        case "QUOTE":
-          return `<blockquote>${safeBlockHtml(b)}</blockquote>`;
-        case "CODE_BLOCK":
-          return `<pre><code>${escapeHtml(b.plainText || "")}</code></pre>`;
-        case "DIVIDER":
-          return `<hr />`;
-        case "TASK_ITEM":
-          return `<div><input type="checkbox" ${b.props.checked ? "checked" : ""} disabled /> ${safeBlockHtml(b)}</div>`;
-        default:
-          return `<p>${safeBlockHtml(b)}</p>`;
+  const renderBlockHtml = (b: SamBlock): string => {
+    const childBlocks = blocks
+      .filter((c) => c.parentBlockId === b.id)
+      .sort((a, c) => a.sortOrder.localeCompare(c.sortOrder));
+    const childrenHtml = childBlocks.map(renderBlockHtml).join("\n");
+
+    switch (b.type) {
+      case "HEADING_1":
+        return `<h1>${safeBlockHtml(b)}</h1>${childrenHtml}`;
+      case "HEADING_2":
+        return `<h2>${safeBlockHtml(b)}</h2>${childrenHtml}`;
+      case "HEADING_3":
+        return `<h3>${safeBlockHtml(b)}</h3>${childrenHtml}`;
+      case "HEADING_4":
+        return `<h4>${safeBlockHtml(b)}</h4>${childrenHtml}`;
+      case "HEADING_5":
+        return `<h5>${safeBlockHtml(b)}</h5>${childrenHtml}`;
+      case "HEADING_6":
+        return `<h6>${safeBlockHtml(b)}</h6>${childrenHtml}`;
+      case "QUOTE":
+        return `<blockquote>${safeBlockHtml(b)}${childrenHtml}</blockquote>`;
+      case "CODE_BLOCK":
+        return `<pre><code>${escapeHtml(b.plainText || "")}</code></pre>`;
+      case "DIVIDER":
+        return `<hr />`;
+      case "TASK_ITEM": {
+        const checkbox = `<input type="checkbox" ${b.props.checked ? "checked" : ""} disabled /> ${safeBlockHtml(b)}`;
+        if (childBlocks.length > 0) {
+          const openAttr = b.props.open === false ? "" : " open";
+          return `<details${openAttr}><summary>${checkbox}</summary><div style="padding-left:20px;margin-top:4px">${childrenHtml}</div></details>`;
+        }
+        return `<div>${checkbox}</div>`;
       }
-    })
-    .join("\n");
+      case "TOGGLE":
+      case "TOGGLE_HEADING_1":
+      case "TOGGLE_HEADING_2":
+      case "TOGGLE_HEADING_3": {
+        const openAttr = b.props.open === false ? "" : " open";
+        return `<details${openAttr}><summary>${safeBlockHtml(b)}</summary><div style="padding-left:20px;margin-top:4px">${childrenHtml}</div></details>`;
+      }
+      default:
+        return `<p>${safeBlockHtml(b)}</p>${childrenHtml}`;
+    }
+  };
+
+  const body = pageBlocks.map(renderBlockHtml).join("\n");
 
   return `<!DOCTYPE html>
 <html lang="pt-BR">
