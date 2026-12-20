@@ -10,6 +10,7 @@ import type { SamBlock } from "@/types/workspace";
  */
 class SamYjsCollabManager {
   private docs = new Map<string, Y.Doc>();
+  private lastSyncedSignature = new Map<string, string>();
   private channel: BroadcastChannel | null = null;
   private listeners = new Map<string, Set<(blocks: SamBlock[]) => void>>();
   private activePeers = new Map<
@@ -26,9 +27,13 @@ class SamYjsCollabManager {
         if (!msg || msg.senderTabId === this.tabId) return;
 
         if (msg.type === "YJS_UPDATE" && msg.docId && msg.update) {
-          const doc = this.getOrCreateDoc(msg.docId);
-          const uint8 = new Uint8Array(msg.update);
-          Y.applyUpdate(doc, uint8, "remote-peer");
+          try {
+            const doc = this.getOrCreateDoc(msg.docId);
+            const uint8 = new Uint8Array(msg.update);
+            Y.applyUpdate(doc, uint8, "remote-peer");
+          } catch {
+            // Ignora mensagem CRDT malformada no BroadcastChannel
+          }
         } else if (msg.type === "PRESENCE_PING" && msg.peer) {
           this.activePeers.set(msg.peer.tabId, {
             ...msg.peer,
@@ -68,12 +73,30 @@ class SamYjsCollabManager {
 
   syncBlocksToYjs(pageId: string, blocks: SamBlock[]): Uint8Array {
     const doc = this.getOrCreateDoc(pageId);
+    const sig = JSON.stringify(blocks);
+    if (this.lastSyncedSignature.get(pageId) === sig) {
+      return Y.encodeStateAsUpdate(doc);
+    }
+    this.lastSyncedSignature.set(pageId, sig);
     const yBlocks = doc.getArray<SamBlock>("blocks");
     doc.transact(() => {
       yBlocks.delete(0, yBlocks.length);
       yBlocks.insert(0, blocks);
     }, "local-editor");
     return Y.encodeStateAsUpdate(doc);
+  }
+
+  clearAllDocs(): void {
+    for (const doc of this.docs.values()) {
+      try {
+        doc.destroy();
+      } catch {
+        /* ignora */
+      }
+    }
+    this.docs.clear();
+    this.lastSyncedSignature.clear();
+    this.activePeers.clear();
   }
 
   subscribePage(

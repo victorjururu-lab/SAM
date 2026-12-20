@@ -95,6 +95,6 @@ self.addEventListener("fetch", (event) => {
         void putInCache(req, res);
         return res;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.match(req).then((r) => r || new Response("", { status: 503 })))
   );
 });

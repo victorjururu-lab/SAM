@@ -71,16 +71,17 @@ export function DatabaseChartView({
             : ["__NONE__"]
           : [gCell?.optionId ?? "__NONE__"];
 
-      const numVal =
-        metricProp &&
-        typeof cellValues[item.id]?.[metricProp.id]?.number === "number"
-          ? (cellValues[item.id]![metricProp.id]!.number as number)
-          : 0;
+      const rawNum = metricProp
+        ? cellValues[item.id]?.[metricProp.id]?.number
+        : undefined;
+      const hasNum = typeof rawNum === "number" && Number.isFinite(rawNum);
 
       for (const oid of optIds) {
         const b = buckets.get(oid) ?? buckets.get("__NONE__")!;
         b.count += 1;
-        b.nums.push(numVal);
+        if (hasNum) {
+          b.nums.push(rawNum);
+        }
       }
     }
 

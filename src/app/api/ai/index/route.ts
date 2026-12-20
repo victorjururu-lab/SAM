@@ -35,7 +35,11 @@ export async function POST(request: Request) {
     const emb = getSamEmbeddingModel(cfg);
     if (emb) {
       try {
-        const { embeddings } = await embedMany({ model: emb.model, values: safeTexts });
+        const { embeddings } = await embedMany({
+          model: emb.model,
+          values: safeTexts,
+          abortSignal: AbortSignal.timeout(15000),
+        });
         return NextResponse.json({
           provider: emb.provider,
           dimensions: emb.dimensions,

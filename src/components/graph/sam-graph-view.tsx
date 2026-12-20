@@ -230,21 +230,36 @@ export function SamGraphView({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
       if (!moved) {
         openPageInTab(nodeId, { inNewTab: false });
       }
       draggingIdRef.current = null;
     };
 
+    activeDragCleanupRef.current?.();
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
   };
 
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
+
   const startBgPan = (e: React.PointerEvent<SVGSVGElement>) => {
     if (draggingIdRef.current) return;
     const svg = svgRef.current;
     if (!svg) return;
+    activeDragCleanupRef.current?.();
     setIsPanningBg(true);
     const startX = e.clientX;
     const startY = e.clientY;
@@ -265,7 +280,11 @@ export function SamGraphView({
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
     };
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);

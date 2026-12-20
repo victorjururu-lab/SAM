@@ -123,15 +123,11 @@ export async function loadUserAiConfigFile(
   if (!isFirebaseServerEnabled()) {
     return readAiConfigFile();
   }
-  try {
-    const snap = await getAdminFirestore()
-      .doc(`users/${uid}/sam/aiConfig`)
-      .get();
-    if (snap.exists) {
-      return (snap.data() as SamAiConfigFile) ?? {};
-    }
-  } catch {
-    // Primeiro acesso
+  const snap = await getAdminFirestore()
+    .doc(`users/${uid}/sam/aiConfig`)
+    .get();
+  if (snap.exists) {
+    return (snap.data() as SamAiConfigFile) ?? {};
   }
   return {};
 }
@@ -143,12 +139,15 @@ export async function updateUserAiConfigFile(
   if (!isFirebaseServerEnabled()) {
     return updateAiConfigFile(patch);
   }
-  const cur = await loadUserAiConfigFile(uid);
-  const next = patch({ ...cur });
-  await getAdminFirestore()
-    .doc(`users/${uid}/sam/aiConfig`)
-    .set(next, { merge: false });
-  return next;
+  const db = getAdminFirestore();
+  const ref = db.doc(`users/${uid}/sam/aiConfig`);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const cur = snap.exists ? ((snap.data() as SamAiConfigFile) ?? {}) : {};
+    const next = patch({ ...cur });
+    tx.set(ref, next, { merge: false });
+    return next;
+  });
 }
 
 export const CASCADE_PROVIDER_ORDER: SamCloudKeyProvider[] = [

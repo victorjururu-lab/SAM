@@ -2,7 +2,6 @@
 
 import React from "react";
 import {
-  Download,
   FilePlus2,
   FolderOpen,
   Search,
@@ -10,7 +9,6 @@ import {
   Vault,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
-import { usePwaInstall } from "@/components/pwa/pwa-register";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { cn } from "@/lib/utils/cn";
 
@@ -30,7 +28,6 @@ export function MobileBottomNav() {
     setVaultSwitcherOpen,
   } = useWorkspaceStore();
 
-  const { canInstall, installApp } = usePwaInstall();
   const mobilePos = useAppearanceStore((s) => s.config.layout.mobileNavPosition);
 
   return (
@@ -89,24 +86,16 @@ export function MobileBottomNav() {
           }}
         />
 
-        {canInstall ? (
-          <MobileTabBtn
-            icon={<Download className="w-5 h-5" />}
-            label="Instalar"
-            onClick={installApp}
-          />
-        ) : (
-          <MobileTabBtn
-            icon={<Vault className="w-5 h-5" />}
-            label="Cofres"
-            onClick={() => {
-              setSidebarOpen(false);
-              setAiPanelOpen(false);
-              setConnectionsPanelOpen(false);
-              setVaultSwitcherOpen(true);
-            }}
-          />
-        )}
+        <MobileTabBtn
+          icon={<Vault className="w-5 h-5" />}
+          label="Cofres"
+          onClick={() => {
+            setSidebarOpen(false);
+            setAiPanelOpen(false);
+            setConnectionsPanelOpen(false);
+            setVaultSwitcherOpen(true);
+          }}
+        />
       </div>
     </nav>
   );

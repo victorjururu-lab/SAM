@@ -1014,12 +1014,18 @@ export function PropertyCellEditor({
         </a>
       )}
       {property.type === "EMAIL" && cell?.text && (
-        <a href={`mailto:${cell.text}`} className="text-sam-accent shrink-0">
+        <a
+          href={`mailto:${cell.text.replace(/[\r\n\s]+/g, "")}`}
+          className="text-sam-accent shrink-0"
+        >
           <Mail className="w-3 h-3" />
         </a>
       )}
       {property.type === "PHONE" && cell?.text && (
-        <a href={`tel:${cell.text}`} className="text-sam-accent shrink-0">
+        <a
+          href={`tel:${cell.text.replace(/[^0-9+*#(),;-]/g, "")}`}
+          className="text-sam-accent shrink-0"
+        >
           <Phone className="w-3 h-3" />
         </a>
       )}

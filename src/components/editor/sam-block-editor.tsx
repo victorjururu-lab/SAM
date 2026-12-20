@@ -70,7 +70,7 @@ import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
-import { cn, sanitizeInlineHtml, stripHtmlToText } from "@/lib/utils/cn";
+import { cn, copyTextSafely, sanitizeInlineHtml, stripHtmlToText } from "@/lib/utils/cn";
 import {
   inferBlockTypeForFile,
   uploadSamFile,
@@ -2033,9 +2033,16 @@ function SingleBlockRow({
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       const url = `${window.location.origin}/?page=${block.pageId}#block-${block.id}`;
-                      navigator.clipboard?.writeText(url);
+                      const ok = await copyTextSafely(url);
+                      useWorkspaceStore
+                        .getState()
+                        .showToast(
+                          ok
+                            ? "Link do trecho copiado!"
+                            : "Não foi possível copiar o link neste navegador."
+                        );
                       setMenuOpen(false);
                     }}
                     className="w-full text-left px-2 py-1.5 rounded hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-secondary"

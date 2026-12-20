@@ -2,7 +2,10 @@ import { NextResponse } from "next/server";
 import { generateText } from "ai";
 import {
   buildCascadeCandidates,
+  createModelForProvider,
+  discoverFallbackModelForProvider,
   markCandidateCooldown,
+  MODEL_RETIRED_ERROR_RE,
 } from "@/lib/ai/providers/registry";
 import { tokenizeForSearch } from "@/lib/ai/rag/indexer";
 import { getEffectiveAiConfigForUser, hasConfiguredLlm } from "@/lib/ai/providers/ai-config";
@@ -68,20 +71,48 @@ export async function POST(request: Request) {
     if (hasConfiguredLlm(cfg)) {
       const candidates = buildCascadeCandidates(cfg);
       for (const cand of candidates) {
+        let model = cand.model;
+        let modelId = cand.modelId;
         const ac = new AbortController();
         const timer = setTimeout(() => ac.abort(), 18000);
         try {
           const { text } = await generateText({
-            model: cand.model,
+            model,
             prompt: `${promptPrefix}\n\nITEM:\n${fullText}`,
             abortSignal: ac.signal,
           });
           if (text.trim()) {
             return NextResponse.json({ result: text.trim() });
           }
-        } catch {
+        } catch (candErr) {
+          const msg = candErr instanceof Error ? candErr.message : String(candErr);
+          if (MODEL_RETIRED_ERROR_RE.test(msg)) {
+            const discovered = await discoverFallbackModelForProvider(
+              cand.provider,
+              cand.apiKey,
+              [modelId]
+            );
+            if (discovered) {
+              const retryAc = new AbortController();
+              const retryTimer = setTimeout(() => retryAc.abort(), 18000);
+              try {
+                modelId = discovered;
+                model = createModelForProvider(cand.provider, cand.apiKey, discovered);
+                const { text } = await generateText({
+                  model,
+                  prompt: `${promptPrefix}\n\nITEM:\n${fullText}`,
+                  abortSignal: retryAc.signal,
+                });
+                if (text.trim()) return NextResponse.json({ result: text.trim() });
+              } catch {
+                // segue para próximo candidato
+              } finally {
+                clearTimeout(retryTimer);
+              }
+            }
+          }
           if (cfg.provider === "auto") {
-            markCandidateCooldown(cand.provider, cand.modelId, 60 * 1000);
+            markCandidateCooldown(cand.provider, modelId, 60 * 1000);
           }
         } finally {
           clearTimeout(timer);

@@ -100,6 +100,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Ação de escrita inválida." }, { status: 400 });
     }
 
+    let manualProviderFailed = false;
+    let lastProviderError: string | undefined;
     if (hasConfiguredLlm(cfg)) {
       const candidates = buildCascadeCandidates(cfg);
       const memHint = cfg.memories.length
@@ -121,10 +123,11 @@ export async function POST(request: Request) {
             abortSignal: ac.signal,
           });
           if (text.trim()) {
-            return NextResponse.json({ output: text.trim() });
+            return NextResponse.json({ output: text.trim(), usedProvider: cand.provider });
           }
         } catch (candErr) {
           const msg = candErr instanceof Error ? candErr.message : String(candErr);
+          lastProviderError = msg.slice(0, 160);
           if (MODEL_RETIRED_ERROR_RE.test(msg)) {
             const discovered = await discoverFallbackModelForProvider(
               cand.provider,
@@ -143,7 +146,9 @@ export async function POST(request: Request) {
                   prompt,
                   abortSignal: retryAc.signal,
                 });
-                if (text.trim()) return NextResponse.json({ output: text.trim() });
+                if (text.trim()) {
+                  return NextResponse.json({ output: text.trim(), usedProvider: cand.provider });
+                }
               } catch {
                 // segue para próximo candidato
               } finally {
@@ -153,6 +158,8 @@ export async function POST(request: Request) {
           }
           if (cfg.provider === "auto") {
             markCandidateCooldown(cand.provider, modelId, 60 * 1000);
+          } else {
+            manualProviderFailed = true;
           }
         } finally {
           clearTimeout(timer);
@@ -245,7 +252,15 @@ export async function POST(request: Request) {
       }
     }
 
-    return NextResponse.json({ output });
+    return NextResponse.json({
+      output,
+      usedProvider: "local-fallback",
+      ...(manualProviderFailed
+        ? {
+            warning: `O provedor selecionado (${cfg.provider}) falhou${lastProviderError ? `: ${lastProviderError}` : ""}. Retornei uma sugestão local.`,
+          }
+        : {}),
+    });
   } catch (err) {
     if (err instanceof SamAuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

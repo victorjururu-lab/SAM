@@ -28,7 +28,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamBlock } from "@/types/workspace";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn, escapeHtml, sanitizeHrefUrl, sanitizeInlineHtml } from "@/lib/utils/cn";
+import { cn, copyTextSafely, escapeHtml, sanitizeHrefUrl, sanitizeInlineHtml } from "@/lib/utils/cn";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import {
@@ -323,10 +323,12 @@ export function CodeBlockRenderer({
           </button>
           <button
             type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(block.plainText);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1800);
+            onClick={async () => {
+              const ok = await copyTextSafely(block.plainText);
+              if (ok) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1800);
+              }
             }}
             className="px-2 py-0.5 rounded bg-sam-elevated border border-sam-border text-sam-ink-primary text-[11px] flex items-center gap-1"
           >

@@ -91,7 +91,7 @@ export function SamCustomizerDrawer() {
     a.href = url;
     a.download = `tema-sam-${config.presetId}.json`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setStatusMsg("Tema exportado com sucesso!");
     setTimeout(() => setStatusMsg(null), 2500);
   };

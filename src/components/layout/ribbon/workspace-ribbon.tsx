@@ -826,40 +826,47 @@ export function WorkspaceIconRibbon({
                         if (files.length === 0) return;
                         let notes = 0;
                         let dbs = 0;
+                        let failed = 0;
                         for (let i = 0; i < files.length; i++) {
                           const f = files[i];
-                          const text = await f.text();
-                          const lower = f.name.toLowerCase();
-                          const base = f.name.replace(/\.[^.]+$/, "");
-                          if (lower.endsWith(".csv")) {
-                            const parsed = parseCsvForDatabase(text);
-                            if (parsed.columns.length > 0) {
-                              importCsvAsDatabase({
-                                title: base,
-                                columns: parsed.columns,
-                                rows: parsed.rows,
-                              });
-                              dbs++;
+                          try {
+                            const text = await f.text();
+                            const lower = f.name.toLowerCase();
+                            const base = f.name.replace(/\.[^.]+$/, "");
+                            if (lower.endsWith(".csv")) {
+                              const parsed = parseCsvForDatabase(text);
+                              if (parsed.columns.length > 0) {
+                                importCsvAsDatabase({
+                                  title: base,
+                                  columns: parsed.columns,
+                                  rows: parsed.rows,
+                                });
+                                dbs++;
+                              }
+                            } else {
+                              const { title, blocks } = parseMarkdownToBlocks(
+                                text,
+                                "temp",
+                                currentUserId
+                              );
+                              importBlocksIntoNewPage(
+                                lower.endsWith(".md") || lower.endsWith(".markdown")
+                                  ? title
+                                  : base,
+                                blocks,
+                                null,
+                                { navigate: i === files.length - 1 }
+                              );
+                              notes++;
                             }
-                          } else {
-                            const { title, blocks } = parseMarkdownToBlocks(
-                              text,
-                              "temp",
-                              currentUserId
-                            );
-                            importBlocksIntoNewPage(
-                              lower.endsWith(".md") || lower.endsWith(".markdown")
-                                ? title
-                                : base,
-                              blocks,
-                              null,
-                              { navigate: i === files.length - 1 }
-                            );
-                            notes++;
+                          } catch {
+                            failed++;
                           }
                         }
                         showToast(
-                          `Importação concluída: ${notes} nota(s)${dbs > 0 ? ` e ${dbs} coleção(ões) .csv` : ""}!`
+                          failed > 0
+                            ? `Importação parcial: ${notes} nota(s)${dbs > 0 ? `, ${dbs} .csv` : ""} e ${failed} falha(s).`
+                            : `Importação concluída: ${notes} nota(s)${dbs > 0 ? ` e ${dbs} coleção(ões) .csv` : ""}!`
                         );
                         setVaultSwitcherOpen(false);
                       }}

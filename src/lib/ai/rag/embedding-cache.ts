@@ -98,6 +98,7 @@ export async function getRealEmbeddingsForSearch(params: {
       const { embeddings } = await embedMany({
         model: emb.model,
         values,
+        abortSignal: AbortSignal.timeout(15000),
       });
       batch.forEach((c, idx) => {
         const vec = embeddings[idx];
@@ -125,6 +126,7 @@ export async function getRealEmbeddingsForSearch(params: {
       const { embeddings } = await embedMany({
         model: emb.model,
         values: missingQueries.map((x) => x.q),
+        abortSignal: AbortSignal.timeout(15000),
       });
       missingQueries.forEach((item, i) => {
         const vec = embeddings[i];

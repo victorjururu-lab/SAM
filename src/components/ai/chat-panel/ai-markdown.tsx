@@ -158,9 +158,9 @@ export function AiMarkdown({ content }: { content: string }) {
       continue;
     }
 
-    // Subtítulo
-    if (/^#{1,3}\s+/.test(line.trim())) {
-      const txt = line.trim().replace(/^#{1,3}\s+/, "");
+    // Subtítulo (H1–H6)
+    if (/^#{1,6}\s+/.test(line.trim())) {
+      const txt = line.trim().replace(/^#{1,6}\s+/, "");
       blocks.push(
         <div key={key++} className="font-semibold text-sam-ink-primary mt-2 mb-1">
           {renderInline(txt)}
@@ -184,11 +184,30 @@ export function AiMarkdown({ content }: { content: string }) {
       continue;
     }
 
-    // Lista
-    if (/^\s*(?:[-•*]|\d+\.)\s+/.test(line)) {
+    // Lista numerada
+    if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
-      while (i < lines.length && /^\s*(?:[-•*]|\d+\.)\s+/.test(lines[i])) {
-        items.push(lines[i].replace(/^\s*(?:[-•*]|\d+\.)\s+/, ""));
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*\d+\.\s+/, ""));
+        i++;
+      }
+      blocks.push(
+        <ol key={key++} className="space-y-1 my-1 pl-4 list-decimal marker:text-sam-ai/80">
+          {items.map((it, idx) => (
+            <li key={idx} className="leading-relaxed">
+              {renderInline(it)}
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+
+    // Lista com marcadores
+    if (/^\s*[-•*]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-•*]\s+/.test(lines[i])) {
+        items.push(lines[i].replace(/^\s*[-•*]\s+/, ""));
         i++;
       }
       blocks.push(

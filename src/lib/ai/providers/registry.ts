@@ -74,6 +74,7 @@ export async function discoverOpenAiCompatibleModel(params: {
     const res = await fetch(params.modelsUrl, {
       headers: { Authorization: `Bearer ${params.apiKey}` },
       cache: "no-store",
+      signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -205,10 +206,11 @@ export async function discoverBestCloudflareModel(
 
   try {
     const res = await fetch(
-      `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/models/search?task=Text%20Generation&per_page=50`,
+      `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/models/search?task=Text%20Generation&per_page=50`,
       {
         headers: { Authorization: `Bearer ${token}` },
         cache: "no-store",
+        signal: AbortSignal.timeout(8000),
       }
     );
     if (!res.ok) return null;
