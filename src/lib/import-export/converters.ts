@@ -5,7 +5,12 @@ import type {
   SamDatabaseProperty,
   SamPage,
 } from "@/types/workspace";
-import { stripHtmlToText, generateId } from "@/lib/utils/cn";
+import {
+  escapeHtml,
+  generateId,
+  sanitizeInlineHtml,
+  stripHtmlToText,
+} from "@/lib/utils/cn";
 import { rankSequence } from "@/lib/utils/fractional";
 import { htmlToMarkdownPreservingWikiLinks } from "@/lib/utils/wiki-links";
 
@@ -319,29 +324,35 @@ export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
     .filter((b) => b.pageId === page.id && !b.parentBlockId)
     .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
 
+  const safeTitle = escapeHtml(page.title || "Sem título");
+  const safeBlockHtml = (b: SamBlock) =>
+    b.html ? sanitizeInlineHtml(b.html) : escapeHtml(b.plainText || "");
+
   const body = pageBlocks
     .map((b) => {
       switch (b.type) {
         case "HEADING_1":
-          return `<h1>${b.html}</h1>`;
+          return `<h1>${safeBlockHtml(b)}</h1>`;
         case "HEADING_2":
-          return `<h2>${b.html}</h2>`;
+          return `<h2>${safeBlockHtml(b)}</h2>`;
         case "HEADING_3":
-          return `<h3>${b.html}</h3>`;
+          return `<h3>${safeBlockHtml(b)}</h3>`;
         case "HEADING_4":
-          return `<h4>${b.html}</h4>`;
+          return `<h4>${safeBlockHtml(b)}</h4>`;
         case "HEADING_5":
-          return `<h5>${b.html}</h5>`;
+          return `<h5>${safeBlockHtml(b)}</h5>`;
         case "HEADING_6":
-          return `<h6>${b.html}</h6>`;
+          return `<h6>${safeBlockHtml(b)}</h6>`;
         case "QUOTE":
-          return `<blockquote>${b.html}</blockquote>`;
+          return `<blockquote>${safeBlockHtml(b)}</blockquote>`;
+        case "CODE_BLOCK":
+          return `<pre><code>${escapeHtml(b.plainText || "")}</code></pre>`;
         case "DIVIDER":
           return `<hr />`;
         case "TASK_ITEM":
-          return `<div><input type="checkbox" ${b.props.checked ? "checked" : ""} disabled /> ${b.html}</div>`;
+          return `<div><input type="checkbox" ${b.props.checked ? "checked" : ""} disabled /> ${safeBlockHtml(b)}</div>`;
         default:
-          return `<p>${b.html || b.plainText}</p>`;
+          return `<p>${safeBlockHtml(b)}</p>`;
       }
     })
     .join("\n");
@@ -350,15 +361,16 @@ export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <title>${page.title} — SAM</title>
+  <title>${safeTitle} — SAM</title>
   <style>
     body { font-family: system-ui, -apple-system, sans-serif; max-width: 780px; margin: 40px auto; padding: 0 24px; color: #161922; line-height: 1.65; }
     h1, h2, h3, h4, h5, h6 { line-height: 1.25; margin-top: 1.4em; }
     blockquote { border-left: 3px solid #5246ff; margin-left: 0; padding-left: 14px; color: #475069; }
+    pre { background: #f4f4f6; padding: 12px 14px; border-radius: 8px; overflow-x: auto; }
   </style>
 </head>
 <body>
-  <h1>${page.title}</h1>
+  <h1>${safeTitle}</h1>
   ${body}
 </body>
 </html>`;
@@ -373,8 +385,14 @@ export function exportDatabaseToCsv(
   const orderedProps = [...properties].sort((a, b) =>
     a.sortOrder.localeCompare(b.sortOrder)
   );
-  const escapeCsv = (val: string) =>
-    `"${String(val ?? "").replace(/"/g, '""')}"`;
+  // Neutraliza formula injection em planilhas (Excel / Google Sheets) sem afetar números negativos puros
+  const escapeCsv = (val: string) => {
+    const str = String(val ?? "");
+    const needsFormulaGuard =
+      /^[=+\-@\t\r]/.test(str) && !/^[+-]?\d+(?:[.,]\d+)?$/.test(str);
+    const safe = needsFormulaGuard ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  };
 
   const header = orderedProps.map((p) => escapeCsv(p.name)).join(",");
   const rows = items.map((item) =>
@@ -427,6 +445,21 @@ export function parseMarkdownToBlocks(
       title = line.slice(2).trim() || title;
       continue;
     }
+    if (line.trim().startsWith("```")) {
+      const lang = line.trim().slice(3).trim() || "plaintext";
+      const codeLines: string[] = [];
+      i++;
+      while (i < rawLines.length && !rawLines[i].trim().startsWith("```")) {
+        codeLines.push(rawLines[i]);
+        i++;
+      }
+      parsed.push({
+        type: "CODE_BLOCK",
+        text: codeLines.join("\n"),
+        props: { language: lang },
+      });
+      continue;
+    }
     if (line.trim() === "---") {
       parsed.push({ type: "DIVIDER", text: "", props: {} });
     } else if (line.startsWith("###### ")) {
@@ -476,7 +509,7 @@ export function parseMarkdownToBlocks(
     parentBlockId: null,
     type: item.type,
     sortOrder: ranks[idx],
-    html: item.text,
+    html: escapeHtml(item.text),
     plainText: item.text,
     props: item.props,
     createdById: userId,
