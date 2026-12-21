@@ -98,52 +98,52 @@ const PROVIDERS: Array<{
 }> = [
   {
     id: "auto",
-    label: "Automático (Cascata Gratuita)",
+    label: "Automático (Recomendado)",
     shortLabel: "Automático",
-    hint: "Alterna sozinho entre Groq, NVIDIA, Gemini, OpenRouter, Cloudflare e Cohere",
+    hint: "Alterna sozinho entre as IAs prontas para você nunca ficar sem resposta",
     defaultModel: "automático",
   },
   {
     id: "groq",
     label: "Groq (GPT-OSS 120B)",
     shortLabel: "Groq",
-    hint: "Ultra-rápida · padrão gratuito do SAM",
+    hint: "Ultra-rápida · ótima para respostas ágeis e tarefas",
     defaultModel: "openai/gpt-oss-120b",
     keyUrl: "https://console.groq.com/keys",
-    keyLinkLabel: "Criar chave grátis (sem cartão)",
+    keyLinkLabel: "Criar chave na Groq",
   },
   {
     id: "nvidia",
     label: "NVIDIA NIM (Nemotron 3.5 120B)",
     shortLabel: "NVIDIA",
-    hint: "Gratuita contínua (~40 req/min) sem cartão",
+    hint: "Raciocínio avançado · boa para perguntas complexas",
     defaultModel: "nvidia/nemotron-3.5-super-vl-120b-a12b",
     keyUrl: "https://build.nvidia.com/explore/discover",
-    keyLinkLabel: "Pegar chave gratuita (nvapi-...)",
+    keyLinkLabel: "Obter chave na NVIDIA",
   },
   {
     id: "google",
     label: "Google Gemini",
     shortLabel: "Gemini",
-    hint: "Rápido e lê fotos/PDFs (projeto Free)",
+    hint: "Rápido · lê fotos e PDFs",
     defaultModel: "gemini-3.5-flash-lite",
     keyUrl: "https://aistudio.google.com/apikey",
     keyLinkLabel: "Abrir Google AI Studio",
   },
   {
     id: "openrouter",
-    label: "OpenRouter (Grátis)",
+    label: "OpenRouter",
     shortLabel: "OpenRouter",
-    hint: "50 perguntas/dia grátis (modelos abertos)",
+    hint: "Variedade de modelos abertos · uso geral",
     defaultModel: "openrouter/free",
     keyUrl: "https://openrouter.ai/settings/keys",
-    keyLinkLabel: "Criar chave grátis",
+    keyLinkLabel: "Criar chave no OpenRouter",
   },
   {
     id: "cloudflare",
     label: "Cloudflare Workers AI (Llama 3.3 70B)",
     shortLabel: "Cloudflare",
-    hint: "10.000 Neurons/dia grátis (formato: ACCOUNT_ID:TOKEN)",
+    hint: "Rápida e leve · boa para resumos e dia a dia",
     defaultModel: "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     keyUrl: "https://dash.cloudflare.com/",
     keyLinkLabel: "Abrir Cloudflare Dashboard",
@@ -152,30 +152,30 @@ const PROVIDERS: Array<{
     id: "cohere",
     label: "Cohere (Command A)",
     shortLabel: "Cohere",
-    hint: "1.000 chamadas/mês grátis sem cartão",
+    hint: "Ótima para busca nas notas e respostas organizadas",
     defaultModel: "command-a-03-2025",
     keyUrl: "https://dashboard.cohere.com/api-keys",
-    keyLinkLabel: "Criar chave grátis",
+    keyLinkLabel: "Criar chave na Cohere",
   },
   {
     id: "openai",
     label: "ChatGPT (OpenAI)",
     shortLabel: "ChatGPT",
-    hint: "Ótimo para escrita e tarefas",
+    hint: "Equilibrado · ótimo para escrita e tarefas",
     defaultModel: "gpt-4o",
   },
   {
     id: "anthropic",
     label: "Claude",
     shortLabel: "Claude",
-    hint: "Excelente para textos longos",
+    hint: "Excelente para textos longos e análise",
     defaultModel: "claude-3-7-sonnet-latest",
   },
   {
     id: "ollama",
     label: "Ollama (no seu PC)",
     shortLabel: "Ollama",
-    hint: "100% local via servidor no PC",
+    hint: "Roda no seu computador via servidor local",
     defaultModel: "llama3.1",
   },
 ];
@@ -619,104 +619,140 @@ export function AiSettingsDrawer({
           </div>
         )}
 
-        {view === "CLOUD" && !isGuest && (
-          <div className="space-y-3">
-            <p className="text-[11px] text-sam-ink-muted leading-relaxed">
-              Escolha o provedor na nuvem. A <strong>Groq</strong> já funciona gratuitamente pelo servidor do SAM sem precisar colar chave.
-            </p>
+        {view === "CLOUD" && !isGuest && (() => {
+          const isProviderReady = (p: (typeof PROVIDERS)[number]) =>
+            p.id === "ollama"
+              ? false
+              : p.id === "auto"
+                ? Boolean(config.serverDefaultActive || config.configured)
+                : Boolean(config.maskedKeys[p.id]);
 
-            <div className="space-y-1.5">
-              {PROVIDERS.map((p) => {
-                const active = provider === p.id;
-                const hasSaved =
-                  p.id === "ollama" ||
-                  (p.id === "auto" && Boolean(config.serverDefaultActive || config.configured)) ||
-                  (p.id !== "auto" && Boolean(config.maskedKeys[p.id]));
-                return (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setProvider(p.id);
-                      setChatModel("");
-                      setStatusMsg(null);
-                    }}
-                    className={cn(
-                      "w-full text-left px-3 py-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2",
-                      active
-                        ? "border-sam-accent bg-sam-accent-soft/35 text-sam-ink-primary"
-                        : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-accent/40"
-                    )}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-xs text-sam-ink-primary">
-                        {p.label}
-                      </div>
-                      <div className="text-[10px] text-sam-ink-muted mt-0.5">
-                        {p.hint}
-                      </div>
-                    </div>
-                    {hasSaved && (
-                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-sam-subtle text-sam-ink-secondary shrink-0">
-                        Pronta
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+          const readyProviders = PROVIDERS.filter(isProviderReady);
+          const needKeyProviders = PROVIDERS.filter((p) => !isProviderReady(p));
 
-            {provider === "auto" ? (
-              <div className="p-3 rounded-xl bg-sam-elevated border border-sam-border text-[11px] text-sam-ink-secondary space-y-1">
-                <div className="font-medium text-sam-ink-primary">
-                  Cascata automática de provedores gratuitos
+          const renderProviderCard = (
+            p: (typeof PROVIDERS)[number],
+            ready: boolean
+          ) => {
+            const active = provider === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => {
+                  setProvider(p.id);
+                  setChatModel("");
+                  setStatusMsg(null);
+                }}
+                className={cn(
+                  "w-full text-left px-3 py-2.5 rounded-xl border transition-colors flex items-center justify-between gap-2",
+                  active
+                    ? "border-sam-accent bg-sam-accent-soft/35 text-sam-ink-primary"
+                    : "border-sam-border bg-sam-elevated text-sam-ink-secondary hover:border-sam-accent/40"
+                )}
+              >
+                <div className="min-w-0">
+                  <div className="font-medium text-xs text-sam-ink-primary">
+                    {p.label}
+                  </div>
+                  <div className="text-[10px] text-sam-ink-muted mt-0.5">
+                    {p.hint}
+                  </div>
                 </div>
-                <p className="text-[10px] text-sam-ink-muted leading-relaxed">
-                  Quando um provedor atinge o limite do minuto ou do dia, o SAM pula automaticamente para o próximo da fila sem mostrar erro.
-                  {config.activeServerProviders && config.activeServerProviders.length > 0 && (
-                    <>
-                      {" "}Ativos no servidor agora:{" "}
-                      <strong className="text-sam-ink-primary">
-                        {config.activeServerProviders.join(" → ")}
-                      </strong>.
-                    </>
-                  )}
-                </p>
-              </div>
-            ) : provider !== "ollama" ? (
-              <div className="space-y-1.5 pt-1">
-                <p className="text-[10px] text-sam-ink-muted leading-relaxed">
-                  Modo manual: o chat usará <strong className="text-sam-ink-primary">somente {selectedProviderMeta.shortLabel}</strong> (sem trocar automaticamente para outro provedor em caso de erro).
-                </p>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-muted">
-                  <span>
-                    Chave própria ({currentMasked ? `ativa: ${currentMasked}` : "opcional"})
+                {ready ? (
+                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 border border-emerald-500/25 font-medium shrink-0">
+                    Pronta
                   </span>
-                  {selectedProviderMeta.keyUrl && (
-                    <a
-                      href={selectedProviderMeta.keyUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
-                    >
-                      <span>{selectedProviderMeta.keyLinkLabel}</span>
-                      <ExternalLink className="w-2.5 h-2.5" />
-                    </a>
-                  )}
+                ) : (
+                  <span className="text-[9px] px-2 py-0.5 rounded-full bg-sam-subtle text-sam-ink-faint shrink-0">
+                    {p.id === "ollama" ? "Local" : "Chave"}
+                  </span>
+                )}
+              </button>
+            );
+          };
+
+          return (
+            <div className="space-y-3.5">
+              <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+                Escolha qual IA usar. As opções em{" "}
+                <strong className="text-sam-ink-primary">Prontas para usar</strong>{" "}
+                já funcionam na hora, sem precisar configurar chave.
+              </p>
+
+              {readyProviders.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-emerald-500">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                    <span>Prontas para usar ({readyProviders.length})</span>
+                  </div>
+                  {readyProviders.map((p) => renderProviderCard(p, true))}
                 </div>
-                <input
-                  type="password"
-                  value={apiKeyInput}
-                  onChange={(e) => setApiKeyInput(e.target.value)}
-                  placeholder={
-                    currentMasked
-                      ? "Deixe vazio para manter a chave ativa..."
-                      : "Cole sua chave aqui..."
-                  }
-                  className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
-                />
-              </div>
-            ) : (
+              )}
+
+              {needKeyProviders.length > 0 && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex items-center gap-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted">
+                    <KeyRound className="w-3 h-3" />
+                    <span>Requerem chave ou configuração ({needKeyProviders.length})</span>
+                  </div>
+                  {needKeyProviders.map((p) => renderProviderCard(p, false))}
+                </div>
+              )}
+
+              {provider === "auto" ? (
+                <div className="p-3 rounded-xl bg-sam-elevated border border-sam-border text-[11px] text-sam-ink-secondary space-y-1">
+                  <div className="font-medium text-sam-ink-primary">
+                    Troca automática entre IAs
+                  </div>
+                  <p className="text-[10px] text-sam-ink-muted leading-relaxed">
+                    Se uma IA ficar indisponível ou atingir o limite momentâneo, o SAM usa automaticamente a próxima opção pronta da fila.
+                    {config.activeServerProviders && config.activeServerProviders.length > 0 && (
+                      <>
+                        {" "}Ativas agora:{" "}
+                        <strong className="text-sam-ink-primary">
+                          {config.activeServerProviders.join(" → ")}
+                        </strong>.
+                      </>
+                    )}
+                  </p>
+                </div>
+              ) : provider !== "ollama" ? (
+                <div className="space-y-1.5 pt-1">
+                  <p className="text-[10px] text-sam-ink-muted leading-relaxed">
+                    Modo manual: o chat usará <strong className="text-sam-ink-primary">somente {selectedProviderMeta.shortLabel}</strong> (sem trocar automaticamente para outro provedor em caso de erro).
+                  </p>
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-sam-ink-muted">
+                    <span>
+                      Chave própria ({currentMasked ? `ativa: ${currentMasked}` : "opcional"})
+                    </span>
+                    {selectedProviderMeta.keyUrl && (
+                      <a
+                        href={selectedProviderMeta.keyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-0.5 text-[10px] text-sam-accent hover:underline shrink-0"
+                      >
+                        <span>{selectedProviderMeta.keyLinkLabel}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                  </div>
+                  <input
+                    type="password"
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder={
+                      currentMasked
+                        ? "Deixe vazio para manter a chave ativa..."
+                        : provider === "cloudflare"
+                          ? "Cole no formato ACCOUNT_ID:TOKEN..."
+                          : "Cole sua chave aqui..."
+                    }
+                    className="w-full rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                  />
+                </div>
+              ) : (
               <div className="space-y-1.5 pt-1">
                 <label className="text-[11px] text-sam-ink-muted block">
                   Endereço do Ollama no PC
@@ -807,7 +843,8 @@ export function AiSettingsDrawer({
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* ================================================================= */}
         {/* SUB-MENU 2: IA OFFLINE NO APARELHO (LEVE / PADRÃO / AVANÇADA)     */}
