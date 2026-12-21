@@ -49,6 +49,7 @@ export function DatabaseChartView({
     if (!groupProp) {
       return [
         {
+          id: "__TOTAL__",
           label: "Total de itens",
           value: items.length,
           color: CHART_PALETTE[0],
@@ -85,7 +86,7 @@ export function DatabaseChartView({
       }
     }
 
-    const result: Array<{ label: string; value: number; color: string }> = [];
+    const result: Array<{ id: string; label: string; value: number; color: string }> = [];
     let cIdx = 0;
     for (const [key, b] of buckets.entries()) {
       if (key === "__NONE__" && b.count === 0) continue;
@@ -101,6 +102,7 @@ export function DatabaseChartView({
             : 0;
       }
       result.push({
+        id: key,
         label: b.label,
         value: val,
         color: CHART_PALETTE[cIdx % CHART_PALETTE.length],
@@ -238,7 +240,7 @@ export function DatabaseChartView({
                 ? Math.round((Math.abs(s.value) / totalAbsValue) * 100)
                 : 0;
             return (
-              <div key={s.label} className="space-y-1">
+              <div key={s.id} className="space-y-1">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-medium text-sam-ink-primary">
                     {s.label}
@@ -281,7 +283,7 @@ export function DatabaseChartView({
                 accOffset += seg;
                 return (
                   <circle
-                    key={s.label}
+                    key={s.id}
                     cx="105"
                     cy="105"
                     r={r}
@@ -321,7 +323,7 @@ export function DatabaseChartView({
                   : 0;
               return (
                 <div
-                  key={s.label}
+                  key={s.id}
                   className="flex items-center justify-between gap-4"
                 >
                   <span className="flex items-center gap-2 text-sam-ink-primary font-medium">
@@ -344,8 +346,8 @@ export function DatabaseChartView({
       )}
 
       {chartType === "LINE" && (
-        <div className="py-2">
-          <svg viewBox="0 0 640 240" className="w-full h-56 overflow-visible">
+        <div className="py-2 overflow-x-auto">
+          <svg viewBox="0 0 640 240" className="w-full min-w-[420px] h-56 overflow-hidden">
             {/* Linhas horizontais de referência */}
             {[0, 0.25, 0.5, 0.75, 1].map((step) => {
               const y = 195 - step * 155;
@@ -395,7 +397,7 @@ export function DatabaseChartView({
                     points={poly}
                   />
                   {pts.map((p) => (
-                    <g key={p.label}>
+                    <g key={p.id}>
                       <circle
                         cx={p.x}
                         cy={p.y}

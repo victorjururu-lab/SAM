@@ -104,6 +104,10 @@ export async function loadGuestVaultStorage(): Promise<SamMultiVaultStorage | nu
     const fromIdb = await new Promise<SamMultiVaultStorage | null>((resolve) => {
       try {
         const tx = db.transaction(IDB_STORE, "readonly");
+        tx.onabort = () => {
+          db.close();
+          resolve(null);
+        };
         const req = tx.objectStore(IDB_STORE).get(IDB_VAULTS_KEY);
         req.onsuccess = () => {
           const val = req.result as SamMultiVaultStorage | undefined;
@@ -170,6 +174,10 @@ export async function saveGuestVaultStorage(
           db.close();
           resolve(false);
         };
+        tx.onabort = () => {
+          db.close();
+          resolve(false);
+        };
       } catch {
         db.close();
         resolve(false);
@@ -204,6 +212,10 @@ export async function clearGuestVaultStorage(): Promise<void> {
           resolve();
         };
         tx.onerror = () => {
+          db.close();
+          resolve();
+        };
+        tx.onabort = () => {
           db.close();
           resolve();
         };

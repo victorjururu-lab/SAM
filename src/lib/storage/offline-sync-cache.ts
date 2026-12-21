@@ -70,6 +70,10 @@ export async function loadOfflineSyncCache(
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
+      tx.onabort = () => {
+        db.close();
+        resolve(null);
+      };
       const req = tx.objectStore(STORE_NAME).get(`user:${uid}`);
       req.onsuccess = () => {
         db.close();

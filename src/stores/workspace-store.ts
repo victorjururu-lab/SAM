@@ -1125,7 +1125,17 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         const winningLocalPages = new Set<string>();
         for (const lp of lSnap.pages) {
           const sp = pageMap.get(lp.id);
-          if (!sp || new Date(lp.updatedAt).getTime() >= new Date(sp.updatedAt).getTime()) {
+          if (!sp) {
+            pageMap.set(lp.id, lp);
+            winningLocalPages.add(lp.id);
+            continue;
+          }
+          const localMs = new Date(lp.updatedAt).getTime();
+          const serverMs = new Date(sp.updatedAt).getTime();
+          if (
+            !Number.isFinite(serverMs) ||
+            (Number.isFinite(localMs) && localMs >= serverMs)
+          ) {
             pageMap.set(lp.id, lp);
             winningLocalPages.add(lp.id);
           }
@@ -1141,13 +1151,26 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         const mergedRemindersMap = new Map(
           [...(sSnap.reminders ?? []), ...(lSnap.reminders ?? [])].map((r) => [r.id, r])
         );
+        // Mescla células por coluna (preserva edições em colunas diferentes feitas em outros aparelhos)
+        const mergedCellValues: SamWorkspaceSnapshot["cellValues"] = {};
+        const allCellPageIds = new Set([
+          ...Object.keys(sSnap.cellValues ?? {}),
+          ...Object.keys(lSnap.cellValues ?? {}),
+        ]);
+        for (const pid of allCellPageIds) {
+          const sRow = sSnap.cellValues?.[pid] ?? {};
+          const lRow = lSnap.cellValues?.[pid] ?? {};
+          mergedCellValues[pid] = winningLocalPages.has(pid)
+            ? { ...sRow, ...lRow }
+            : { ...lRow, ...sRow };
+        }
         mergedSnapshots[vid] = {
           ...sSnap,
           pages: Array.from(pageMap.values()),
           blocks: mergedBlocks,
           canvases: mergedCanvases,
           reminders: Array.from(mergedRemindersMap.values()),
-          cellValues: { ...sSnap.cellValues, ...lSnap.cellValues },
+          cellValues: mergedCellValues,
         };
       }
 
@@ -1566,6 +1589,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           slug: collidesId ? targetId : snap.workspace.slug,
         },
         pages: (snap.pages ?? []).map((p) => ({ ...p, workspaceId: targetId })),
+        databases: (snap.databases ?? []).map((d) => ({
+          ...d,
+          workspaceId: targetId,
+        })),
         ragChunks: (snap.ragChunks ?? []).map((c) => ({
           ...c,
           workspaceId: targetId,
@@ -1650,7 +1677,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     let replacements = 0;
     const mapUrl = (u?: string | null): string | null | undefined => {
       if (!u) return u;
-      if (urlMap[u]) {
+      if (Object.hasOwn(urlMap, u) && urlMap[u]) {
         replacements++;
         return urlMap[u];
       }

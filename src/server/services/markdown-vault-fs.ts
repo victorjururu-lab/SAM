@@ -184,7 +184,13 @@ export async function syncVaultSnapshotToDiskFolder(
   const markExpectedDirWithParents = (dirPath: string) => {
     let curr = path.resolve(dirPath);
     const rootLower = path.resolve(vaultFolder).toLowerCase();
-    while (curr.toLowerCase().startsWith(rootLower)) {
+    const rootWithSep = rootLower.endsWith(path.sep)
+      ? rootLower
+      : `${rootLower}${path.sep}`;
+    while (
+      curr.toLowerCase() === rootLower ||
+      curr.toLowerCase().startsWith(rootWithSep)
+    ) {
       expectedDirs.add(curr.toLowerCase());
       if (curr.toLowerCase() === rootLower) break;
       const parent = path.dirname(curr);

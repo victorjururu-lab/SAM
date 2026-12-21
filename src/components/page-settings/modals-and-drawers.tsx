@@ -48,6 +48,8 @@ export function VersionHistoryModal() {
       onClick={() => setVersionHistoryOpen(false)}
     >
       <div
+        role="dialog"
+        aria-modal="true"
         className="w-full max-w-xl rounded-sam-xl bg-sam-elevated border border-sam-border shadow-sam-float overflow-hidden animate-sam-spring-in"
         onClick={(e) => e.stopPropagation()}
       >
@@ -166,7 +168,11 @@ export function CommentsDrawer() {
   );
 
   return (
-    <aside className="fixed inset-0 z-40 w-full h-dvh md:static md:w-80 md:h-[calc(100vh-3rem)] shrink-0 border-l border-sam-border bg-sam-surface flex flex-col">
+    <aside
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-40 w-full h-dvh md:static md:w-80 md:h-full shrink-0 border-l border-sam-border bg-sam-surface flex flex-col"
+    >
       <div className="px-3.5 py-2.5 border-b border-sam-border flex items-center justify-between">
         <span className="text-xs font-semibold text-sam-ink-primary">
           Comentários & Discussões
@@ -253,10 +259,15 @@ export function CommentsDrawer() {
                           {author?.name ?? "Usuário"}
                         </span>
                         <span className="text-[10px] text-sam-ink-faint">
-                          {new Date(msg.createdAt).toLocaleTimeString("pt-BR", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
+                          {(() => {
+                            const dt = new Date(msg.createdAt);
+                            return Number.isNaN(dt.getTime())
+                              ? "—"
+                              : dt.toLocaleTimeString("pt-BR", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                });
+                          })()}
                         </span>
                       </div>
                       <p className="text-sam-ink-secondary leading-relaxed">

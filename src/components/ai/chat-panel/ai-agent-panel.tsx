@@ -957,11 +957,11 @@ export function AiAgentSidePanel({
             requestVaultId
           );
 
+          let flushTimer: ReturnType<typeof setTimeout> | null = null;
           try {
             // Suaviza redesenhos da tela no celular (~12fps) em vez de redesenhar a cada token
             let lastUiFlushAt = 0;
             let pendingPartialText: string | null = null;
-            let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
             const flushUiToken = () => {
               if (pendingPartialText === null) return;
@@ -1061,6 +1061,10 @@ export function AiAgentSidePanel({
             }
             return;
           } catch (localErr) {
+            if (flushTimer) {
+              clearTimeout(flushTimer);
+              flushTimer = null;
+            }
             const reason =
               localErr instanceof Error ? localErr.message : String(localErr);
             console.error("[SAM BrowserLLM] Falha ao responder:", localErr);
