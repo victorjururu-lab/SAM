@@ -647,6 +647,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   }, []);
 
   const activeDragCleanupRef = useRef<(() => void) | null>(null);
+  const lastResizeTapRef = useRef<{ nodeId: string; ts: number } | null>(null);
 
   useEffect(() => {
     return () => {
@@ -1211,31 +1212,158 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     window.addEventListener("pointercancel", onUp);
   };
 
+  const getNodeMinSize = (node: SamCanvasNode, hasHeader: boolean) => {
+    if (node.type === "TEXT_CARD") {
+      const fs = node.fontSize ?? 13;
+      const linePx = Math.ceil(fs * 1.55);
+      const headerH = hasHeader ? 31 : 0;
+      return {
+        minW: Math.max(48, Math.round(fs * 2.2) + 20),
+        minH: Math.max(32, linePx + 14 + headerH),
+      };
+    }
+    if (node.type === "GROUP_CARD") {
+      return { minW: 140, minH: 80 };
+    }
+    return { minW: 120, minH: 64 };
+  };
+
+  const autoFitTextCard = (node: SamCanvasNode, hasHeader: boolean) => {
+    if (typeof document === "undefined" || node.type !== "TEXT_CARD") return;
+    const fs = node.fontSize ?? 13;
+    const { minW, minH } = getNodeMinSize(node, hasHeader);
+    const headerH = hasHeader ? 31 : 0;
+    const rawText = (node.text ?? "").replace(/\r\n/g, "\n");
+    const isEmpty = !rawText.trim();
+    const lines = isEmpty ? ["Duplo clique para escrever..."] : rawText.split("\n");
+    const cleanLines = lines.map((line) => {
+      const isBullet = /^\s*[-•*]\s+/.test(line);
+      const stripped = (isBullet ? `• ${line.replace(/^\s*[-•*]\s+/, "")}` : line)
+        .replace(/\*\*([^*]+)\*\*/g, "$1")
+        .replace(/\*([^*]+)\*/g, "$1")
+        .replace(/_([^_]+)_/g, "$1");
+      return stripped;
+    });
+
+    const boardStyle = boardRef.current ? window.getComputedStyle(boardRef.current) : null;
+    const fontFamily = boardStyle?.fontFamily || "sans-serif";
+    const horizPad = 20; // px-2.5 (10px * 2)
+    const vertPad = 12; // py-1.5 (6px * 2)
+    const borderBuf = 4; // bordas + folga mínima anti-scrollbar
+    const maxAutoW = 520;
+
+    const probe = document.createElement("div");
+    probe.style.position = "fixed";
+    probe.style.left = "-99999px";
+    probe.style.top = "0";
+    probe.style.visibility = "hidden";
+    probe.style.pointerEvents = "none";
+    probe.style.boxSizing = "border-box";
+    probe.style.fontFamily = fontFamily;
+    probe.style.fontSize = `${fs}px`;
+    probe.style.lineHeight = "1.625";
+
+    let targetW = minW;
+    let targetH = minH;
+
+    document.body.appendChild(probe);
+    try {
+      // 1. Mede a largura natural da linha mais longa (sem quebrar)
+      probe.style.whiteSpace = "pre";
+      probe.style.width = "auto";
+      let maxLineW = 0;
+      for (const ln of cleanLines) {
+        probe.textContent = ln || " ";
+        maxLineW = Math.max(maxLineW, probe.getBoundingClientRect().width);
+      }
+      if (hasHeader && (node.title ?? "").trim()) {
+        probe.style.fontSize = "12px";
+        probe.style.fontWeight = "600";
+        probe.textContent = node.title!.trim();
+        maxLineW = Math.max(maxLineW, probe.getBoundingClientRect().width + 6);
+        probe.style.fontSize = `${fs}px`;
+        probe.style.fontWeight = "400";
+      }
+
+      targetW = Math.min(
+        maxAutoW,
+        Math.max(minW, Math.ceil(maxLineW + horizPad + borderBuf + 4))
+      );
+
+      // 2. Mede a altura real (com quebra de linha) na largura escolhida
+      probe.style.width = `${Math.max(20, targetW - horizPad - borderBuf)}px`;
+      probe.style.whiteSpace = "pre-wrap";
+      probe.style.wordBreak = "break-word";
+      probe.style.display = "flex";
+      probe.style.flexDirection = "column";
+      probe.style.gap = "4px";
+      probe.textContent = "";
+      for (const ln of cleanLines) {
+        const lineEl = document.createElement("div");
+        lineEl.style.minHeight = `${Math.ceil(fs * 1.5)}px`;
+        lineEl.textContent = ln || " ";
+        probe.appendChild(lineEl);
+      }
+      const bodyH = probe.scrollHeight;
+      targetH = Math.max(minH, Math.ceil(bodyH + vertPad + headerH + borderBuf));
+    } finally {
+      probe.remove();
+    }
+
+    updateCanvasNode(page.id, node.id, {
+      width: targetW,
+      height: targetH,
+    });
+  };
+
   const startResizeNode = (
     node: SamCanvasNode,
-    e: React.PointerEvent<HTMLDivElement>
+    e: React.PointerEvent<HTMLDivElement>,
+    hasHeader = true
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    activeDragCleanupRef.current?.();
+    const { minW, minH } = getNodeMinSize(node, hasHeader);
     const startX = e.clientX;
     const startY = e.clientY;
     const origW = node.width;
     const origH = node.height;
     let nextW = origW;
     let nextH = origH;
+    let moved = false;
 
     const onMove = (ev: PointerEvent) => {
       const dw = (ev.clientX - startX) / zoomRef.current;
       const dh = (ev.clientY - startY) / zoomRef.current;
-      nextW = Math.max(170, Math.round(origW + dw));
-      nextH = Math.max(90, Math.round(origH + dh));
+      if (Math.abs(ev.clientX - startX) >= 4 || Math.abs(ev.clientY - startY) >= 4) {
+        moved = true;
+      }
+      nextW = Math.max(minW, Math.round(origW + dw));
+      nextH = Math.max(minH, Math.round(origH + dh));
       setLiveNodeOverrides({ [node.id]: { width: nextW, height: nextH } });
     };
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
       setLiveNodeOverrides({});
+      if (!moved && node.type === "TEXT_CARD") {
+        const now = Date.now();
+        if (
+          lastResizeTapRef.current?.nodeId === node.id &&
+          now - lastResizeTapRef.current.ts < 340
+        ) {
+          lastResizeTapRef.current = null;
+          autoFitTextCard(node, hasHeader);
+          return;
+        }
+        lastResizeTapRef.current = { nodeId: node.id, ts: now };
+        return;
+      }
       if (nextW !== origW || nextH !== origH) {
         updateCanvasNode(page.id, node.id, {
           width: nextW,
@@ -1243,6 +1371,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         });
       }
     };
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
@@ -1430,8 +1559,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       type: "TEXT_CARD",
       x: Math.round(worldX),
       y: Math.round(worldY),
-      width: 260,
-      height: withTitle ? 170 : 155,
+      width: 220,
+      height: withTitle ? 112 : 76,
       color: "default",
       hasHeader: withTitle,
       title: "",
@@ -2486,8 +2615,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     : undefined
                 }
                 className={cn(
-                  "flex-1 p-3 overflow-y-auto flex flex-col leading-relaxed",
-                  node.type !== "TEXT_CARD" && "text-[12.5px]",
+                  "flex-1 overflow-y-auto flex flex-col leading-relaxed",
+                  node.type === "TEXT_CARD" ? "px-2.5 py-1.5" : "p-3 text-[12.5px]",
                   isEditing ? "select-text cursor-text" : "select-none"
                 )}
               >
@@ -2579,9 +2708,22 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 )}
               </div>
 
-              {/* Alça discreta de redimensionamento no canto inferior direito (maior no celular quando selecionada) */}
+              {/* Alça discreta de redimensionamento no canto inferior direito (duplo clique ajusta ao texto) */}
               <div
-                onPointerDown={(e) => startResizeNode(node, e)}
+                onPointerDown={(e) => startResizeNode(node, e, showTextHeader)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  e.preventDefault();
+                  if (node.type === "TEXT_CARD") {
+                    lastResizeTapRef.current = null;
+                    autoFitTextCard(node, showTextHeader);
+                  }
+                }}
+                title={
+                  node.type === "TEXT_CARD"
+                    ? "Arraste para redimensionar · Duplo clique para ajustar ao texto"
+                    : "Arraste para redimensionar"
+                }
                 className={cn(
                   "absolute right-0 bottom-0 cursor-nwse-resize rounded-tl bg-sam-borderStrong/70 hover:bg-sam-accent transition-opacity touch-none",
                   isSelected
