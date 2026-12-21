@@ -1138,26 +1138,30 @@ export function SamBlockEditor({
               </DragOverlay>
             </DndContext>
 
-            {!page.isLocked && (
-              <div className="mt-4 flex items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={() => addBlock(page.id, lastRootId, "PARAGRAPH")}
-                  className="flex-1 py-3 text-left text-xs text-sam-ink-faint hover:text-sam-ink-muted transition-colors"
-                >
-                  + Continuar escrevendo...
-                </button>
-                {rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim() && (
-                  <button
-                    type="button"
-                    onClick={() => setTemplatesModalOpen(true)}
-                    className="px-2.5 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
-                  >
-                    Usar um modelo pronto
-                  </button>
-                )}
-              </div>
-            )}
+            {!page.isLocked &&
+              (rootBlocks.length === 0 ||
+                (rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim())) && (
+                <div className="mt-4 flex items-center justify-end gap-2">
+                  {rootBlocks.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => addBlock(page.id, lastRootId, "PARAGRAPH")}
+                      className="flex-1 py-3 text-left text-xs text-sam-ink-faint hover:text-sam-ink-muted transition-colors"
+                    >
+                      + Adicionar primeiro bloco de texto
+                    </button>
+                  )}
+                  {rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setTemplatesModalOpen(true)}
+                      className="px-2.5 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
+                    >
+                      Usar um modelo pronto
+                    </button>
+                  )}
+                </div>
+              )}
           </>
         )}
 
@@ -1321,7 +1325,6 @@ function SingleBlockRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
   const lastUndoRevRef = useRef(undoRevision);
-  const lastEnterRef = useRef<{ blockId: string; ts: number } | null>(null);
 
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } =
     useDraggable({
@@ -1373,7 +1376,6 @@ function SingleBlockRow({
   };
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
-    lastEnterRef.current = null;
     const el = e.currentTarget;
     const text = el.innerText;
 
@@ -1457,9 +1459,6 @@ function SingleBlockRow({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
-    if (e.key !== "Enter" && e.key !== "Shift") {
-      lastEnterRef.current = null;
-    }
     const el = e.currentTarget;
     const currentText = el.innerText;
 
@@ -1491,144 +1490,46 @@ function SingleBlockRow({
       }
     }
 
-    // 2. Enter simples: nova linha/parágrafo dentro do MESMO bloco.
-    //    Enter duplo (ou Enter em linha vazia dentro de bloco já preenchido): cria NOVO bloco ABAIXO.
+    // 2. Enter e Shift+Enter: sempre criam nova linha/parágrafo dentro do MESMO bloco.
+    //    Para criar um novo bloco de texto, use o botão "+" ao lado das opções do bloco.
     if (e.key === "Enter" && !slashPopup && !mentionPopup) {
       e.preventDefault();
-      const isListBlock =
-        block.type === "BULLETED_LIST_ITEM" ||
-        block.type === "NUMBERED_LIST_ITEM" ||
-        block.type === "TASK_ITEM";
-
-      // Enter em item de lista completamente vazio sai da lista e volta para parágrafo comum
-      if (!e.shiftKey && isListBlock && currentText.trim() === "") {
-        lastEnterRef.current = null;
-        updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
-        return;
-      }
-
-      const normalizedText = currentText.replace(/\r\n/g, "\n");
-      const caret = getCaretCharOffset(el);
-      const offset = caret ? caret.offset : normalizedText.length;
-      const lineStart = normalizedText.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
-      const nextNl = normalizedText.indexOf("\n", offset);
-      const lineEnd = nextNl === -1 ? normalizedText.length : nextNl;
-      const curLine = normalizedText.slice(lineStart, lineEnd);
-      const isCurrentLineEmpty = curLine.trim() === "";
-      const isRecentEnter =
-        lastEnterRef.current?.blockId === block.id &&
-        Date.now() - lastEnterRef.current.ts < 1200;
-      const isDoubleEnter =
-        !e.shiftKey &&
-        (isRecentEnter ||
-          (normalizedText.trim().length > 0 && isCurrentLineEmpty));
-
-      if (!isDoubleEnter) {
-        // Insere quebra de linha dentro do MESMO bloco (preservando foco visível na nova linha)
-        const sel = window.getSelection();
-        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
-          const range = sel.getRangeAt(0);
-          range.deleteContents();
-
-          const tailCheck = document.createRange();
-          tailCheck.setStart(range.endContainer, range.endOffset);
-          tailCheck.setEnd(el, el.childNodes.length);
-          const isAtEnd =
-            tailCheck.toString().length === 0 &&
-            tailCheck.cloneContents().querySelectorAll("img,a").length === 0;
-
-          const br = document.createElement("br");
-          range.insertNode(br);
-
-          const nextSib = br.nextSibling;
-          const hasFollowingBreak =
-            nextSib instanceof HTMLBRElement ||
-            (nextSib instanceof Text &&
-              nextSib.textContent === "" &&
-              nextSib.nextSibling instanceof HTMLBRElement);
-          if (isAtEnd && !hasFollowingBreak) {
-            const sentinel = document.createElement("br");
-            br.after(sentinel);
-          }
-
-          const nextRange = document.createRange();
-          nextRange.setStartAfter(br);
-          nextRange.collapse(true);
-          sel.removeAllRanges();
-          sel.addRange(nextRange);
-        }
-
-        lastEnterRef.current = { blockId: block.id, ts: Date.now() };
-        updateBlock(block.id, {
-          html: sanitizeInlineHtml(el.innerHTML),
-          plainText: el.innerText,
-        });
-        return;
-      }
-
-      // DUPLO ENTER: remove a linha vazia extra do bloco atual e cria o novo bloco ABAIXO
-      lastEnterRef.current = null;
-      let afterHtml = "";
-      let afterPlain = "";
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
         const range = sel.getRangeAt(0);
-        const tailRange = document.createRange();
-        tailRange.setStart(range.endContainer, range.endOffset);
-        tailRange.setEnd(el, el.childNodes.length);
-        const frag = tailRange.extractContents();
-        const tmp = document.createElement("div");
-        tmp.appendChild(frag);
-        afterHtml = tmp.innerHTML.replace(/^(?:<br\s*\/?>)+/gi, "");
-        afterPlain = afterHtml
-          .replace(/<br\s*\/?>/gi, "\n")
-          .replace(/<\/(?:p|div)>/gi, "\n")
-          .replace(/<[^>]+>/g, "")
-          .replace(/&nbsp;/g, " ")
-          .replace(/&amp;/g, "&")
-          .replace(/&lt;/g, "<")
-          .replace(/&gt;/g, ">")
-          .replace(/&quot;/g, '"')
-          .replace(/&#39;/g, "'")
-          .replace(/\n{3,}/g, "\n\n")
-          .replace(/^\n+|\n+$/g, "");
-      }
+        range.deleteContents();
 
-      const cleanedHtml = sanitizeInlineHtml(
-        el.innerHTML.replace(/(?:<br\s*\/?>)+$/gi, "")
-      );
-      el.innerHTML = cleanedHtml;
-      const cleanedPlain = el.innerText.replace(/\n+$/, "");
-      updateBlock(block.id, {
-        html: cleanedHtml,
-        plainText: cleanedPlain,
-      });
+        const tailCheck = document.createRange();
+        tailCheck.setStart(range.endContainer, range.endOffset);
+        tailCheck.setEnd(el, el.childNodes.length);
+        const isAtEnd =
+          tailCheck.toString().length === 0 &&
+          tailCheck.cloneContents().querySelectorAll("img,a").length === 0;
 
-      const nextType: BlockType = isListBlock ? block.type : "PARAGRAPH";
-      const created = addBlock(
-        block.pageId,
-        block.id,
-        nextType,
-        nextType === "TASK_ITEM" ? { checked: false } : {},
-        block.parentBlockId,
-        afterPlain
-      );
-      if (afterHtml && afterHtml !== afterPlain) {
-        updateBlock(created.id, {
-          html: sanitizeInlineHtml(afterHtml),
-          plainText: afterPlain,
-        });
-      }
-      requestAnimationFrame(() => {
-        const scopeRoot =
-          editableRef.current?.closest("[data-sam-editor-root]") ?? document;
-        const nextEl = scopeRoot.querySelector<HTMLElement>(
-          `[data-sam-editable="${created.id}"]`
-        );
-        if (nextEl) {
-          if (afterHtml) nextEl.innerHTML = sanitizeInlineHtml(afterHtml);
-          placeCaretAtStart(nextEl);
+        const br = document.createElement("br");
+        range.insertNode(br);
+
+        const nextSib = br.nextSibling;
+        const hasFollowingBreak =
+          nextSib instanceof HTMLBRElement ||
+          (nextSib instanceof Text &&
+            nextSib.textContent === "" &&
+            nextSib.nextSibling instanceof HTMLBRElement);
+        if (isAtEnd && !hasFollowingBreak) {
+          const sentinel = document.createElement("br");
+          br.after(sentinel);
         }
+
+        const nextRange = document.createRange();
+        nextRange.setStartAfter(br);
+        nextRange.collapse(true);
+        sel.removeAllRanges();
+        sel.addRange(nextRange);
+      }
+
+      updateBlock(block.id, {
+        html: sanitizeInlineHtml(el.innerHTML),
+        plainText: el.innerText,
       });
       return;
     }
@@ -1836,16 +1737,10 @@ function SingleBlockRow({
         suppressContentEditableWarning
         onInput={handleInput}
         onKeyDown={handleKeyDown}
-        onMouseDown={(e) => {
-          lastEnterRef.current = null;
-          handleLinkMouseDown(e);
-        }}
-        onBlur={() => {
-          lastEnterRef.current = null;
-        }}
+        onMouseDown={handleLinkMouseDown}
         onAuxClick={(e) => e.preventDefault()}
         onClick={handleEditorClick}
-        data-placeholder="Escreva aqui... (Enter = nova linha · 2× Enter = novo bloco · / = inserir)"
+        data-placeholder="Escreva aqui... (Enter = nova linha · + = novo bloco · / = inserir)"
         className={cn(
           "flex-1 min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
           typographyClass
