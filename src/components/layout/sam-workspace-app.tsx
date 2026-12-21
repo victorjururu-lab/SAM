@@ -38,6 +38,7 @@ import { SamDialogModal } from "@/components/ui/sam-dialog-modal";
 import { useDialogStore } from "@/stores/dialog-store";
 import { SamSyncConflictModal } from "@/components/sync/sam-sync-conflict-modal";
 import { useAppearanceStore } from "@/stores/appearance-store";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export function SamWorkspaceApp({ initialPageId }: { initialPageId?: string }) {
   return (
@@ -449,7 +450,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     const parentItemProps = parentItemDb
       ? properties
           .filter((p) => p.databaseId === parentItemDb.id && p.type !== "TITLE")
-          .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder))
+          .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder))
       : [];
 
     return (

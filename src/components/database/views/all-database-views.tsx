@@ -37,6 +37,7 @@ import { computeAggregation } from "@/lib/database-engine/rollups/calculator";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export interface SharedViewProps {
   database: SamDatabase;
@@ -90,7 +91,7 @@ export function DatabaseTableView({
     const titleProp = properties.find((p) => p.type === "TITLE");
     const others = properties
       .filter((p) => p.type !== "TITLE" && !hiddenIds.has(p.id))
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     return titleProp ? [titleProp, ...others] : others;
   }, [properties, view.visibleProperties]);
 

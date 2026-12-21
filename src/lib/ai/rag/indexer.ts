@@ -10,6 +10,7 @@ import type {
   SamSyncedContainer,
 } from "@/types/workspace";
 import { generateId, simpleHash, stripHtmlToText } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 const PORTUGUESE_STOPWORDS = new Set([
   "de", "da", "do", "das", "dos", "a", "o", "as", "os", "e", "em", "no", "na",
@@ -157,7 +158,7 @@ export function buildSemanticChunksForPage(params: {
     const db = databases.find((d) => d.id === page.parentDatabaseId);
     const dbProps = properties
       .filter((p) => p.databaseId === page.parentDatabaseId)
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
     const propSummaryLines: string[] = [`Item: ${pageHeaderLabel}`];
     for (const prop of dbProps) {
@@ -219,7 +220,7 @@ export function buildSemanticChunksForPage(params: {
 
   // 3. Blocos da nota agrupados por hierarquia de títulos (H1–H6)
   const orderedAll = [...pageBlocks].sort((a, b) =>
-    a.sortOrder.localeCompare(b.sortOrder)
+    compareSortOrder(a.sortOrder, b.sortOrder)
   );
   const childrenMap = new Map<string | null, SamBlock[]>();
   for (const blk of orderedAll) {

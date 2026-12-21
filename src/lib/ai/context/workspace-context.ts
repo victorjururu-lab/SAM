@@ -10,6 +10,7 @@ import type {
 } from "@/types/workspace";
 import { simpleHash, stripHtmlToText } from "@/lib/utils/cn";
 import { normalizeText, stemTokens } from "@/lib/ai/rag/text-analysis";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 /**
  * Formato compacto do cofre enviado ao Assistente (somente o necessário para responder).
@@ -101,7 +102,7 @@ export function blocksOfPage(payload: SamAiPayload, pageId: string): SamAiBlockL
     children.set(k, arr);
   }
   for (const arr of children.values()) {
-    arr.sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    arr.sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
   }
   const out: SamAiBlockLite[] = [];
   const visited = new Set<string>();

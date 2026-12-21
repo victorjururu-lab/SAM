@@ -38,6 +38,7 @@ import type {
   RollupAggregation,
 } from "@/types/database";
 import { cn, generateId } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export const VIEW_TYPE_META: Array<{
   type: DatabaseViewType;
@@ -466,7 +467,7 @@ export function DatabaseViewsToolbar({
               .sort((a, b) => {
                 if (a.type === "TITLE") return -1;
                 if (b.type === "TITLE") return 1;
-                return a.sortOrder.localeCompare(b.sortOrder);
+                return compareSortOrder(a.sortOrder, b.sortOrder);
               })
               .map((prop, idx, arr) => {
                 const isTitle = prop.type === "TITLE";

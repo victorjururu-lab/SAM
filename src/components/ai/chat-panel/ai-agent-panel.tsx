@@ -96,6 +96,7 @@ import {
   AiSettingsDrawer,
   type ClientAiConfigState,
 } from "@/components/ai/chat-panel/ai-settings-drawer";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 const DEFAULT_CLIENT_CONFIG: ClientAiConfigState = {
   configured: false,
@@ -653,7 +654,7 @@ export function AiAgentSidePanel({
     }
     const pageBlks = blocks
       .filter((b) => b.pageId === currentPage.id && !b.parentBlockId)
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     let cursorId: string | null = pageBlks[pageBlks.length - 1]?.id ?? null;
     const paragraphs = clean
       .split(/\n{2,}/)

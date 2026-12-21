@@ -2,13 +2,17 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  closestCenter,
   DndContext,
+  DragOverlay,
   PointerSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import {
   Bookmark,
@@ -81,6 +85,7 @@ import {
   convertBracketLinksToHyperlinks,
   findNoteByTitleOrAlias,
 } from "@/lib/utils/wiki-links";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 /** Posiciona o cursor de texto no início ou no final de um elemento editável. */
 function placeCaretAtStart(el: HTMLElement) {
@@ -271,9 +276,11 @@ export function SamBlockEditor({
   const [tagDraft, setTagDraft] = useState("");
   const [aliasDraft, setAliasDraft] = useState("");
   const [showAliasInput, setShowAliasInput] = useState(false);
+  const [activeDragBlockId, setActiveDragBlockId] = useState<string | null>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
   );
 
   useEffect(() => {
@@ -319,7 +326,7 @@ export function SamBlockEditor({
 
   const pageBlocks = blocks
     .filter((b) => b.pageId === page.id)
-    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   const rootBlocks = pageBlocks.filter((b) => !b.parentBlockId);
   const lastRootId = rootBlocks[rootBlocks.length - 1]?.id ?? null;
@@ -426,7 +433,17 @@ export function SamBlockEditor({
     void insertUploadedFilesAsBlocks(files, dropBlockId);
   };
 
+  const handleDragStart = (event: DragStartEvent) => {
+    if (page.isLocked) return;
+    setActiveDragBlockId(String(event.active.id));
+  };
+
+  const handleDragCancel = () => {
+    setActiveDragBlockId(null);
+  };
+
   const handleDragEnd = (event: DragEndEvent) => {
+    setActiveDragBlockId(null);
     if (page.isLocked) return;
     const draggedId = String(event.active.id);
     const overId = event.over?.id ? String(event.over.id) : null;
@@ -438,6 +455,10 @@ export function SamBlockEditor({
     ];
     moveOrColumnizeBlock(draggedId, targetBlockId, zone);
   };
+
+  const activeDragBlock = activeDragBlockId
+    ? pageBlocks.find((b) => b.id === activeDragBlockId) ?? null
+    : null;
 
   const handleSelectSlashItem = (block: SamBlock, item: SlashMenuItem) => {
     setActiveSlash(null);
@@ -1090,10 +1111,26 @@ export function SamBlockEditor({
           </div>
         ) : (
           <>
-            <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragStart={handleDragStart}
+              onDragEnd={handleDragEnd}
+              onDragCancel={handleDragCancel}
+            >
               <div className="sam-block-list flex flex-col gap-0.5">
                 {rootBlocks.map((blk) => renderBlockTree(blk))}
               </div>
+              <DragOverlay dropAnimation={null}>
+                {activeDragBlock ? (
+                  <div className="max-w-md px-3 py-2 rounded-sam-md bg-sam-elevated/95 border border-sam-accent/60 shadow-sam-float flex items-center gap-2 text-xs text-sam-ink-primary pointer-events-none">
+                    <GripVertical className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                    <span className="truncate">
+                      {activeDragBlock.plainText.trim().slice(0, 80) || "Bloco"}
+                    </span>
+                  </div>
+                ) : null}
+              </DragOverlay>
             </DndContext>
 
             {!page.isLocked && (
@@ -1279,6 +1316,7 @@ function SingleBlockRow({
   const [menuOpen, setMenuOpen] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
   const lastUndoRevRef = useRef(undoRevision);
+  const lastEnterRef = useRef<{ blockId: string; ts: number } | null>(null);
 
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } =
     useDraggable({
@@ -1328,6 +1366,7 @@ function SingleBlockRow({
   };
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
+    lastEnterRef.current = null;
     const el = e.currentTarget;
     const text = el.innerText;
 
@@ -1411,6 +1450,9 @@ function SingleBlockRow({
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (readOnly) return;
+    if (e.key !== "Enter" && e.key !== "Shift") {
+      lastEnterRef.current = null;
+    }
     const el = e.currentTarget;
     const currentText = el.innerText;
 
@@ -1441,26 +1483,80 @@ function SingleBlockRow({
       }
     }
 
-    // 2. Enter divide o bloco exatamente na posição do cursor (ou encerra item de lista vazio)
-    if (
-      e.key === "Enter" &&
-      !e.shiftKey &&
-      !slashPopup &&
-      !mentionPopup
-    ) {
+    // 2. Enter simples: nova linha/parágrafo dentro do MESMO bloco.
+    //    Enter duplo (ou Enter em linha vazia dentro de bloco já preenchido): cria NOVO bloco ABAIXO.
+    if (e.key === "Enter" && !slashPopup && !mentionPopup) {
       e.preventDefault();
       const isListBlock =
         block.type === "BULLETED_LIST_ITEM" ||
         block.type === "NUMBERED_LIST_ITEM" ||
         block.type === "TASK_ITEM";
 
-      // Enter em item de lista vazio sai da lista e volta para parágrafo comum
-      if (isListBlock && currentText.trim() === "") {
+      // Enter em item de lista completamente vazio sai da lista e volta para parágrafo comum
+      if (!e.shiftKey && isListBlock && currentText.trim() === "") {
+        lastEnterRef.current = null;
         updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
         return;
       }
 
-      // Extrai o trecho após o cursor para dividir o bloco em dois
+      const normalizedText = currentText.replace(/\r\n/g, "\n");
+      const caret = getCaretCharOffset(el);
+      const offset = caret ? caret.offset : normalizedText.length;
+      const lineStart = normalizedText.lastIndexOf("\n", Math.max(0, offset - 1)) + 1;
+      const nextNl = normalizedText.indexOf("\n", offset);
+      const lineEnd = nextNl === -1 ? normalizedText.length : nextNl;
+      const curLine = normalizedText.slice(lineStart, lineEnd);
+      const isCurrentLineEmpty = curLine.trim() === "";
+      const isDoubleEnter =
+        !e.shiftKey &&
+        (lastEnterRef.current?.blockId === block.id ||
+          (normalizedText.trim().length > 0 && isCurrentLineEmpty));
+
+      if (!isDoubleEnter) {
+        // Insere quebra de linha dentro do MESMO bloco (preservando foco visível na nova linha)
+        const sel = window.getSelection();
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0);
+          range.deleteContents();
+
+          const tailCheck = document.createRange();
+          tailCheck.setStart(range.endContainer, range.endOffset);
+          tailCheck.setEnd(el, el.childNodes.length);
+          const isAtEnd =
+            tailCheck.toString().length === 0 &&
+            tailCheck.cloneContents().querySelectorAll("img,a").length === 0;
+
+          const br = document.createElement("br");
+          range.insertNode(br);
+
+          const nextSib = br.nextSibling;
+          const hasFollowingBreak =
+            nextSib instanceof HTMLBRElement ||
+            (nextSib instanceof Text &&
+              nextSib.textContent === "" &&
+              nextSib.nextSibling instanceof HTMLBRElement);
+          if (isAtEnd && !hasFollowingBreak) {
+            const sentinel = document.createElement("br");
+            br.after(sentinel);
+          }
+
+          const nextRange = document.createRange();
+          nextRange.setStartAfter(br);
+          nextRange.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(nextRange);
+        }
+
+        lastEnterRef.current = { blockId: block.id, ts: Date.now() };
+        updateBlock(block.id, {
+          html: sanitizeInlineHtml(el.innerHTML),
+          plainText: el.innerText,
+        });
+        return;
+      }
+
+      // DUPLO ENTER: remove a linha vazia extra do bloco atual e cria o novo bloco ABAIXO
+      lastEnterRef.current = null;
       let afterHtml = "";
       let afterPlain = "";
       const sel = window.getSelection();
@@ -1472,13 +1568,19 @@ function SingleBlockRow({
         const frag = tailRange.extractContents();
         const tmp = document.createElement("div");
         tmp.appendChild(frag);
-        afterHtml = tmp.innerHTML;
+        afterHtml = tmp.innerHTML.replace(/^(?:<br\s*\/?>)+/gi, "");
         afterPlain = stripHtmlToText(afterHtml);
-        updateBlock(block.id, {
-          html: el.innerHTML,
-          plainText: el.innerText,
-        });
       }
+
+      const cleanedHtml = sanitizeInlineHtml(
+        el.innerHTML.replace(/(?:<br\s*\/?>)+$/gi, "")
+      );
+      el.innerHTML = cleanedHtml;
+      const cleanedPlain = el.innerText.replace(/\n+$/, "");
+      updateBlock(block.id, {
+        html: cleanedHtml,
+        plainText: cleanedPlain,
+      });
 
       const nextType: BlockType = isListBlock ? block.type : "PARAGRAPH";
       const created = addBlock(
@@ -1490,7 +1592,10 @@ function SingleBlockRow({
         afterPlain
       );
       if (afterHtml && afterHtml !== afterPlain) {
-        updateBlock(created.id, { html: afterHtml, plainText: afterPlain });
+        updateBlock(created.id, {
+          html: sanitizeInlineHtml(afterHtml),
+          plainText: afterPlain,
+        });
       }
       requestAnimationFrame(() => {
         const nextEl = document.querySelector<HTMLElement>(
@@ -1706,12 +1811,15 @@ function SingleBlockRow({
         suppressContentEditableWarning
         onInput={handleInput}
         onKeyDown={handleKeyDown}
-        onMouseDown={handleLinkMouseDown}
+        onMouseDown={(e) => {
+          lastEnterRef.current = null;
+          handleLinkMouseDown(e);
+        }}
         onAuxClick={(e) => e.preventDefault()}
         onClick={handleEditorClick}
-        data-placeholder="Escreva aqui... (ou digite / para inserir itens e [[ para conectar notas)"
+        data-placeholder="Escreva aqui... (Enter = nova linha · 2× Enter = novo bloco · / = inserir)"
         className={cn(
-          "flex-1 min-w-0 focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
+          "flex-1 min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
           typographyClass
         )}
       />
@@ -1907,7 +2015,7 @@ function SingleBlockRow({
       data-sam-block-id={block.id}
       className={cn(
         "relative group/block rounded-sam-sm transition-all",
-        isDragging && "opacity-40",
+        isDragging && "opacity-35 ring-1 ring-dashed ring-sam-accent/60",
         isSelected && "bg-sam-accent-soft/45 ring-1 ring-sam-accent/50",
         isHighlighted &&
           "bg-sam-ai-soft/50 ring-2 ring-sam-ai transition-all duration-500"
@@ -1915,11 +2023,15 @@ function SingleBlockRow({
     >
       <div
         ref={beforeDrop.setNodeRef}
-        className={cn(
-          "h-1 w-full rounded-full transition-colors",
-          beforeDrop.isOver && "bg-sam-accent h-1.5"
-        )}
-      />
+        className="h-2.5 w-full flex items-center"
+      >
+        <div
+          className={cn(
+            "w-full rounded-full transition-all",
+            beforeDrop.isOver ? "h-1 bg-sam-accent" : "h-0"
+          )}
+        />
+      </div>
       <div
         ref={leftDrop.setNodeRef}
         className={cn(
@@ -1937,7 +2049,7 @@ function SingleBlockRow({
 
       <div className="flex items-start gap-1">
         {!readOnly && (
-          <div className="opacity-0 group-hover/block:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
+          <div className="opacity-55 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
             <button
               type="button"
               onClick={() =>
@@ -1950,7 +2062,7 @@ function SingleBlockRow({
                 )
               }
               className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary"
-              title="Nova linha abaixo"
+              title="Novo bloco abaixo"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -1964,8 +2076,8 @@ function SingleBlockRow({
                 if (e.shiftKey) onToggleSelect();
                 else setMenuOpen((v) => !v);
               }}
-              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary cursor-grab active:cursor-grabbing"
-              title="Arraste para mover · Clique para opções"
+              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary cursor-grab active:cursor-grabbing touch-none"
+              title="Arraste para reordenar · Clique para opções"
             >
               <GripVertical className="w-3.5 h-3.5" />
             </button>
@@ -2119,11 +2231,15 @@ function SingleBlockRow({
 
       <div
         ref={afterDrop.setNodeRef}
-        className={cn(
-          "h-1 w-full rounded-full transition-colors",
-          afterDrop.isOver && "bg-sam-accent h-1.5"
-        )}
-      />
+        className="h-2.5 w-full flex items-center"
+      >
+        <div
+          className={cn(
+            "w-full rounded-full transition-all",
+            afterDrop.isOver ? "h-1 bg-sam-accent" : "h-0"
+          )}
+        />
+      </div>
     </div>
   );
 }

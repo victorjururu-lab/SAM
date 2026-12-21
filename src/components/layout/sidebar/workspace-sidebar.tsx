@@ -45,6 +45,7 @@ import { SamVaultIcon } from "@/components/brand/sam-item-icon";
 import { SamGuestSidebarBanner } from "@/components/auth/sam-auth-gate";
 import type { SamPage } from "@/types/workspace";
 import { cn } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export function WorkspaceSidebar() {
   const {
@@ -138,14 +139,14 @@ export function WorkspaceSidebar() {
 
   const favoritePages = activeNonTrashPages
     .filter((p) => p.isFavorite && !p.isTemplate && p.kind !== "FOLDER")
-    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   const rootItems = activeNonTrashPages
     .filter((p) => !p.parentPageId && !p.parentDatabaseId && !p.isTemplate)
     .sort((a, b) => {
       if (a.kind === "FOLDER" && b.kind !== "FOLDER") return -1;
       if (a.kind !== "FOLDER" && b.kind === "FOLDER") return 1;
-      return a.sortOrder.localeCompare(b.sortOrder);
+      return compareSortOrder(a.sortOrder, b.sortOrder);
     });
 
   const filteredByTagPages = activeTagFilter
@@ -170,7 +171,7 @@ export function WorkspaceSidebar() {
       .sort((a, b) => {
         if (a.kind === "FOLDER" && b.kind !== "FOLDER") return -1;
         if (a.kind !== "FOLDER" && b.kind === "FOLDER") return 1;
-        return a.sortOrder.localeCompare(b.sortOrder);
+        return compareSortOrder(a.sortOrder, b.sortOrder);
       });
 
   const isCollectionPage = (page: SamPage) =>

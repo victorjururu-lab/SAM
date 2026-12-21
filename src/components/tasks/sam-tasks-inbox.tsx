@@ -15,6 +15,7 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { cn, formatLocalIsoDate } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export function SamTasksInboxView() {
   const {
@@ -105,7 +106,7 @@ export function SamTasksInboxView() {
     if (targetPageId) {
       const pageBlocks = state.blocks
         .filter((b) => b.pageId === targetPageId && !b.parentBlockId)
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
       const lastId = pageBlocks[pageBlocks.length - 1]?.id ?? null;
       addBlock(targetPageId, lastId, "TASK_ITEM", { checked: false }, null, text);
       // Mantém o usuário na Central de Tarefas

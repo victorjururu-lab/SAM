@@ -25,6 +25,7 @@ import {
   PropertyCellEditor,
 } from "@/components/database/properties/property-cell-editor";
 import { SamBlockEditor } from "@/components/editor/sam-block-editor";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 interface DatabaseContainerProps {
   databaseId: string;
@@ -52,7 +53,7 @@ export function DatabaseWorkspaceContainer({
     () =>
       properties
         .filter((p) => p.databaseId === databaseId)
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder)),
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder)),
     [databaseId, properties]
   );
 
@@ -62,7 +63,7 @@ export function DatabaseWorkspaceContainer({
     }
     return views
       .filter((v) => v.databaseId === databaseId && !v.isLinkedView)
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
   }, [databaseId, linkedViewId, views]);
 
   const [selectedViewId, setSelectedViewId] = useState<string>(
@@ -238,7 +239,7 @@ export function DatabaseItemSidePeekDrawer() {
   const itemProps = parentDb
     ? properties
         .filter((p) => p.databaseId === parentDb.id && p.type !== "TITLE")
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder))
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder))
     : [];
 
   return (

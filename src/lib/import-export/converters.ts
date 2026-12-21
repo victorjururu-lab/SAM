@@ -11,7 +11,7 @@ import {
   sanitizeInlineHtml,
   stripHtmlToText,
 } from "@/lib/utils/cn";
-import { rankSequence } from "@/lib/utils/fractional";
+import { rankSequence, compareSortOrder } from "@/lib/utils/fractional";
 import { htmlToMarkdownPreservingWikiLinks } from "@/lib/utils/wiki-links";
 
 export interface DetectedBacklink {
@@ -235,7 +235,7 @@ export function buildNoteGraphData(params: {
 export function exportPageToMarkdown(page: SamPage, blocks: SamBlock[]): string {
   const pageBlocks = blocks
     .filter((b) => b.pageId === page.id && !b.parentBlockId)
-    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   const lines: string[] = [`# ${page.title}`];
   if (page.aliases?.length) {
@@ -246,9 +246,23 @@ export function exportPageToMarkdown(page: SamPage, blocks: SamBlock[]): string 
   }
   lines.push("");
 
+  const stripPreserveLines = (raw: string) =>
+    raw
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+
   const renderBlock = (b: SamBlock, indent = "") => {
     const text = b.html
-      ? stripHtmlToText(htmlToMarkdownPreservingWikiLinks(b.html))
+      ? stripPreserveLines(htmlToMarkdownPreservingWikiLinks(b.html))
       : b.plainText;
     switch (b.type) {
       case "HEADING_1":
@@ -311,7 +325,7 @@ export function exportPageToMarkdown(page: SamPage, blocks: SamBlock[]): string 
 
     const children = blocks
       .filter((c) => c.parentBlockId === b.id)
-      .sort((a, c) => a.sortOrder.localeCompare(c.sortOrder));
+      .sort((a, c) => compareSortOrder(a.sortOrder, c.sortOrder));
     children.forEach((ch) => renderBlock(ch, indent + "  "));
   };
 
@@ -322,7 +336,7 @@ export function exportPageToMarkdown(page: SamPage, blocks: SamBlock[]): string 
 export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
   const pageBlocks = blocks
     .filter((b) => b.pageId === page.id && !b.parentBlockId)
-    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   const safeTitle = escapeHtml(page.title || "Sem título");
   const safeBlockHtml = (b: SamBlock) =>
@@ -331,7 +345,7 @@ export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
   const renderBlockHtml = (b: SamBlock): string => {
     const childBlocks = blocks
       .filter((c) => c.parentBlockId === b.id)
-      .sort((a, c) => a.sortOrder.localeCompare(c.sortOrder));
+      .sort((a, c) => compareSortOrder(a.sortOrder, c.sortOrder));
     const childrenHtml = childBlocks.map(renderBlockHtml).join("\n");
 
     switch (b.type) {
@@ -401,7 +415,7 @@ export function exportDatabaseToCsv(
   cellValues: Record<string, Record<string, SamCellValue>>
 ): string {
   const orderedProps = [...properties].sort((a, b) =>
-    a.sortOrder.localeCompare(b.sortOrder)
+    compareSortOrder(a.sortOrder, b.sortOrder)
   );
   // Neutraliza formula injection em planilhas (Excel / Google Sheets) sem afetar números negativos puros
   const escapeCsv = (val: string) => {

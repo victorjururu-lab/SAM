@@ -37,6 +37,7 @@ import {
   indexPdfFromUrlForAi,
   type PdfIndexMeta,
 } from "@/lib/ai/rag/pdf-rag-indexer";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 // 1. BLOCO SINCRONIZADO
 export function SyncedBlockRenderer({
@@ -509,7 +510,7 @@ export function TableOfContentsRenderer({ pageId }: { pageId: string }) {
         b.pageId === pageId &&
         (b.type.startsWith("HEADING_") || b.type.startsWith("TOGGLE_HEADING_"))
     )
-    .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   return (
     <div className="my-2 p-3 rounded-sam-md bg-sam-surface/80 border border-sam-border space-y-1.5">

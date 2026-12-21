@@ -9,6 +9,7 @@ import {
   isCellEmpty,
 } from "@/lib/database-engine/rollups/calculator";
 import { formatLocalIsoDate } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 
 export function createEmptyFilterGroup(): FilterGroup {
   return {
@@ -220,7 +221,7 @@ export function sortDatabaseItems(
   resolveComputedScalar?: (page: SamPage, prop: SamDatabaseProperty) => string | number | null
 ): SamPage[] {
   if (!sorts || sorts.length === 0) {
-    return [...items].sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+    return [...items].sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
   }
 
   return [...items].sort((a, b) => {
@@ -256,6 +257,6 @@ export function sortDatabaseItems(
         return rule.direction === "asc" ? cmp : -cmp;
       }
     }
-    return a.sortOrder.localeCompare(b.sortOrder);
+    return compareSortOrder(a.sortOrder, b.sortOrder);
   });
 }

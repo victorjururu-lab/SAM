@@ -39,7 +39,7 @@ import {
   createInitialMultiVaultStorage,
 } from "@/lib/db/seed-snapshot";
 import { generateId, stripHtmlToText } from "@/lib/utils/cn";
-import { rankBetween, rankSequence } from "@/lib/utils/fractional";
+import { rankBetween, rankSequence, compareSortOrder } from "@/lib/utils/fractional";
 import { createEmptyFilterGroup } from "@/lib/database-engine/filters/query-engine";
 import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
 import { samYjsCollab } from "@/lib/collab/yjs-sync";
@@ -2488,7 +2488,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           p.parentPageId === (opts.parentPageId ?? null) &&
           p.parentDatabaseId === (opts.parentDatabaseId ?? null)
       )
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
 
     let autoIdNumber: number | null = null;
@@ -2688,7 +2688,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           p.parentPageId === newParentPageId &&
           p.id !== item.id
       )
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
     let newSortOrder: string;
     if (beforeSiblingId) {
@@ -3707,7 +3707,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       .filter(
         (b) => b.pageId === pageId && b.parentBlockId === effectiveParent
       )
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
     let sortOrder: string;
     if (afterBlk) {
@@ -4025,7 +4025,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     for (const cl of colLists) {
       const cols = remaining
         .filter((c) => c.parentBlockId === cl.id && c.type === "COLUMN")
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
       const nonEmptyCols = cols.filter((col) =>
         remaining.some((child) => child.parentBlockId === col.id)
       );
@@ -4090,7 +4090,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       .filter(
         (b) => b.pageId === blk.pageId && b.parentBlockId === blk.parentBlockId
       )
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const idx = siblings.findIndex((s) => s.id === blk.id);
     const nextRank = siblings[idx + 1]?.sortOrder ?? null;
 
@@ -4115,7 +4115,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
       const children = state.blocks
         .filter((c) => c.pageId === source.pageId && c.parentBlockId === source.id)
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
       for (const ch of children) {
         cloneTree(ch, newId, ch.sortOrder);
       }
@@ -4162,7 +4162,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             b.parentBlockId === target.parentBlockId &&
             b.id !== dragged.id
         )
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
       const tIdx = siblings.findIndex((s) => s.id === target.id);
       let newSort: string;
@@ -4208,7 +4208,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       const colListId = targetParent.parentBlockId;
       const existingCols = nextBlocks
         .filter((b) => b.parentBlockId === colListId && b.type === "COLUMN")
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
       const pIdx = existingCols.findIndex((c) => c.id === targetParent.id);
       let newColRank: string;
@@ -4876,7 +4876,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const state = get();
     const dbProps = state.properties
       .filter((p) => p.databaseId === databaseId)
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const lastRank = dbProps[dbProps.length - 1]?.sortOrder ?? null;
     const propId = generateId("prop");
 
@@ -4912,7 +4912,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       pairedId = generateId("prop");
       const targetProps = state.properties
         .filter((p) => p.databaseId === targetDbId)
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
       const targetLast = targetProps[targetProps.length - 1]?.sortOrder ?? null;
 
       extraProps.push({
@@ -5033,7 +5033,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   reorderDatabaseProperty: (databaseId, propertyId, direction) => {
     const dbProps = get()
       .properties.filter((p) => p.databaseId === databaseId && p.type !== "TITLE")
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const idx = dbProps.findIndex((p) => p.id === propertyId);
     if (idx < 0) return;
     const swapIdx = direction === "LEFT" ? idx - 1 : idx + 1;
@@ -5153,7 +5153,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const state = get();
     const dbViews = state.views
       .filter((v) => v.databaseId === databaseId && !v.isLinkedView)
-      .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+      .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
     const last = dbViews[dbViews.length - 1]?.sortOrder ?? null;
     const dbProps = state.properties.filter((p) => p.databaseId === databaseId);
     const groupProp = dbProps.find(
@@ -5542,7 +5542,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       const createdBlockIds: string[] = [];
       const existingBlocks = get()
         .blocks.filter((b) => b.pageId === pageId && !b.parentBlockId)
-        .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
       let lastId: string | null = existingBlocks[existingBlocks.length - 1]?.id ?? null;
 
       lines.forEach((rawLine, idx) => {
@@ -5799,7 +5799,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         });
         const existingBlocks = get()
           .blocks.filter((b) => b.pageId === fromPage.id && !b.parentBlockId)
-          .sort((a, b) => a.sortOrder.localeCompare(b.sortOrder));
+          .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
         const lastId = existingBlocks[existingBlocks.length - 1]?.id ?? null;
         const created = get().addBlock(
           fromPage.id,
