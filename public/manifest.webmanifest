@@ -1,7 +1,7 @@
 {
-  "name": "SAM — Caderno Inteligente",
+  "name": "SAM — Sistema de Anotações e Mapeamento",
   "short_name": "SAM",
-  "description": "Seu caderno minimalista de anotações, pastas, conexões e Assistente de IA.",
+  "description": "Sistema de anotações, pastas, conexões, mapeamento e Assistente de IA.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

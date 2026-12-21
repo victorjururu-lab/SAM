@@ -9,7 +9,7 @@ export default function NotFoundPage() {
         </p>
         <h1 className="text-lg font-semibold">Esse endereço não existe no SAM</h1>
         <p className="text-sm text-sam-ink-secondary">
-          Confira o link digitado ou volte para abrir o seu caderno principal.
+          Confira o link digitado ou volte para abrir o SAM.
         </p>
         <div className="pt-2">
           <Link

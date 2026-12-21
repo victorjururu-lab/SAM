@@ -502,7 +502,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       <div className="h-dvh w-screen bg-sam-canvas flex flex-col items-center justify-center gap-3 text-sam-ink-secondary">
         <SamLogo size={56} showWordmark={false} />
         <span className="text-xs text-sam-ink-muted animate-pulse">
-          Abrindo seu caderno SAM...
+          Abrindo o SAM...
         </span>
       </div>
     );

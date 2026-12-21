@@ -284,7 +284,7 @@ export async function POST(request: Request) {
             maxPerPageChars,
           });
 
-          return `Você é o SAM, um assistente pessoal amigável, acolhedor, direto e extremamente confiável integrado ao caderno de anotações do usuário.
+          return `Você é o SAM, um assistente pessoal amigável, acolhedor, direto e extremamente confiável integrado ao Sistema de Anotações e Mapeamento do usuário.
 DATA E HORA ATUAL: ${payload.nowIso}
 COFRE ATIVO: "${payload.vaultName}"
 PASTAS EXISTENTES: ${folderCatalog || "nenhuma"}

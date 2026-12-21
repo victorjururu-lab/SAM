@@ -210,7 +210,7 @@ export function WorkspaceIconRibbon({
             isHoriz ? "flex-row" : "flex-col"
           )}
         >
-          <div className={isHoriz ? "mr-2" : "mb-2"} title="SAM — Seu Caderno Inteligente">
+          <div className={isHoriz ? "mr-2" : "mb-2"} title="SAM — Sistema de Anotações e Mapeamento">
             <SamLogo size={28} showWordmark={isHoriz} />
           </div>
 

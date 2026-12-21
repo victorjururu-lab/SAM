@@ -23,9 +23,9 @@ const samMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "SAM — Seu Caderno Inteligente",
+  title: "SAM — Sistema de Anotações e Mapeamento",
   description:
-    "Caderno minimalista de anotações, pastas, conexões e Assistente de IA.",
+    "Sistema de Anotações e Mapeamento com pastas, conexões, quadros visuais e Assistente de IA.",
   manifest: "/manifest.webmanifest",
   icons: {
     icon: [

@@ -185,7 +185,7 @@ export function SamAuthGate({ children }: { children: React.ReactNode }) {
         <SamLogo size={56} showWordmark={false} />
         <div className="flex items-center gap-2 text-xs text-sam-ink-muted">
           <Loader2 className="w-4 h-4 animate-spin text-sam-accent" />
-          <span>Abrindo seu caderno...</span>
+          <span>Abrindo o SAM...</span>
         </div>
       </div>
     );
@@ -201,7 +201,7 @@ export function SamAuthGate({ children }: { children: React.ReactNode }) {
               SAM
             </div>
             <p className="text-xs text-sam-ink-muted leading-relaxed max-w-[260px]">
-              Seu caderno silencioso de anotações, pastas e assistente de IA — sincronizado no computador e no celular.
+              Seu Sistema de Anotações e Mapeamento com pastas, quadros visuais e assistente de IA — sincronizado no computador e no celular.
             </p>
           </div>
 

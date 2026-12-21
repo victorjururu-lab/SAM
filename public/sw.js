@@ -1,5 +1,5 @@
 // Service Worker do SAM (PWA instalável no Android, iPhone e Desktop com suporte offline real)
-const CACHE_NAME = "sam-pwa-v2";
+const CACHE_NAME = "sam-pwa-v3";
 const PRECACHE = [
   "/",
   "/sam-logo.jpg",

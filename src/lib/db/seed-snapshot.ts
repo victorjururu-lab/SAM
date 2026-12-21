@@ -120,10 +120,10 @@ function createWelcomeVaultSnapshot(opts?: {
       0,
       "CALLOUT",
       isInitial
-        ? "Seja bem-vindo ao <strong>SAM</strong> — seu caderno inteligente de anotações, quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
+        ? "Seja bem-vindo ao <strong>SAM</strong> — seu Sistema de Anotações e Mapeamento, com quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
         : `Este é o novo cofre isolado <strong>${escapeHtml(vaultName)}</strong>. Tudo o que você escrever aqui — notas, pastas, quadros brancos, coleções e conversas com o assistente — fica separado dos seus outros cofres. Você pode editar ou apagar esta nota quando quiser.`,
       isInitial
-        ? "Seja bem-vindo ao SAM — seu caderno inteligente de anotações, quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
+        ? "Seja bem-vindo ao SAM — seu Sistema de Anotações e Mapeamento, com quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
         : `Este é o novo cofre isolado ${vaultName}. Tudo o que você escrever aqui — notas, pastas, quadros brancos, coleções e conversas com o assistente — fica separado dos seus outros cofres. Você pode editar ou apagar esta nota quando quiser.`,
       { iconType: "EMOJI", iconValue: "sparkles", accentColor: "teal" }
     ),

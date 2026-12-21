@@ -2,7 +2,7 @@
   "name": "sam-workspace",
   "version": "0.1.0",
   "private": true,
-  "description": "SAM — Espaço de trabalho modular all-in-one (Blocos Colaborativos + Bancos de Dados Relacionais + Wiki + Agente de IA RAG)",
+  "description": "SAM — Sistema de Anotações e Mapeamento (Blocos Colaborativos + Bancos de Dados Relacionais + Wiki + Quadros Canvas + Agente de IA RAG)",
   "scripts": {
     "dev": "next dev",
     "dev:collab": "tsx src/server/workers/collab-server.ts",
