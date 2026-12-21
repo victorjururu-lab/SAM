@@ -26,7 +26,11 @@ const DATA_DIR = process.env.SAM_DATA_DIR || "X:/sam/.data";
 const VAULTS_FILE = path.join(DATA_DIR, "vaults-v2.json");
 const FIRESTORE_CHUNK_CHARS = 550_000;
 const VAULT_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
-const FIRESTORE_WRITE_LOCK_MS = 25_000;
+const FIRESTORE_WRITE_LOCK_MS = 15_000;
+const LOCK_RETRY_DELAYS_MS = [300, 550, 900, 1400];
+
+const sleepMs = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function deleteDocsInBatches(
   db: ReturnType<typeof getAdminFirestore>,
@@ -44,10 +48,23 @@ async function deleteDocsInBatches(
 export class SamSyncConflictError extends Error {
   serverRevision: number;
   serverStorage: SamMultiVaultStorage;
-  constructor(serverStorage: SamMultiVaultStorage, serverRevision: number) {
-    super("Outro dispositivo salvou alterações mais recentes na nuvem.");
+  serverDeviceId: string | null;
+  reason: "revision" | "lock";
+  constructor(
+    serverStorage: SamMultiVaultStorage,
+    serverRevision: number,
+    serverDeviceId: string | null = null,
+    reason: "revision" | "lock" = "revision"
+  ) {
+    super(
+      reason === "lock"
+        ? "A nuvem ainda está concluindo o salvamento anterior."
+        : "Outro dispositivo salvou alterações mais recentes na nuvem."
+    );
     this.serverStorage = serverStorage;
     this.serverRevision = serverRevision;
+    this.serverDeviceId = serverDeviceId;
+    this.reason = reason;
   }
 }
 
@@ -90,6 +107,8 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
       vaultsMeta?: SamMultiVaultStorage["vaultsMeta"];
       revision?: number;
       updatedAt?: string;
+      lastDeviceId?: string | null;
+      lastSaveId?: string | null;
     };
     const vaultsCol = await db.collection(`users/${uid}/vaults`).get();
     const vaultSnapshots: Record<string, SamWorkspaceSnapshot> = {};
@@ -143,6 +162,8 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
         vaultSnapshots,
         revision: meta.revision ?? 1,
         updatedAt: meta.updatedAt,
+        lastDeviceId: meta.lastDeviceId ?? undefined,
+        lastSaveId: meta.lastSaveId ?? undefined,
       };
     }
   }
@@ -160,7 +181,12 @@ async function loadFromFirestore(uid: string): Promise<SamMultiVaultStorage> {
 async function saveToFirestore(
   uid: string,
   storage: SamMultiVaultStorage,
-  options?: { expectedRevision?: number; force?: boolean }
+  options?: {
+    expectedRevision?: number;
+    force?: boolean;
+    deviceId?: string;
+    saveId?: string;
+  }
 ): Promise<{ revision: number; savedAt: string }> {
   for (const vaultId of Object.keys(storage.vaultSnapshots)) {
     if (!VAULT_ID_RE.test(vaultId)) {
@@ -172,44 +198,109 @@ async function saveToFirestore(
   const metaRef = db.doc(`users/${uid}/sam/meta`);
   const lockOwner = crypto.randomUUID();
 
-  // Trava atômica + checagem de revisão para evitar lost updates entre dispositivos simultâneos
-  const lockResult = await db.runTransaction(async (tx) => {
-    const metaSnap = await tx.get(metaRef);
-    const metaData = metaSnap.exists
-      ? (metaSnap.data() as {
-          revision?: number;
-          writeLockOwner?: string | null;
-          writeLockUntil?: number;
-        })
-      : {};
-    const currentRevision = Number(metaData.revision ?? 0);
-    const lockUntil = Number(metaData.writeLockUntil ?? 0);
-    const activeLock =
-      Boolean(metaData.writeLockOwner) && Date.now() < lockUntil;
+  // Trava atômica com espera curta para retries do mesmo aparelho + idempotência por saveId
+  let lockResult: {
+    acquired: boolean;
+    idempotent?: boolean;
+    reason?: "revision" | "lock";
+    currentRevision: number;
+    savedAt?: string;
+    lastDeviceId: string | null;
+  } = { acquired: false, reason: "lock", currentRevision: 0, lastDeviceId: null };
 
-    if (
-      activeLock ||
-      (!options?.force &&
+  for (let attempt = 0; attempt <= LOCK_RETRY_DELAYS_MS.length; attempt++) {
+    lockResult = await db.runTransaction(async (tx) => {
+      const metaSnap = await tx.get(metaRef);
+      const metaData = metaSnap.exists
+        ? (metaSnap.data() as {
+            revision?: number;
+            updatedAt?: string;
+            writeLockOwner?: string | null;
+            writeLockDeviceId?: string | null;
+            writeLockUntil?: number;
+            lastDeviceId?: string | null;
+            lastSaveId?: string | null;
+          })
+        : {};
+      const currentRevision = Number(metaData.revision ?? 0);
+      const lastDeviceId = metaData.lastDeviceId ?? null;
+
+      // Retry idempotente: este mesmo salvamento já foi gravado com sucesso no servidor!
+      if (options?.saveId && metaData.lastSaveId === options.saveId) {
+        return {
+          acquired: false as const,
+          idempotent: true as const,
+          currentRevision,
+          savedAt: metaData.updatedAt ?? new Date().toISOString(),
+          lastDeviceId,
+        };
+      }
+
+      const lockUntil = Number(metaData.writeLockUntil ?? 0);
+      const activeLock =
+        Boolean(metaData.writeLockOwner) && Date.now() < lockUntil;
+      const sameDeviceLock =
+        activeLock &&
+        Boolean(options?.deviceId) &&
+        metaData.writeLockDeviceId === options?.deviceId;
+
+      if (activeLock && !options?.force && !sameDeviceLock) {
+        return {
+          acquired: false as const,
+          reason: "lock" as const,
+          currentRevision,
+          lastDeviceId,
+        };
+      }
+
+      if (
+        !options?.force &&
         options?.expectedRevision !== undefined &&
-        currentRevision > options.expectedRevision)
-    ) {
-      return { acquired: false as const, currentRevision };
-    }
+        currentRevision > options.expectedRevision
+      ) {
+        return {
+          acquired: false as const,
+          reason: "revision" as const,
+          currentRevision,
+          lastDeviceId,
+        };
+      }
 
-    tx.set(
-      metaRef,
-      {
-        writeLockOwner: lockOwner,
-        writeLockUntil: Date.now() + FIRESTORE_WRITE_LOCK_MS,
-      },
-      { merge: true }
-    );
-    return { acquired: true as const, currentRevision };
-  });
+      tx.set(
+        metaRef,
+        {
+          writeLockOwner: lockOwner,
+          writeLockDeviceId: options?.deviceId ?? null,
+          writeLockUntil: Date.now() + FIRESTORE_WRITE_LOCK_MS,
+        },
+        { merge: true }
+      );
+      return { acquired: true as const, currentRevision, lastDeviceId };
+    });
+
+    if (lockResult.acquired || lockResult.idempotent || lockResult.reason === "revision") {
+      break;
+    }
+    if (attempt < LOCK_RETRY_DELAYS_MS.length) {
+      await sleepMs(LOCK_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+
+  if (lockResult.idempotent) {
+    return {
+      revision: lockResult.currentRevision,
+      savedAt: lockResult.savedAt ?? new Date().toISOString(),
+    };
+  }
 
   if (!lockResult.acquired) {
     const serverStorage = await loadFromFirestore(uid);
-    throw new SamSyncConflictError(serverStorage, lockResult.currentRevision);
+    throw new SamSyncConflictError(
+      serverStorage,
+      lockResult.currentRevision,
+      lockResult.lastDeviceId,
+      lockResult.reason ?? "revision"
+    );
   }
 
   const nextRevision = lockResult.currentRevision + 1;
@@ -282,10 +373,19 @@ async function saveToFirestore(
     await db.runTransaction(async (tx) => {
       const snap = await tx.get(metaRef);
       const data = snap.exists
-        ? (snap.data() as { writeLockOwner?: string | null; revision?: number })
+        ? (snap.data() as {
+            writeLockOwner?: string | null;
+            revision?: number;
+            lastDeviceId?: string | null;
+          })
         : {};
       if (data.writeLockOwner && data.writeLockOwner !== lockOwner) {
-        throw new SamSyncConflictError(storage, Number(data.revision ?? nextRevision));
+        throw new SamSyncConflictError(
+          storage,
+          Number(data.revision ?? nextRevision),
+          data.lastDeviceId ?? null,
+          "lock"
+        );
       }
       tx.set(metaRef, {
         schemaVersion: 2,
@@ -293,7 +393,10 @@ async function saveToFirestore(
         vaultsMeta: storage.vaultsMeta,
         revision: nextRevision,
         updatedAt: now,
+        lastDeviceId: options?.deviceId ?? null,
+        lastSaveId: options?.saveId ?? null,
         writeLockOwner: null,
+        writeLockDeviceId: null,
         writeLockUntil: 0,
       });
     });
@@ -310,7 +413,7 @@ async function saveToFirestore(
         if (owner === lockOwner) {
           tx.set(
             metaRef,
-            { writeLockOwner: null, writeLockUntil: 0 },
+            { writeLockOwner: null, writeLockDeviceId: null, writeLockUntil: 0 },
             { merge: true }
           );
         }
@@ -370,7 +473,12 @@ export async function loadMultiVaultStorage(
 export async function saveMultiVaultStorage(
   storage: SamMultiVaultStorage,
   uid = "local_user",
-  options?: { expectedRevision?: number; force?: boolean }
+  options?: {
+    expectedRevision?: number;
+    force?: boolean;
+    deviceId?: string;
+    saveId?: string;
+  }
 ): Promise<{ revision: number; savedAt: string }> {
   if (isFirebaseServerEnabled()) {
     return saveToFirestore(uid, storage, options);

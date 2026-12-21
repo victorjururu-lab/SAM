@@ -592,4 +592,7 @@ export interface SamMultiVaultStorage {
   /** Revisão monotônica no servidor para detectar conflitos entre PC e celular */
   revision?: number;
   updatedAt?: string;
+  /** Identificador do último aparelho/gravação para evitar conflitos falsos em retries do mesmo dispositivo */
+  lastDeviceId?: string;
+  lastSaveId?: string;
 }

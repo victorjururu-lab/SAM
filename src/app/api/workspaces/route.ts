@@ -63,6 +63,11 @@ export async function PUT(request: Request) {
 
     const revHeader = request.headers.get("x-sam-expected-revision");
     const forceHeader = request.headers.get("x-sam-force-sync") === "1";
+    const rawDeviceId = request.headers.get("x-sam-device-id") ?? "";
+    const rawSaveId = request.headers.get("x-sam-save-id") ?? "";
+    const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+    const deviceId = SAFE_ID_RE.test(rawDeviceId) ? rawDeviceId : undefined;
+    const saveId = SAFE_ID_RE.test(rawSaveId) ? rawSaveId : undefined;
     const expectedRevision =
       revHeader !== null && revHeader !== "" && Number.isFinite(Number(revHeader))
         ? Number(revHeader)
@@ -71,6 +76,8 @@ export async function PUT(request: Request) {
     const result = await saveMultiVaultStorage(body, user.uid, {
       expectedRevision,
       force: forceHeader,
+      deviceId,
+      saveId,
     });
     return NextResponse.json({
       ok: true,
@@ -82,8 +89,10 @@ export async function PUT(request: Request) {
       return NextResponse.json(
         {
           conflict: true,
+          conflictReason: err.reason,
           error: err.message,
           serverRevision: err.serverRevision,
+          serverDeviceId: err.serverDeviceId ?? null,
           serverStorage: err.serverStorage,
         },
         { status: 409 }

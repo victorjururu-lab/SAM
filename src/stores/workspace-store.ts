@@ -38,7 +38,7 @@ import {
   createBlankVaultSnapshot,
   createInitialMultiVaultStorage,
 } from "@/lib/db/seed-snapshot";
-import { generateId, stripHtmlToText } from "@/lib/utils/cn";
+import { generateId, simpleHash, stripHtmlToText } from "@/lib/utils/cn";
 import { rankBetween, rankSequence, compareSortOrder } from "@/lib/utils/fractional";
 import { createEmptyFilterGroup } from "@/lib/database-engine/filters/query-engine";
 import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
@@ -476,9 +476,83 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistInFlight = false;
 let persistDirty = false;
+let persistDirtyForce = false;
+let lockRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let lockRetryCount = 0;
+let sameDeviceRebaseCount = 0;
+let fallbackDeviceId: string | null = null;
 let accountEpoch = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const ragReindexTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function getOrCreateDeviceId(): string {
+  const KEY = "sam_device_id_v1";
+  if (typeof window !== "undefined") {
+    try {
+      const existing = window.localStorage.getItem(KEY);
+      if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) return existing;
+      const created = generateId("dev");
+      window.localStorage.setItem(KEY, created);
+      return created;
+    } catch {
+      /* modo privado ou storage bloqueado */
+    }
+  }
+  if (!fallbackDeviceId) fallbackDeviceId = generateId("dev");
+  return fallbackDeviceId;
+}
+
+/** Assinatura leve do conteúdo real dos cofres (ignora revisão, timestamps de sync e vetores locais) */
+function canonicalContentSignature(storage: SamMultiVaultStorage): string {
+  const vaultIds = Object.keys(storage.vaultSnapshots ?? {}).sort();
+  const payload = {
+    activeVaultId: storage.activeVaultId,
+    vaultsMeta: (storage.vaultsMeta ?? []).map((m) => ({
+      id: m.id,
+      name: m.name,
+      icon: m.icon,
+    })),
+    vaults: vaultIds.map((vid) => {
+      const s = storage.vaultSnapshots[vid];
+      return {
+        id: vid,
+        pages: (s?.pages ?? []).map((p) => [
+          p.id,
+          p.title,
+          p.parentPageId,
+          p.sortOrder,
+          p.isInTrash,
+          p.coverValue,
+          p.coverPositionY,
+          p.coverSizeMode,
+          p.iconValue,
+          p.isFavorite,
+          p.tags ?? [],
+          p.aliases ?? [],
+        ]),
+        blocks: (s?.blocks ?? []).map((b) => [
+          b.id,
+          b.pageId,
+          b.parentBlockId,
+          b.sortOrder,
+          b.type,
+          b.html,
+          b.props ?? {},
+        ]),
+        canvases: Object.entries(s?.canvases ?? {})
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([cid, c]) => [cid, c.nodes?.length ?? 0, c.edges?.length ?? 0, c.nodes ?? [], c.edges ?? []]),
+        databases: (s?.databases ?? []).map((d) => [d.id, d.name, d.hostPageId]),
+        properties: (s?.properties ?? []).map((p) => [p.id, p.databaseId, p.name, p.type]),
+        views: (s?.views ?? []).map((v) => [v.id, v.databaseId, v.name, v.type]),
+        cellValues: s?.cellValues ?? {},
+        comments: (s?.comments ?? []).map((c) => [c.id, c.isResolved, c.messages?.length ?? 0]),
+        reminders: (s?.reminders ?? []).map((r) => [r.id, r.label, r.remindAt, r.triggered]),
+      };
+    }),
+  };
+  return simpleHash(JSON.stringify(payload));
+}
 const initialMulti = createInitialMultiVaultStorage();
 const initialSnap =
   initialMulti.vaultSnapshots[initialMulti.activeVaultId] ??
@@ -1093,9 +1167,19 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             savingState: "saved",
           });
         });
+        const currentUid = getFirebaseClientAuth()?.currentUser?.uid ?? "local_user";
+        void saveOfflineSyncCache({
+          uid: currentUid,
+          storage: { ...server, revision: conflict.serverRevision },
+          pendingDirty: false,
+          baseRevision: conflict.serverRevision,
+          cachedAt: new Date().toISOString(),
+        });
       } else {
         rawSet({ syncConflict: null, serverRevision: conflict.serverRevision });
       }
+      sameDeviceRebaseCount = 0;
+      lockRetryCount = 0;
       get().showToast("Versão da nuvem carregada.");
       return;
     }
@@ -1189,12 +1273,16 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           });
         });
       }
+      sameDeviceRebaseCount = 0;
+      lockRetryCount = 0;
       get().persistToServer({ force: true });
       get().showToast("Alterações mescladas e enviadas para a nuvem!");
       return;
     }
 
     // KEEP_LOCAL
+    sameDeviceRebaseCount = 0;
+    lockRetryCount = 0;
     rawSet({
       serverRevision: conflict.serverRevision,
       syncConflict: null,
@@ -1260,26 +1348,31 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       if (res.ok) {
         const storage = (await res.json()) as SamMultiVaultStorage;
         if (storage && storage.schemaVersion === 2 && storage.vaultSnapshots) {
-          // Se havia alterações offline pendentes neste aparelho, carrega-as e sincroniza (detectando conflito se houver)
+          // Se havia alterações offline pendentes neste aparelho, primeiro verifica se o servidor já tem o mesmo conteúdo
           if (offlineCache?.pendingDirty && offlineCache.storage?.vaultSnapshots) {
-            const cachedActive =
-              offlineCache.storage.vaultSnapshots[offlineCache.storage.activeVaultId] ??
-              Object.values(offlineCache.storage.vaultSnapshots)[0];
-            if (cachedActive) {
-              withHistoryPaused(() => {
-                rawSet({
-                  ...hydrateVaultFields(cachedActive),
-                  activeVaultId: cachedActive.workspace.id,
-                  vaultsMeta: offlineCache.storage.vaultsMeta,
-                  vaultSnapshots: offlineCache.storage.vaultSnapshots,
-                  serverRevision: offlineCache.baseRevision,
-                  hasPendingOfflineChanges: true,
-                  hydrated: true,
-                  isOffline: false,
+            const sameContent =
+              canonicalContentSignature(offlineCache.storage) ===
+              canonicalContentSignature(storage);
+            if (!sameContent) {
+              const cachedActive =
+                offlineCache.storage.vaultSnapshots[offlineCache.storage.activeVaultId] ??
+                Object.values(offlineCache.storage.vaultSnapshots)[0];
+              if (cachedActive) {
+                withHistoryPaused(() => {
+                  rawSet({
+                    ...hydrateVaultFields(cachedActive),
+                    activeVaultId: cachedActive.workspace.id,
+                    vaultsMeta: offlineCache.storage.vaultsMeta,
+                    vaultSnapshots: offlineCache.storage.vaultSnapshots,
+                    serverRevision: offlineCache.baseRevision,
+                    hasPendingOfflineChanges: true,
+                    hydrated: true,
+                    isOffline: false,
+                  });
                 });
-              });
-              get().persistToServer();
-              return;
+                get().persistToServer();
+                return;
+              }
             }
           }
 
@@ -1347,8 +1440,15 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       clearTimeout(persistTimer);
       persistTimer = null;
     }
+    if (lockRetryTimer) {
+      clearTimeout(lockRetryTimer);
+      lockRetryTimer = null;
+    }
     persistInFlight = false;
     persistDirty = false;
+    persistDirtyForce = false;
+    lockRetryCount = 0;
+    sameDeviceRebaseCount = 0;
     for (const key of Object.keys(vaultUndoHistories)) {
       delete vaultUndoHistories[key];
     }
@@ -1385,30 +1485,49 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   persistToServer: (opts) => {
     if (typeof window === "undefined") return;
     const forceSync = Boolean(opts?.force);
+    // Enquanto o modal de conflito estiver aberto, não dispara novos PUTs que só gerariam mais 409
+    if (get().syncConflict && !forceSync) {
+      rawSet({ savingState: "conflict", hasPendingOfflineChanges: true });
+      return;
+    }
     rawSet({ savingState: get().isOffline ? "offline" : "saving" });
     if (persistTimer) clearTimeout(persistTimer);
+    if (lockRetryTimer && forceSync) {
+      clearTimeout(lockRetryTimer);
+      lockRetryTimer = null;
+    }
 
     const flushSave = async (force: boolean) => {
       if (persistInFlight) {
         persistDirty = true;
+        if (force) persistDirtyForce = true;
         return;
       }
       const myEpoch = accountEpoch;
       persistInFlight = true;
       persistDirty = false;
+      persistDirtyForce = false;
       try {
         const state = get();
+        if (state.syncConflict && !force) {
+          rawSet({ savingState: "conflict", hasPendingOfflineChanges: true });
+          return;
+        }
         const currentSnap = extractSnapshotFromStore(state);
         const nextSnapshots = {
           ...state.vaultSnapshots,
           [state.activeVaultId]: currentSnap,
         };
+        const deviceId = getOrCreateDeviceId();
+        const saveId = generateId("sav");
         const payload: SamMultiVaultStorage = {
           schemaVersion: 2,
           activeVaultId: state.activeVaultId,
           vaultsMeta: state.vaultsMeta,
           vaultSnapshots: nextSnapshots,
           revision: state.serverRevision ?? undefined,
+          lastDeviceId: deviceId,
+          lastSaveId: saveId,
         };
         rawSet({ vaultSnapshots: nextSnapshots });
 
@@ -1459,6 +1578,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
+          "x-sam-device-id": deviceId,
+          "x-sam-save-id": saveId,
         };
         if (state.serverRevision !== null) {
           headers["x-sam-expected-revision"] = String(state.serverRevision);
@@ -1471,21 +1592,86 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           method: "PUT",
           headers,
           body: JSON.stringify(compactPayload),
+          signal: AbortSignal.timeout(20000),
         });
         if (myEpoch !== accountEpoch) return;
 
         if (res.status === 409) {
           const conflictData = (await res.json().catch(() => ({}))) as {
+            conflictReason?: "revision" | "lock";
             serverRevision?: number;
+            serverDeviceId?: string | null;
             serverStorage?: SamMultiVaultStorage;
           };
           if (myEpoch !== accountEpoch) return;
+
+          // 1. Servidor ainda finalizando gravação anterior (lock momentâneo): tenta de novo silenciosamente
+          if (conflictData.conflictReason === "lock" && lockRetryCount < 2) {
+            lockRetryCount += 1;
+            rawSet({ savingState: "saving", hasPendingOfflineChanges: true });
+            if (lockRetryTimer) clearTimeout(lockRetryTimer);
+            lockRetryTimer = setTimeout(() => {
+              lockRetryTimer = null;
+              if (myEpoch === accountEpoch) void flushSave(force);
+            }, 1200 * lockRetryCount);
+            return;
+          }
+
           if (conflictData.serverStorage) {
+            const nextServerRev =
+              conflictData.serverRevision ?? (state.serverRevision ?? 1) + 1;
+
+            // 2. Mesmo conteúdo real (ex.: retry após resposta perdida no celular): aceita revisão sem incomodar o usuário!
+            if (
+              canonicalContentSignature(compactPayload) ===
+              canonicalContentSignature(conflictData.serverStorage)
+            ) {
+              lockRetryCount = 0;
+              sameDeviceRebaseCount = 0;
+              const syncedRev = Math.max(get().serverRevision ?? 0, nextServerRev);
+              rawSet({
+                serverRevision: syncedRev,
+                hasPendingOfflineChanges: false,
+                syncConflict: null,
+                isOffline: false,
+                savingState: "saved",
+              });
+              await saveOfflineSyncCache({
+                uid: currentUid,
+                storage: { ...compactPayload, revision: syncedRev },
+                pendingDirty: false,
+                baseRevision: syncedRev,
+                cachedAt: new Date().toISOString(),
+              });
+              return;
+            }
+
+            // 3. Nenhum outro aparelho mexeu na nuvem (última gravação também foi DESTE aparelho): rebaseia e reenvia em silêncio!
+            if (
+              conflictData.serverDeviceId &&
+              conflictData.serverDeviceId === deviceId &&
+              sameDeviceRebaseCount < 1
+            ) {
+              sameDeviceRebaseCount += 1;
+              rawSet({
+                serverRevision: Math.max(get().serverRevision ?? 0, nextServerRev),
+                savingState: "saving",
+                hasPendingOfflineChanges: true,
+              });
+              if (lockRetryTimer) clearTimeout(lockRetryTimer);
+              lockRetryTimer = setTimeout(() => {
+                lockRetryTimer = null;
+                if (myEpoch === accountEpoch) void flushSave(true);
+              }, 350);
+              return;
+            }
+
+            // 4. Conflito real com alterações diferentes vindas de OUTRO dispositivo
             rawSet({
               savingState: "conflict",
               hasPendingOfflineChanges: true,
               syncConflict: {
-                serverRevision: conflictData.serverRevision ?? (state.serverRevision ?? 1) + 1,
+                serverRevision: nextServerRev,
                 serverStorage: conflictData.serverStorage,
               },
             });
@@ -1498,14 +1684,20 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             revision?: number;
           };
           if (myEpoch !== accountEpoch) return;
-          const nextRev = okData.revision ?? (state.serverRevision ?? 0) + 1;
+          lockRetryCount = 0;
+          sameDeviceRebaseCount = 0;
+          const nextRev = Math.max(
+            get().serverRevision ?? 0,
+            okData.revision ?? (state.serverRevision ?? 0) + 1
+          );
           rawSet({
             serverRevision: nextRev,
             hasPendingOfflineChanges: false,
+            syncConflict: null,
             isOffline: false,
             savingState: "saved",
           });
-          void saveOfflineSyncCache({
+          await saveOfflineSyncCache({
             uid: currentUid,
             storage: { ...compactPayload, revision: nextRev },
             pendingDirty: false,
@@ -1535,8 +1727,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         if (myEpoch === accountEpoch) {
           persistInFlight = false;
           if (persistDirty) {
+            const nextForce = persistDirtyForce;
             persistDirty = false;
-            void flushSave(false);
+            persistDirtyForce = false;
+            void flushSave(nextForce);
           }
         }
       }
@@ -1548,7 +1742,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       persistTimer = setTimeout(() => {
         persistTimer = null;
         void flushSave(false);
-      }, 400);
+      }, 900);
     }
   },
 
