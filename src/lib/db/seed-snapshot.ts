@@ -8,182 +8,42 @@ import type {
 } from "@/types/workspace";
 import { rankSequence } from "@/lib/utils/fractional";
 import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
+import { escapeHtml } from "@/lib/utils/cn";
 
 /**
- * Cria um cofre limpo quando o usuário clica em "+ Novo Cofre"
+ * Cria um cofre usando o modelo oficial de boas-vindas e tutorial do SAM.
+ * Reutilizado tanto no primeiro acesso da conta quanto ao clicar em "+ Novo Cofre".
  */
 export function createBlankVaultSnapshot(
   vaultId: string,
   vaultName: string,
   vaultIcon = "book"
 ): SamWorkspaceSnapshot {
-  const now = new Date().toISOString();
-  const ranks = rankSequence(10);
-
-  const users: SamUser[] = [
-    {
-      id: "usr_me",
-      name: "Você",
-      email: "voce@sam.app",
-      avatarColor: "#9C2D2D",
-      role: "OWNER",
-    },
-  ];
-
-  const welcomePageId = `note_welcome_${vaultId}`;
-
-  const pages: SamPage[] = [
-    {
-      id: welcomePageId,
-      workspaceId: vaultId,
-      kind: "NOTE",
-      aliases: ["Início"],
-      tags: ["inicio"],
-      teamspaceId: null,
-      parentPageId: null,
-      parentDatabaseId: null,
-      parentItemPageId: null,
-      ancestryPath: "/",
-      sortOrder: ranks[0],
-      title: `Bem-vindo ao cofre ${vaultName}`,
-      visibility: "PRIVATE",
-      iconType: "EMOJI",
-      iconValue: vaultIcon,
-      coverType: "NONE",
-      coverValue: null,
-      coverPositionY: 50,
-      fontFamily: "SANS",
-      smallText: false,
-      fullWidth: false,
-      isLocked: false,
-      showBacklinks: true,
-      showTableOfContents: false,
-      isFavorite: false,
-      isTemplate: false,
-      isInTrash: false,
-      ownerId: "usr_me",
-      createdById: "usr_me",
-      lastEditedById: "usr_me",
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-
-  const blocks: SamBlock[] = [
-    {
-      id: `blk_w1_${vaultId}`,
-      pageId: welcomePageId,
-      parentBlockId: null,
-      type: "CALLOUT",
-      sortOrder: ranks[0],
-      html: "Este é um <strong>cofre isolado</strong>. Tudo o que você escrever aqui — notas, pastas, quadros brancos e conversas com o assistente — fica separado dos seus outros cofres.",
-      plainText:
-        "Este é um cofre isolado. Tudo o que você escrever aqui — notas, pastas, quadros brancos e conversas com o assistente — fica separado dos seus outros cofres.",
-      props: { iconType: "EMOJI", iconValue: "sparkles", accentColor: "teal" },
-      createdById: "usr_me",
-      lastEditedById: "usr_me",
-      createdAt: now,
-      updatedAt: now,
-    },
-    {
-      id: `blk_w2_${vaultId}`,
-      pageId: welcomePageId,
-      parentBlockId: null,
-      type: "PARAGRAPH",
-      sortOrder: ranks[1],
-      html: "Comece a digitar abaixo, use <code>/</code> para inserir blocos ou digite <code>[[</code> para conectar uma nota à outra.",
-      plainText:
-        "Comece a digitar abaixo, use / para inserir blocos ou digite [[ para conectar uma nota à outra.",
-      props: {},
-      createdById: "usr_me",
-      lastEditedById: "usr_me",
-      createdAt: now,
-      updatedAt: now,
-    },
-  ];
-
-  const ragChunks = pages.flatMap((page) =>
-    buildSemanticChunksForPage({
-      page,
-      pageBlocks: blocks.filter((b) => b.pageId === page.id),
-      syncedContainers: [],
-      databases: [],
-      properties: [],
-    })
-  );
-
-  return {
-    schemaVersion: 2,
-    workspace: {
-      id: vaultId,
-      name: vaultName,
-      slug: vaultId,
-      iconValue: vaultIcon,
-    },
-    currentUserId: "usr_me",
-    users,
-    teamspaces: [],
-    pages,
-    blocks,
-    syncedContainers: [],
-    databases: [],
-    properties: [],
-    cellValues: {},
-    views: [],
-    canvases: {},
-    windowState: {
-      splitDirection: "NONE",
-      splitRatio: 0.5,
-      focusedPaneId: "pane_primary",
-      panes: [
-        {
-          id: "pane_primary",
-          activeTabId: `tab_${welcomePageId}`,
-          tabs: [
-            {
-              id: `tab_${welcomePageId}`,
-              kind: "PAGE",
-              pageId: welcomePageId,
-              title: `Bem-vindo ao cofre ${vaultName}`,
-              icon: vaultIcon,
-              pinned: false,
-            },
-          ],
-        },
-      ],
-      savedLayouts: [],
-    },
-    comments: [],
-    versions: [],
-    reminders: [],
-    ragChunks,
-    aiConversations: [
-      {
-        id: `conv_${vaultId}`,
-        title: "Conversa com o Assistente",
-        scopeType: "WORKSPACE",
-        updatedAt: now,
-        messages: [
-          {
-            id: `msg_init_${vaultId}`,
-            role: "assistant",
-            content: `Olá! Estou pronto para ajudar você no cofre **${vaultName}**. Pode me perguntar qualquer coisa sobre suas anotações ou tirar dúvidas de como usar o SAM!`,
-            groundedFound: true,
-            createdAt: now,
-          },
-        ],
-      },
-    ],
-  };
+  return createWelcomeVaultSnapshot({
+    vaultId,
+    vaultName,
+    vaultIcon,
+    isInitial: false,
+  });
 }
 
 /**
- * Cofre inicial único criado para novos usuários, contendo apenas a nota de
- * boas-vindas com um resumo claro de cada função do SAM.
+ * Cofre modelo de boas-vindas e tutorial atualizado com todas as funções atuais do SAM.
  */
-function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
-  const vaultId = "vault_principal";
-  const welcomePageId = "note_boas_vindas";
+function createWelcomeVaultSnapshot(opts?: {
+  vaultId?: string;
+  vaultName?: string;
+  vaultIcon?: string;
+  isInitial?: boolean;
+}): SamWorkspaceSnapshot {
+  const isInitial = opts?.isInitial ?? true;
+  const vaultId = opts?.vaultId ?? "vault_principal";
+  const vaultName = opts?.vaultName?.trim() || "Meu Cofre";
+  const vaultIcon = opts?.vaultIcon ?? "book";
+  const welcomePageId = isInitial ? "note_boas_vindas" : `note_welcome_${vaultId}`;
+  const welcomeTitle = isInitial
+    ? "Bem-vindo ao SAM"
+    : `Bem-vindo ao cofre ${vaultName}`;
   const now = new Date().toISOString();
   const ranks = rankSequence(24);
 
@@ -202,18 +62,18 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
       id: welcomePageId,
       workspaceId: vaultId,
       kind: "NOTE",
-      aliases: ["Início", "Guia do SAM", "Boas-vindas"],
-      tags: ["inicio"],
+      aliases: ["Início", "Guia do SAM", "Boas-vindas", "Tutorial"],
+      tags: ["inicio", "tutorial"],
       teamspaceId: null,
       parentPageId: null,
       parentDatabaseId: null,
       parentItemPageId: null,
       ancestryPath: "/",
       sortOrder: ranks[0],
-      title: "Bem-vindo ao SAM",
+      title: welcomeTitle,
       visibility: "PRIVATE",
       iconType: "EMOJI",
-      iconValue: "book",
+      iconValue: vaultIcon,
       coverType: "NONE",
       coverValue: null,
       coverPositionY: 50,
@@ -241,7 +101,7 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
     plainText: string,
     props: Record<string, unknown> = {}
   ): SamBlock => ({
-    id: `blk_welcome_${idx}`,
+    id: isInitial ? `blk_welcome_${idx}` : `blk_welcome_${vaultId}_${idx}`,
     pageId: welcomePageId,
     parentBlockId: null,
     type,
@@ -259,49 +119,71 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
     makeBlock(
       0,
       "CALLOUT",
-      "Seja bem-vindo ao <strong>SAM</strong> — seu caderno inteligente de anotações, quadros visuais e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser.",
-      "Seja bem-vindo ao SAM — seu caderno inteligente de anotações, quadros visuais e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser.",
+      isInitial
+        ? "Seja bem-vindo ao <strong>SAM</strong> — seu caderno inteligente de anotações, quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
+        : `Este é o novo cofre isolado <strong>${escapeHtml(vaultName)}</strong>. Tudo o que você escrever aqui — notas, pastas, quadros brancos, coleções e conversas com o assistente — fica separado dos seus outros cofres. Você pode editar ou apagar esta nota quando quiser.`,
+      isInitial
+        ? "Seja bem-vindo ao SAM — seu caderno inteligente de anotações, quadros visuais, coleções e assistente de IA, sincronizado entre computador e celular. Você pode editar ou apagar esta nota quando quiser."
+        : `Este é o novo cofre isolado ${vaultName}. Tudo o que você escrever aqui — notas, pastas, quadros brancos, coleções e conversas com o assistente — fica separado dos seus outros cofres. Você pode editar ou apagar esta nota quando quiser.`,
       { iconType: "EMOJI", iconValue: "sparkles", accentColor: "teal" }
     ),
     makeBlock(1, "HEADING_2", "Como usar cada função do SAM", "Como usar cada função do SAM"),
     makeBlock(
       2,
       "BULLETED_LIST_ITEM",
-      "<strong>Notas e Blocos:</strong> escreva livremente como em um caderno. Digite <code>/</code> para inserir títulos, listas, tarefas, caixas de destaque ou tabelas, e digite <code>[[</code> para conectar uma nota à outra.",
-      "Notas e Blocos: escreva livremente como em um caderno. Digite / para inserir títulos, listas, tarefas, caixas de destaque ou tabelas, e digite [[ para conectar uma nota à outra."
+      "<strong>Notas, Parágrafos e Blocos:</strong> aperte <code>Enter</code> ou <code>Shift + Enter</code> quantas vezes quiser para criar novos parágrafos e linhas <strong>dentro do mesmo bloco</strong>. Para criar um <strong>novo bloco de texto</strong>, clique no botão <strong>+</strong> ao lado das opções do bloco. Você também pode <strong>arrastar blocos</strong> para reposicioná-los ou colocá-los lado a lado em colunas.",
+      "Notas, Parágrafos e Blocos: aperte Enter ou Shift + Enter quantas vezes quiser para criar novos parágrafos e linhas dentro do mesmo bloco. Para criar um novo bloco de texto, clique no botão + ao lado das opções do bloco. Você também pode arrastar blocos para reposicioná-los ou colocá-los lado a lado em colunas."
     ),
     makeBlock(
       3,
       "BULLETED_LIST_ITEM",
-      "<strong>Pastas e Cofres Isolados:</strong> na barra lateral esquerda, organize suas anotações em pastas (que podem ser renomeadas a qualquer momento) ou crie <strong>novos cofres</strong> para manter assuntos diferentes totalmente separados.",
-      "Pastas e Cofres Isolados: na barra lateral esquerda, organize suas anotações em pastas (que podem ser renomeadas a qualquer momento) ou crie novos cofres para manter assuntos diferentes totalmente separados."
+      "<strong>Menu /, Checklists Recolhíveis e Links:</strong> digite <code>/</code> para inserir títulos, listas, <strong>checklists com texto recolhível</strong> (expanda e esconda detalhes dentro de cada tarefa), caixas de destaque, tabelas, códigos, equações, imagens, PDFs e coleções. Digite <code>[[</code> para conectar notas.",
+      "Menu /, Checklists Recolhíveis e Links: digite / para inserir títulos, listas, checklists com texto recolhível (expanda e esconda detalhes dentro de cada tarefa), caixas de destaque, tabelas, códigos, equações, imagens, PDFs e coleções. Digite [[ para conectar notas."
     ),
     makeBlock(
       4,
       "BULLETED_LIST_ITEM",
-      "<strong>Quadros Brancos (Canvas):</strong> crie quadros infinitos para organizar ideias visualmente. Dê duplo clique em áreas vazias para criar caixas de texto, arraste as bolinhas nas bordas para ligá-las com setas, selecione várias notas arrastando com o botão esquerdo e dê zoom com <code>Ctrl + scroll</code> (ou movimento de pinça no celular).",
-      "Quadros Brancos (Canvas): crie quadros infinitos para organizar ideias visualmente. Dê duplo clique em áreas vazias para criar caixas de texto, arraste as bolinhas nas bordas para ligá-las com setas, selecione várias notas arrastando com o botão esquerdo e dê zoom com Ctrl + scroll (ou movimento de pinça no celular)."
+      "<strong>Capas Personalizáveis:</strong> adicione fotos na capa de qualquer nota, arraste para ajustar o enquadramento ou ative o modo <strong>tamanho real</strong> (ao rolar para cima, a imagem expande inteira).",
+      "Capas Personalizáveis: adicione fotos na capa de qualquer nota, arraste para ajustar o enquadramento ou ative o modo tamanho real (ao rolar para cima, a imagem expande inteira)."
     ),
     makeBlock(
       5,
       "BULLETED_LIST_ITEM",
-      "<strong>Mapa de Conexões (Grafo):</strong> clique em <strong>Grafo</strong> no topo para visualizar todas as ligações entre suas notas em um mapa interativo.",
-      "Mapa de Conexões (Grafo): clique em Grafo no topo para visualizar todas as ligações entre suas notas em um mapa interativo."
+      "<strong>Pastas, Cofres e Importação:</strong> organize tudo em pastas (com arrastar e soltar no computador e celular) ou crie cofres separados. Em <strong>Cofres</strong> você também pode importar notas do <strong>Obsidian</strong>, <strong>Notion</strong>, backups <code>.zip</code> e arquivos <code>.md</code>/<code>.csv</code>.",
+      "Pastas, Cofres e Importação: organize tudo em pastas (com arrastar e soltar no computador e celular) ou crie cofres separados. Em Cofres você também pode importar notas do Obsidian, Notion, backups .zip e arquivos .md/.csv."
     ),
     makeBlock(
       6,
       "BULLETED_LIST_ITEM",
-      "<strong>Assistente de IA:</strong> abra o botão <strong>Assistente</strong> no canto superior direito para fazer perguntas sobre suas notas e quadros, gerar resumos, criar tarefas ou organizar o cofre. Em ⚙️ você pode usar a nuvem gratuita (modo Automático), conectar sua própria chave ou ativar a IA offline no aparelho.",
-      "Assistente de IA: abra o botão Assistente no canto superior direito para fazer perguntas sobre suas notas e quadros, gerar resumos, criar tarefas ou organizar o cofre. Em configurações você pode usar a nuvem gratuita (modo Automático), conectar sua própria chave ou ativar a IA offline no aparelho."
+      "<strong>Armazenamento e Modo Convidado:</strong> em <strong>Cofres → Arquivos</strong>, escolha salvar no próprio aparelho (sem limite artificial), conectar seu <strong>Google Drive</strong> pessoal (sem limite por arquivo) ou usar a nuvem do SAM (500 MB por conta, até 15 MB por arquivo). Você também pode entrar como <strong>Convidado</strong> e migrar suas notas depois ao entrar com Google.",
+      "Armazenamento e Modo Convidado: em Cofres → Arquivos, escolha salvar no próprio aparelho (sem limite artificial), conectar seu Google Drive pessoal (sem limite por arquivo) ou usar a nuvem do SAM (500 MB por conta, até 15 MB por arquivo). Você também pode entrar como Convidado e migrar suas notas depois ao entrar com Google."
     ),
     makeBlock(
       7,
       "BULLETED_LIST_ITEM",
-      "<strong>Personalização e Atalhos:</strong> personalize cores, fontes, balões e layout no ícone de pincel no topo. Use <code>Ctrl + Z</code> e <code>Ctrl + Y</code> (ou os botões de desfazer/refazer no celular) para voltar atrás em qualquer alteração, e <code>Ctrl + K</code> para buscar rapidamente.",
-      "Personalização e Atalhos: personalize cores, fontes, balões e layout no ícone de pincel no topo. Use Ctrl + Z e Ctrl + Y (ou os botões de desfazer/refazer no celular) para voltar atrás em qualquer alteração, e Ctrl + K para buscar rapidamente."
+      "<strong>Quadros Brancos (Canvas):</strong> dê duplo clique em áreas vazias para criar caixas de texto, arraste as bolinhas nas bordas para ligar com setas, selecione vários itens arrastando com o botão esquerdo e dê zoom com <code>Ctrl + scroll</code> (ou pinça no celular).",
+      "Quadros Brancos (Canvas): dê duplo clique em áreas vazias para criar caixas de texto, arraste as bolinhas nas bordas para ligar com setas, selecione vários itens arrastando com o botão esquerdo e dê zoom com Ctrl + scroll (ou pinça no celular)."
     ),
     makeBlock(
       8,
+      "BULLETED_LIST_ITEM",
+      "<strong>Conexões e Grafo:</strong> as abas <strong>Conexões</strong> (backlinks e menções com 1 clique) e <strong>Grafo Local</strong> têm seu próprio painel independente do chat da IA. Clique em <strong>Grafo</strong> no topo para abrir o mapa global interativo.",
+      "Conexões e Grafo: as abas Conexões (backlinks e menções com 1 clique) e Grafo Local têm seu próprio painel independente do chat da IA. Clique em Grafo no topo para abrir o mapa global interativo."
+    ),
+    makeBlock(
+      9,
+      "BULLETED_LIST_ITEM",
+      "<strong>Assistente de IA e Histórico:</strong> clique em <strong>Assistente</strong> para conversar sobre suas notas e PDFs enviados, ver o <strong>Histórico</strong> em aba dedicada e conferir no topo qual IA está respondendo. Em <strong>⚙️</strong>, a aba <strong>Nuvem e Chave de API</strong> separa as IAs prontas para uso das que precisam de chave, e você também pode ativar a <strong>IA Local</strong> offline no aparelho.",
+      "Assistente de IA e Histórico: clique em Assistente para conversar sobre suas notas e PDFs enviados, ver o Histórico em aba dedicada e conferir no topo qual IA está respondendo. Em configurações, a aba Nuvem e Chave de API separa as IAs prontas para uso das que precisam de chave, e você também pode ativar a IA Local offline no aparelho."
+    ),
+    makeBlock(
+      10,
+      "BULLETED_LIST_ITEM",
+      "<strong>Coleções, Personalização e Atalhos:</strong> crie bancos de dados com Tabela, Kanban, Calendário, Timeline, Gráficos e Fórmulas. Personalize cores, fontes e layout no ícone de pincel no topo. Use <code>Ctrl + Z</code> / <code>Ctrl + Y</code> (ou desfazer/refazer no celular) e <code>Ctrl + K</code> para busca rápida.",
+      "Coleções, Personalização e Atalhos: crie bancos de dados com Tabela, Kanban, Calendário, Timeline, Gráficos e Fórmulas. Personalize cores, fontes e layout no ícone de pincel no topo. Use Ctrl + Z / Ctrl + Y (ou desfazer/refazer no celular) e Ctrl + K para busca rápida."
+    ),
+    makeBlock(
+      11,
       "PARAGRAPH",
       "Pronto para começar? Crie sua primeira nota ou pasta na barra lateral esquerda!",
       "Pronto para começar? Crie sua primeira nota ou pasta na barra lateral esquerda!"
@@ -322,9 +204,9 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
     schemaVersion: 2,
     workspace: {
       id: vaultId,
-      name: "Meu Cofre",
-      slug: "meu-cofre",
-      iconValue: "book",
+      name: vaultName,
+      slug: isInitial ? "meu-cofre" : vaultId,
+      iconValue: vaultIcon,
     },
     currentUserId: "usr_me",
     users,
@@ -350,8 +232,8 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
               id: `tab_${welcomePageId}`,
               kind: "PAGE",
               pageId: welcomePageId,
-              title: "Bem-vindo ao SAM",
-              icon: "book",
+              title: welcomeTitle,
+              icon: vaultIcon,
               pinned: false,
             },
           ],
@@ -365,16 +247,17 @@ function createWelcomeVaultSnapshot(): SamWorkspaceSnapshot {
     ragChunks,
     aiConversations: [
       {
-        id: "conv_welcome_1",
+        id: isInitial ? "conv_welcome_1" : `conv_${vaultId}`,
         title: "Conversa com o Assistente",
         scopeType: "WORKSPACE",
         updatedAt: now,
         messages: [
           {
-            id: "msg_welcome_1",
+            id: isInitial ? "msg_welcome_1" : `msg_init_${vaultId}`,
             role: "assistant",
-            content:
-              "Olá! Sou o **SAM**, seu assistente pessoal de anotações.\n\nPode me fazer perguntas sobre o que você anotar aqui, pedir resumos, criar tarefas ou tirar dúvidas sobre qualquer função do aplicativo!",
+            content: isInitial
+              ? "Olá! Sou o **SAM**, seu assistente pessoal de anotações.\n\nPode me fazer perguntas sobre o que você anotar aqui, pedir resumos, criar tarefas ou tirar dúvidas sobre qualquer função do aplicativo!"
+              : `Olá! Estou pronto para ajudar você no cofre **${vaultName}**.\n\nPode me fazer perguntas sobre o que você anotar aqui, pedir resumos, criar tarefas ou tirar dúvidas sobre qualquer função do aplicativo!`,
             groundedFound: true,
             createdAt: now,
           },
