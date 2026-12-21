@@ -1292,12 +1292,14 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
 
   hydrateFromServer: async () => {
+    const myEpoch = accountEpoch;
     // Cancela salvamento pendente de sessão anterior para evitar contaminação entre contas
     if (persistTimer) {
       clearTimeout(persistTimer);
       persistTimer = null;
     }
     persistDirty = false;
+    persistDirtyForce = false;
     for (const key of Object.keys(vaultUndoHistories)) {
       delete vaultUndoHistories[key];
     }
@@ -1308,7 +1310,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ? (window.localStorage.getItem("sam_theme") as "light" | "dark" | null)
           : null;
       const chosenTheme = savedTheme ?? "light";
-      set({ theme: chosenTheme });
+      rawSet({ theme: chosenTheme });
       if (typeof document !== "undefined") {
         document.documentElement.classList.toggle("dark", chosenTheme === "dark");
       }
@@ -1317,6 +1319,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       if (isGuestModeActive()) {
         const guestStorage =
           (await loadGuestVaultStorage()) ?? createInitialMultiVaultStorage();
+        if (myEpoch !== accountEpoch) return;
         const activeSnap =
           guestStorage.vaultSnapshots[guestStorage.activeVaultId] ??
           Object.values(guestStorage.vaultSnapshots)[0];
@@ -1343,8 +1346,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
       const currentUid = getFirebaseClientAuth()?.currentUser?.uid ?? "local_user";
       const offlineCache = await loadOfflineSyncCache(currentUid);
+      if (myEpoch !== accountEpoch) return;
 
       const res = await samFetch("/api/workspaces", { cache: "no-store" });
+      if (myEpoch !== accountEpoch) return;
       if (res.ok) {
         const storage = (await res.json()) as SamMultiVaultStorage;
         if (storage && storage.schemaVersion === 2 && storage.vaultSnapshots) {
@@ -1485,6 +1490,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   persistToServer: (opts) => {
     if (typeof window === "undefined") return;
     const forceSync = Boolean(opts?.force);
+    // Nunca salva o estado provisório (antes de carregar o cofre real da nuvem/dispositivo)
+    if (!get().hydrated && !forceSync) return;
     // Enquanto o modal de conflito estiver aberto, não dispara novos PUTs que só gerariam mais 409
     if (get().syncConflict && !forceSync) {
       rawSet({ savingState: "conflict", hasPendingOfflineChanges: true });

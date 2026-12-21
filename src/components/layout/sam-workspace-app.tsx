@@ -497,10 +497,13 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     );
   };
 
-  if (!hydrated && pages.length === 0) {
+  if (!hydrated) {
     return (
-      <div className="h-dvh w-screen bg-sam-canvas flex items-center justify-center text-sm text-sam-ink-muted">
-        Abrindo seu caderno SAM...
+      <div className="h-dvh w-screen bg-sam-canvas flex flex-col items-center justify-center gap-3 text-sam-ink-secondary">
+        <SamLogo size={56} showWordmark={false} />
+        <span className="text-xs text-sam-ink-muted animate-pulse">
+          Abrindo seu caderno SAM...
+        </span>
       </div>
     );
   }
