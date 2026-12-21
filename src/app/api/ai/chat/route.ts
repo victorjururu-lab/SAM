@@ -230,7 +230,7 @@ export async function POST(request: Request) {
       aiConfig: config,
     });
 
-    // 2. Modo LLM Completo com Cascata Automática Multi-Provedor (Groq -> Cerebras -> Gemini -> Mistral -> OpenRouter -> ...)
+    // 2. Modo LLM Completo com Cascata Automática Multi-Provedor (Groq -> NVIDIA -> Gemini -> OpenRouter -> Cloudflare -> Cohere...)
     if (hasConfiguredLlm(config)) {
       const hasVisualAttachments = (payload.attachments ?? []).some(
         (a) => Boolean(a.dataBase64)

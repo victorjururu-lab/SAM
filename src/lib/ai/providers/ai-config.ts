@@ -15,7 +15,6 @@ export type SamAiProvider =
   | "groq"
   | "nvidia"
   | "google"
-  | "mistral"
   | "openrouter"
   | "cloudflare"
   | "cohere"
@@ -154,7 +153,6 @@ export const CASCADE_PROVIDER_ORDER: SamCloudKeyProvider[] = [
   "groq",
   "nvidia",
   "google",
-  "mistral",
   "openrouter",
   "cloudflare",
   "cohere",
@@ -175,7 +173,6 @@ export function collectAvailableCloudKeys(
     groq: process.env.GROQ_API_KEY,
     nvidia: process.env.NVIDIA_API_KEY,
     google: process.env.GOOGLE_GENERATIVE_AI_API_KEY,
-    mistral: process.env.MISTRAL_API_KEY,
     openrouter: process.env.OPENROUTER_API_KEY,
     cloudflare: cfCombined,
     cohere: process.env.COHERE_API_KEY,

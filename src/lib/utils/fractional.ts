@@ -15,6 +15,7 @@ export function rankBetween(prev?: string | null, next?: string | null): string 
 
   let i = 0;
   let res = "";
+  const midChar = ALPHABET[Math.floor(ALPHABET.length / 2)];
   while (true) {
     const rawA = i < a.length ? ALPHABET.indexOf(a[i]) : 0;
     const rawB = i < b.length && b !== "" ? ALPHABET.indexOf(b[i]) : ALPHABET.length;
@@ -28,8 +29,14 @@ export function rankBetween(prev?: string | null, next?: string | null): string 
 
     res += ALPHABET[Math.max(0, charA)];
     i++;
-    if (i > 24) {
-      return res + ALPHABET[Math.floor(ALPHABET.length / 2)];
+    if (i > 128) {
+      // Fallback seguro: garante unicidade quando a/b colidem após 128 níveis
+      // (ex.: inserções extremas antes do menor dígito "0").
+      const candidate = res + midChar;
+      if (b && candidate >= b && a < b) {
+        return a + midChar;
+      }
+      return candidate;
     }
   }
 }

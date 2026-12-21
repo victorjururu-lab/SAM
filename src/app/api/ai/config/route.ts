@@ -28,7 +28,6 @@ const ALLOWED_PROVIDERS = new Set<string>([
   "groq",
   "nvidia",
   "google",
-  "mistral",
   "openrouter",
   "cloudflare",
   "cohere",
@@ -71,7 +70,6 @@ function buildMaskedKeysMap(rawKeys?: Record<string, string | undefined>) {
     groq: maskOrServer(rawKeys?.groq, process.env.GROQ_API_KEY),
     nvidia: maskOrServer(rawKeys?.nvidia, process.env.NVIDIA_API_KEY),
     google: maskOrServer(rawKeys?.google, process.env.GOOGLE_GENERATIVE_AI_API_KEY),
-    mistral: maskOrServer(rawKeys?.mistral, process.env.MISTRAL_API_KEY),
     openrouter: maskOrServer(rawKeys?.openrouter, process.env.OPENROUTER_API_KEY),
     cloudflare: maskOrServer(rawKeys?.cloudflare, cfEnv),
     cohere: maskOrServer(rawKeys?.cohere, process.env.COHERE_API_KEY),
@@ -85,7 +83,6 @@ function getActiveServerProviderIds(): string[] {
   if (process.env.GROQ_API_KEY) active.push("Groq");
   if (process.env.NVIDIA_API_KEY) active.push("NVIDIA");
   if (process.env.GOOGLE_GENERATIVE_AI_API_KEY) active.push("Gemini");
-  if (process.env.MISTRAL_API_KEY) active.push("Mistral");
   if (process.env.OPENROUTER_API_KEY) active.push("OpenRouter");
   if (
     process.env.CLOUDFLARE_AI_KEY ||

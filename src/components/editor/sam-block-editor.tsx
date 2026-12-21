@@ -277,6 +277,7 @@ export function SamBlockEditor({
   const [aliasDraft, setAliasDraft] = useState("");
   const [showAliasInput, setShowAliasInput] = useState(false);
   const [activeDragBlockId, setActiveDragBlockId] = useState<string | null>(null);
+  const editorRootRef = useRef<HTMLDivElement>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -608,7 +609,8 @@ export function SamBlockEditor({
               currentPageId={page.id}
               currentBlockId={blk.id}
               onInsertHtml={(chipHtml) => {
-                const domEl = document.querySelector(
+                const scopeRoot = editorRootRef.current ?? document;
+                const domEl = scopeRoot.querySelector(
                   `[data-sam-editable="${blk.id}"]`
                 ) as HTMLElement | null;
                 const sourceHtml = domEl?.innerHTML ?? blk.html;
@@ -702,6 +704,8 @@ export function SamBlockEditor({
 
   return (
     <div
+      ref={editorRootRef}
+      data-sam-editor-root={page.id}
       onPaste={handleEditorPaste}
       onDragOver={handleEditorDragOver}
       onDragLeave={handleEditorDragLeave}
@@ -1084,7 +1088,8 @@ export function SamBlockEditor({
           }}
           onAfterFormat={() => {
             if (!selectionToolbar) return;
-            const el = document.querySelector(
+            const scopeRoot = editorRootRef.current ?? document;
+            const el = scopeRoot.querySelector(
               `[data-sam-editable="${selectionToolbar.blockId}"]`
             );
             if (el instanceof HTMLElement) {
@@ -1358,7 +1363,9 @@ function SingleBlockRow({
     updateBlock(block.id, { props: { open: true } });
     const created = addBlock(block.pageId, null, "PARAGRAPH", {}, block.id);
     requestAnimationFrame(() => {
-      const el = document.querySelector<HTMLElement>(
+      const scopeRoot =
+        editableRef.current?.closest("[data-sam-editor-root]") ?? document;
+      const el = scopeRoot.querySelector<HTMLElement>(
         `[data-sam-editable="${created.id}"]`
       );
       if (el) placeCaretAtStart(el);
@@ -1462,8 +1469,9 @@ function SingleBlockRow({
       !slashPopup &&
       !mentionPopup
     ) {
+      const scopeRoot = el.closest("[data-sam-editor-root]") ?? document;
       const editables = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-sam-editable]")
+        scopeRoot.querySelectorAll<HTMLElement>("[data-sam-editable]")
       );
       const idx = editables.indexOf(el);
       if (e.key === "ArrowUp" && idx > 0 && isCaretOnFirstLine(el)) {
@@ -1507,9 +1515,12 @@ function SingleBlockRow({
       const lineEnd = nextNl === -1 ? normalizedText.length : nextNl;
       const curLine = normalizedText.slice(lineStart, lineEnd);
       const isCurrentLineEmpty = curLine.trim() === "";
+      const isRecentEnter =
+        lastEnterRef.current?.blockId === block.id &&
+        Date.now() - lastEnterRef.current.ts < 1200;
       const isDoubleEnter =
         !e.shiftKey &&
-        (lastEnterRef.current?.blockId === block.id ||
+        (isRecentEnter ||
           (normalizedText.trim().length > 0 && isCurrentLineEmpty));
 
       if (!isDoubleEnter) {
@@ -1569,7 +1580,18 @@ function SingleBlockRow({
         const tmp = document.createElement("div");
         tmp.appendChild(frag);
         afterHtml = tmp.innerHTML.replace(/^(?:<br\s*\/?>)+/gi, "");
-        afterPlain = stripHtmlToText(afterHtml);
+        afterPlain = afterHtml
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(?:p|div)>/gi, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&nbsp;/g, " ")
+          .replace(/&amp;/g, "&")
+          .replace(/&lt;/g, "<")
+          .replace(/&gt;/g, ">")
+          .replace(/&quot;/g, '"')
+          .replace(/&#39;/g, "'")
+          .replace(/\n{3,}/g, "\n\n")
+          .replace(/^\n+|\n+$/g, "");
       }
 
       const cleanedHtml = sanitizeInlineHtml(
@@ -1598,7 +1620,9 @@ function SingleBlockRow({
         });
       }
       requestAnimationFrame(() => {
-        const nextEl = document.querySelector<HTMLElement>(
+        const scopeRoot =
+          editableRef.current?.closest("[data-sam-editor-root]") ?? document;
+        const nextEl = scopeRoot.querySelector<HTMLElement>(
           `[data-sam-editable="${created.id}"]`
         );
         if (nextEl) {
@@ -1622,8 +1646,9 @@ function SingleBlockRow({
           return;
         }
 
+        const scopeRoot = el.closest("[data-sam-editor-root]") ?? document;
         const editables = Array.from(
-          document.querySelectorAll<HTMLElement>("[data-sam-editable]")
+          scopeRoot.querySelectorAll<HTMLElement>("[data-sam-editable]")
         );
         const idx = editables.indexOf(el);
         if (idx > 0) {
@@ -1814,6 +1839,9 @@ function SingleBlockRow({
         onMouseDown={(e) => {
           lastEnterRef.current = null;
           handleLinkMouseDown(e);
+        }}
+        onBlur={() => {
+          lastEnterRef.current = null;
         }}
         onAuxClick={(e) => e.preventDefault()}
         onClick={handleEditorClick}
@@ -2024,7 +2052,7 @@ function SingleBlockRow({
     >
       <div
         ref={beforeDrop.setNodeRef}
-        className="h-2.5 w-full flex items-center"
+        className="relative h-2.5 -my-1 w-full flex items-center"
       >
         <div
           className={cn(
@@ -2242,7 +2270,7 @@ function SingleBlockRow({
 
       <div
         ref={afterDrop.setNodeRef}
-        className="h-2.5 w-full flex items-center"
+        className="relative h-2.5 -my-1 w-full flex items-center"
       >
         <div
           className={cn(

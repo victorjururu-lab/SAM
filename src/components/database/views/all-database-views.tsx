@@ -36,7 +36,7 @@ import {
 import { computeAggregation } from "@/lib/database-engine/rollups/calculator";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
-import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { cn, formatLocalIsoDate, sanitizeHrefUrl } from "@/lib/utils/cn";
 import { compareSortOrder } from "@/lib/utils/fractional";
 
 export interface SharedViewProps {
@@ -762,10 +762,14 @@ export function DatabaseTimelineView({
     );
   }
 
-  // Janela temporal de 24 dias centrada nos itens existentes (ou em Hoje)
+  // Janela temporal de 24 dias centrada nos itens existentes (ou em Hoje local)
+  const localTodayUtcMs = (() => {
+    const [ly, lm, ld] = formatLocalIsoDate().split("-").map(Number);
+    return Date.UTC(ly, lm - 1, ld);
+  })();
   const anchorMs = (() => {
     if (focusTodayOffset) {
-      return Date.now() - 4 * 86400000;
+      return localTodayUtcMs - 4 * 86400000;
     }
     const timestamps = items
       .map((it) => {
@@ -776,7 +780,7 @@ export function DatabaseTimelineView({
     if (timestamps.length > 0) {
       return Math.min(...timestamps) - 3 * 86400000;
     }
-    return Date.now() - 4 * 86400000;
+    return localTodayUtcMs - 4 * 86400000;
   })();
 
   const totalDays = 24;

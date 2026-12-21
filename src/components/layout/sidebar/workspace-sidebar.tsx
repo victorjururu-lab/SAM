@@ -5,6 +5,7 @@ import {
   DndContext,
   DragOverlay,
   PointerSensor,
+  TouchSensor,
   pointerWithin,
   useDraggable,
   useDroppable,
@@ -97,7 +98,8 @@ export function WorkspaceSidebar() {
 
   // Distância de 6px diferencia clique simples (abrir nota / expandir pasta) de arrastar!
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } })
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
   );
 
   const toggleExpand = (key: string) =>
@@ -113,7 +115,9 @@ export function WorkspaceSidebar() {
     const openBlocks = blocks.filter(
       (b) => b.type === "TASK_ITEM" && !b.props?.checked && activeIds.has(b.pageId)
     ).length;
-    const openRems = reminders.filter((r) => !r.triggered).length;
+    const openRems = reminders.filter(
+      (r) => !r.triggered && (!r.pageId || activeIds.has(r.pageId))
+    ).length;
     return openBlocks + openRems;
   }, [activeNonTrashPages, blocks, reminders]);
 

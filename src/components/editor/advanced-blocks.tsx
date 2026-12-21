@@ -176,6 +176,7 @@ export function EquationBlockRenderer({
     renderedHtml = katex.renderToString(latex, {
       displayMode: true,
       throwOnError: false,
+      output: "html",
     });
   } catch {
     renderedHtml = `<code>${escapeHtml(latex)}</code>`;

@@ -45,7 +45,6 @@ export interface ClientAiConfigState {
     | "groq"
     | "nvidia"
     | "google"
-    | "mistral"
     | "openrouter"
     | "cloudflare"
     | "cohere"
@@ -61,7 +60,6 @@ export interface ClientAiConfigState {
     groq: string | null;
     nvidia: string | null;
     google: string | null;
-    mistral: string | null;
     openrouter: string | null;
     cloudflare: string | null;
     cohere: string | null;

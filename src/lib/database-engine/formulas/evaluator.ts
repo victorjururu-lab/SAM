@@ -429,7 +429,10 @@ export function evaluateSamFormula(
       return { value, display: formatted };
     }
     if (value instanceof Date) {
-      return { value, display: value.toISOString().slice(0, 10) };
+      if (!Number.isFinite(value.getTime())) {
+        return { value: null, display: "#DATA" };
+      }
+      return { value, display: formatLocalIsoDate(value) };
     }
     return { value, display: String(value) };
   } catch (err) {

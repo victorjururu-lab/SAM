@@ -53,7 +53,7 @@ const DISCOVERY_TTL_MS = 30 * 60 * 1000;
 
 /**
  * Descobre automaticamente o melhor modelo de texto ativo em provedores OpenAI-compatíveis
- * (Groq, Cerebras, Mistral) via `/models` caso algum nome mude ou seja aposentado.
+ * (Groq, NVIDIA) via `/models` caso algum nome mude ou seja aposentado.
  */
 export async function discoverOpenAiCompatibleModel(params: {
   cacheKey: string;
@@ -164,28 +164,6 @@ export async function discoverBestNvidiaModel(
   });
 }
 
-export async function discoverBestMistralModel(
-  apiKey: string,
-  excludeIds: string[] = []
-): Promise<string | null> {
-  return discoverOpenAiCompatibleModel({
-    cacheKey: "mistral:reasoning",
-    modelsUrl: "https://api.mistral.ai/v1/models",
-    apiKey,
-    excludeIds,
-    preferredPatterns: [
-      /^mistral-small-latest$/i,
-      /^mistral-small-/i,
-      /^ministral-8b-latest$/i,
-      /^ministral-8b-/i,
-      /^ministral-14b/i,
-      /^mistral-medium-latest$/i,
-      /^open-mistral-nemo/i,
-      /^mistral-large/i,
-    ],
-  });
-}
-
 export async function discoverBestCloudflareModel(
   apiKey: string,
   excludeIds: string[] = []
@@ -265,9 +243,6 @@ export async function discoverFallbackModelForProvider(
   if (provider === "nvidia") {
     return discoverBestNvidiaModel(apiKey, excludeIds);
   }
-  if (provider === "mistral") {
-    return discoverBestMistralModel(apiKey, excludeIds);
-  }
   if (provider === "cloudflare") {
     return discoverBestCloudflareModel(apiKey, excludeIds);
   }
@@ -296,15 +271,6 @@ export function createModelForProvider(
       compatibility: "compatible",
     });
     return nvidia.chat(modelId);
-  }
-
-  if (provider === "mistral") {
-    const mistral = createOpenAI({
-      baseURL: "https://api.mistral.ai/v1",
-      apiKey,
-      compatibility: "compatible",
-    });
-    return mistral.chat(modelId);
   }
 
   if (provider === "openrouter") {
@@ -474,29 +440,6 @@ function defaultModelsForCloudProvider(
     ];
   }
 
-  if (provider === "mistral") {
-    const primary = customModel || "mistral-small-latest";
-    const list = [
-      {
-        modelId: primary,
-        maxContextChars: 18000,
-        maxPerPageChars: 3800,
-        allowMultiStepTools: false,
-        label: `Mistral · ${primary}`,
-      },
-    ];
-    if (!customModel) {
-      list.push({
-        modelId: "ministral-8b-latest",
-        maxContextChars: 14000,
-        maxPerPageChars: 3200,
-        allowMultiStepTools: false,
-        label: "Mistral · ministral-8b",
-      });
-    }
-    return list;
-  }
-
   if (provider === "openrouter") {
     const id = customModel || "openrouter/free";
     return [
@@ -538,7 +481,7 @@ function defaultModelsForCloudProvider(
 
 /**
  * Monta a fila de provedores candidatos:
- * - Em modo "auto": ativa a cascata automática multi-provedor (Groq -> NVIDIA -> Gemini -> Mistral -> OpenRouter -> Cloudflare -> Cohere...).
+ * - Em modo "auto": ativa a cascata automática multi-provedor (Groq -> NVIDIA -> Gemini -> OpenRouter -> Cloudflare -> Cohere...).
  * - Em modo específico (provedor escolhido manualmente): usa EXCLUSIVAMENTE o provedor selecionado pelo usuário, sem cair silenciosamente em outro.
  */
 export function buildCascadeCandidates(

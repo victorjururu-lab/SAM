@@ -7,6 +7,7 @@ import type {
   RollupAggregation,
   TableColumnCalculation,
 } from "@/types/database";
+import { formatLocalIsoDate } from "@/lib/utils/cn";
 
 export function extractComparableScalar(
   page: SamPage,
@@ -158,11 +159,15 @@ export function computeAggregation(
       if (!timestamps.length) return { display: "—" };
       const earliest = timestamps[0];
       const latest = timestamps[timestamps.length - 1];
+      const formatRollupDate = (ts: number) =>
+        targetProp.type === "DATE"
+          ? new Date(ts).toISOString().slice(0, 10)
+          : formatLocalIsoDate(new Date(ts));
       if (aggregation === "EARLIEST_DATE") {
-        return { display: new Date(earliest).toISOString().slice(0, 10) };
+        return { display: formatRollupDate(earliest) };
       }
       if (aggregation === "LATEST_DATE") {
-        return { display: new Date(latest).toISOString().slice(0, 10) };
+        return { display: formatRollupDate(latest) };
       }
       const days = Math.round((latest - earliest) / 86400000);
       return { numeric: days, display: `${days} dias` };

@@ -116,7 +116,12 @@ export function disconnectGoogleDrive(): void {
 
 async function ensureSamDriveFolder(accessToken: string): Promise<string> {
   if (typeof window !== "undefined") {
-    const cachedId = window.localStorage.getItem(DRIVE_FOLDER_ID_KEY);
+    let cachedId: string | null = null;
+    try {
+      cachedId = window.localStorage.getItem(DRIVE_FOLDER_ID_KEY);
+    } catch {
+      cachedId = null;
+    }
     if (cachedId) {
       const checkRes = await fetch(
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
@@ -148,7 +153,11 @@ async function ensureSamDriveFolder(accessToken: string): Promise<string> {
   if (searchRes.ok) {
     const data = (await searchRes.json()) as { files?: Array<{ id: string }> };
     if (data.files?.[0]?.id) {
-      window.localStorage.setItem(DRIVE_FOLDER_ID_KEY, data.files[0].id);
+      try {
+        window.localStorage.setItem(DRIVE_FOLDER_ID_KEY, data.files[0].id);
+      } catch {
+        /* armazenamento indisponível */
+      }
       return data.files[0].id;
     }
   }
@@ -180,7 +189,11 @@ async function ensureSamDriveFolder(accessToken: string): Promise<string> {
     );
   }
   const created = (await createRes.json()) as { id: string };
-  window.localStorage.setItem(DRIVE_FOLDER_ID_KEY, created.id);
+  try {
+    window.localStorage.setItem(DRIVE_FOLDER_ID_KEY, created.id);
+  } catch {
+    /* armazenamento indisponível */
+  }
   return created.id;
 }
 

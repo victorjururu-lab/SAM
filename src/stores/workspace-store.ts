@@ -2347,7 +2347,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   setTheme: (theme) => {
     set({ theme });
     if (typeof window !== "undefined") {
-      window.localStorage.setItem("sam_theme", theme);
+      try {
+        window.localStorage.setItem("sam_theme", theme);
+      } catch {
+        /* modo privado ou armazenamento bloqueado */
+      }
       document.documentElement.classList.toggle("dark", theme === "dark");
     }
   },
@@ -2965,7 +2969,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const batchId = target.trashBatchId;
     const restoredIds: string[] = [];
 
-    const updatedPages = state.pages.map((p) => {
+    const restoredPages = state.pages.map((p) => {
       if (p.id === pageId || (batchId && p.trashBatchId === batchId)) {
         restoredIds.push(p.id);
         const parentExists =
@@ -2986,6 +2990,22 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         };
       }
       return p;
+    });
+
+    // Reconstrói `ancestryPath` de toda a subárvore dos itens restaurados para evitar caminhos órfãos
+    const pageById = new Map(restoredPages.map((p) => [p.id, p]));
+    const computeAncestry = (id: string, visiting = new Set<string>()): string => {
+      const node = pageById.get(id);
+      if (!node || !node.parentPageId || visiting.has(id)) return "/";
+      const parent = pageById.get(node.parentPageId);
+      if (!parent) return "/";
+      visiting.add(id);
+      return `${computeAncestry(parent.id, visiting)}${parent.id}/`;
+    };
+    const updatedPages = restoredPages.map((p) => {
+      if (!p.parentPageId) return p.ancestryPath === "/" ? p : { ...p, ancestryPath: "/" };
+      const expected = computeAncestry(p.id);
+      return expected !== p.ancestryPath ? { ...p, ancestryPath: expected } : p;
     });
 
     set({ pages: updatedPages });
@@ -3013,8 +3033,30 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       delete nextCanvases[id];
     });
 
+    const remainingPages = state.pages.filter((p) => !purgeIds.has(p.id));
+    const cleanedPanes = state.panes.map((pane) => {
+      const kept = pane.tabs.filter(
+        (t) => !(t.kind === "PAGE" && t.pageId && purgeIds.has(t.pageId))
+      );
+      if (kept.length === pane.tabs.length) return pane;
+      const nextActive = kept.some((t) => t.id === pane.activeTabId)
+        ? pane.activeTabId
+        : (kept[0]?.id ?? "");
+      return { ...pane, tabs: kept, activeTabId: nextActive };
+    });
+
     set({
-      pages: state.pages.filter((p) => !purgeIds.has(p.id)),
+      pages: remainingPages,
+      panes: cleanedPanes,
+      activePageId: deriveActivePageFromPanes(
+        cleanedPanes,
+        state.focusedPaneId,
+        remainingPages
+      ),
+      sidePeekPageId:
+        state.sidePeekPageId && purgeIds.has(state.sidePeekPageId)
+          ? null
+          : state.sidePeekPageId,
       blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
       cellValues: nextCells,
       canvases: nextCanvases,
@@ -3040,8 +3082,30 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       delete nextCanvases[id];
     });
 
+    const remainingPages = state.pages.filter((p) => !purgeIds.has(p.id));
+    const cleanedPanes = state.panes.map((pane) => {
+      const kept = pane.tabs.filter(
+        (t) => !(t.kind === "PAGE" && t.pageId && purgeIds.has(t.pageId))
+      );
+      if (kept.length === pane.tabs.length) return pane;
+      const nextActive = kept.some((t) => t.id === pane.activeTabId)
+        ? pane.activeTabId
+        : (kept[0]?.id ?? "");
+      return { ...pane, tabs: kept, activeTabId: nextActive };
+    });
+
     set({
-      pages: state.pages.filter((p) => !purgeIds.has(p.id)),
+      pages: remainingPages,
+      panes: cleanedPanes,
+      activePageId: deriveActivePageFromPanes(
+        cleanedPanes,
+        state.focusedPaneId,
+        remainingPages
+      ),
+      sidePeekPageId:
+        state.sidePeekPageId && purgeIds.has(state.sidePeekPageId)
+          ? null
+          : state.sidePeekPageId,
       blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
       cellValues: nextCells,
       canvases: nextCanvases,

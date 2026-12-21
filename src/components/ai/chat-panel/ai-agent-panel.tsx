@@ -108,7 +108,6 @@ const DEFAULT_CLIENT_CONFIG: ClientAiConfigState = {
     groq: null,
     nvidia: null,
     google: null,
-    mistral: null,
     openrouter: null,
     cloudflare: null,
     cohere: null,
@@ -206,8 +205,6 @@ function formatEngineLabel(usedProvider?: string, modelId?: string): string {
       return `NVIDIA · ${(modelId || "nemotron-3.5-super").replace(/^[^/]+\//i, "")}`;
     case "google":
       return modelId || "Gemini 3.5 Flash Lite";
-    case "mistral":
-      return `Mistral · ${modelId || "small"}`;
     case "openrouter":
       return `OpenRouter · ${modelId || "free"}`;
     case "cloudflare":
@@ -1313,19 +1310,17 @@ export function AiAgentSidePanel({
           ? `Nuvem · NVIDIA (${activeModelShort("nemotron-3.5-super-vl-120b")})`
           : aiConfig.provider === "google"
             ? `Nuvem · Gemini (${activeModelShort("gemini-3.5-flash-lite")})`
-            : aiConfig.provider === "mistral"
-              ? `Nuvem · Mistral (${activeModelShort("mistral-small")})`
-              : aiConfig.provider === "openrouter"
-                ? `Nuvem · OpenRouter (${activeModelShort("free")})`
-                : aiConfig.provider === "cloudflare"
-                  ? `Nuvem · Cloudflare (${activeModelShort("Llama 3.3 70B")})`
-                  : aiConfig.provider === "cohere"
-                    ? `Nuvem · Cohere (${activeModelShort("command-a")})`
-                    : aiConfig.provider === "openai"
-                      ? `Nuvem · ChatGPT (${activeModelShort("gpt-4o")})`
-                      : aiConfig.provider === "anthropic"
-                        ? `Nuvem · Claude (${activeModelShort("claude-3.7-sonnet")})`
-                        : `Ollama Local · ${activeModelShort("llama3.1")}`
+            : aiConfig.provider === "openrouter"
+              ? `Nuvem · OpenRouter (${activeModelShort("free")})`
+              : aiConfig.provider === "cloudflare"
+                ? `Nuvem · Cloudflare (${activeModelShort("Llama 3.3 70B")})`
+                : aiConfig.provider === "cohere"
+                  ? `Nuvem · Cohere (${activeModelShort("command-a")})`
+                  : aiConfig.provider === "openai"
+                    ? `Nuvem · ChatGPT (${activeModelShort("gpt-4o")})`
+                    : aiConfig.provider === "anthropic"
+                      ? `Nuvem · Claude (${activeModelShort("claude-3.7-sonnet")})`
+                      : `Ollama Local · ${activeModelShort("llama3.1")}`
     : browserLlm.status === "downloading"
       ? `IA Local · Baixando ${Math.round(browserLlm.progress * 100)}%`
       : browserLlm.status === "ready" && browserLlm.loadedTier

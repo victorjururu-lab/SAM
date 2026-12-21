@@ -74,7 +74,9 @@ export function QuickSearchModal() {
         }
       }
       if (dateFilter !== "ALL") {
-        const diffDays = (now - new Date(page.updatedAt).getTime()) / 86400000;
+        const updatedMs = new Date(page.updatedAt).getTime();
+        if (!Number.isFinite(updatedMs)) continue;
+        const diffDays = (now - updatedMs) / 86400000;
         if (dateFilter === "TODAY" && diffDays > 1) continue;
         if (dateFilter === "7D" && diffDays > 7) continue;
         if (dateFilter === "30D" && diffDays > 30) continue;
