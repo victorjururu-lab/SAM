@@ -124,7 +124,7 @@ export function WorkspaceIconRibbon({
 
   const currentVault = vaultsMeta.find((v) => v.id === activeVaultId);
   const { canInstall, installApp } = usePwaInstall();
-  const { cloudEnabled, user } = useSamAuth();
+  const { cloudEnabled, isGuest, user } = useSamAuth();
 
   const runExternalImport = async (opts: {
     source: ExternalImportSource;
@@ -664,9 +664,11 @@ export function WorkspaceIconRibbon({
                             {vm.name}
                           </div>
                           <div className="text-[10px] text-sam-ink-muted truncate">
-                            {cloudEnabled
-                              ? "Sincronizado na nuvem (Firebase)"
-                              : vm.diskPath || `X:\\sam\\Cofres\\${vm.name}`}
+                            {isGuest
+                              ? "Salvo somente neste aparelho (Convidado)"
+                              : cloudEnabled
+                                ? "Sincronizado na nuvem (Firebase)"
+                                : vm.diskPath || `X:\\sam\\Cofres\\${vm.name}`}
                           </div>
                         </div>
                       </div>
@@ -997,9 +999,11 @@ export function WorkspaceIconRibbon({
                     type="submit"
                     className="w-full py-2 rounded-sam-sm bg-sam-accent text-white font-semibold hover:bg-sam-accent-hover"
                   >
-                    {cloudEnabled
-                      ? "Criar Novo Cofre na Nuvem"
-                      : "Criar Cofre em X:\\sam\\Cofres"}
+                    {isGuest
+                      ? "Criar Novo Cofre neste aparelho"
+                      : cloudEnabled
+                        ? "Criar Novo Cofre na Nuvem"
+                        : "Criar Cofre em X:\\sam\\Cofres"}
                   </button>
                 </form>
               )}

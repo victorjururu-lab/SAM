@@ -118,10 +118,14 @@ export async function POST(request: Request) {
   try {
     const user = await resolveAuthenticatedUser(request);
     const formData = await request.formData();
-    const file = formData.get("file") as File | null;
-    if (!file) {
-      return NextResponse.json({ error: "Arquivo ausente." }, { status: 400 });
+    const rawFile = formData.get("file");
+    if (!(rawFile instanceof File)) {
+      return NextResponse.json(
+        { error: "Arquivo ausente ou inválido." },
+        { status: 400 }
+      );
     }
+    const file = rawFile;
     if (file.size > MAX_UPLOAD_BYTES) {
       return NextResponse.json(
         {

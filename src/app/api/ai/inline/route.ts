@@ -75,18 +75,33 @@ export async function POST(request: Request) {
       );
     }
 
+    const safePageTitle =
+      typeof body.pageTitle === "string" ? body.pageTitle.trim().slice(0, 300) : "";
+    const safeTone =
+      typeof body.tone === "string" && body.tone.trim()
+        ? body.tone.trim().slice(0, 80)
+        : "claro e natural";
+    const safeTargetLang =
+      typeof body.targetLanguage === "string" && body.targetLanguage.trim()
+        ? body.targetLanguage.trim().slice(0, 60)
+        : "Inglês";
+    const safeCustomPrompt =
+      typeof body.customPrompt === "string" ? body.customPrompt.trim().slice(0, 1200) : "";
+    const safeRagContext =
+      typeof body.ragContext === "string" ? body.ragContext.slice(0, 16000) : "";
+
     const instructions: Record<InlineAiRequest["action"], string> = {
       SUMMARIZE_PAGE:
         "Resuma de forma clara, simples e direta o conteúdo desta nota em 3 a 5 tópicos curtos.",
       EXTRACT_TODOS:
         "Extraia todas as tarefas acionáveis do texto, retornando uma tarefa por linha começando com '- [ ] '.",
-      REWRITE_TONE: `Reescreva o texto mantendo o significado fiel, adotando um tom ${body.tone ?? "claro e natural"}.`,
+      REWRITE_TONE: `Reescreva o texto mantendo o significado fiel, adotando um tom ${safeTone}.`,
       FIX_GRAMMAR:
         "Corrija ortografia, gramática, pontuação e clareza do texto mantendo o idioma original e o jeito natural do autor. Retorne apenas o texto corrigido.",
-      TRANSLATE: `Traduza o texto fielmente para ${body.targetLanguage ?? "Inglês"}, preservando intactos quaisquer links no formato [[Nome da Nota]] e a formatação. Retorne apenas a tradução.`,
+      TRANSLATE: `Traduza o texto fielmente para ${safeTargetLang}, preservando intactos quaisquer links no formato [[Nome da Nota]] e a formatação. Retorne apenas a tradução.`,
       CONTINUE_WRITING:
         "Continue escrevendo o próximo parágrafo imitando o estilo, o tom e o vocabulário do texto acima.",
-      DRAFT_WITH_RAG_CONTEXT: `Escreva um rascunho bem estruturado atendendo ao pedido: "${body.customPrompt ?? ""}". Use como base apenas os fatos presentes nas notas abaixo quando relevantes:\n${body.ragContext ?? ""}`,
+      DRAFT_WITH_RAG_CONTEXT: `Escreva um rascunho bem estruturado atendendo ao pedido: "${safeCustomPrompt}". Use como base apenas os fatos presentes nas notas abaixo quando relevantes:\n${safeRagContext}`,
       EXPLAIN_SIMPLE:
         "Explique o conteúdo abaixo de um jeito bem simples, como se estivesse explicando para alguém de 12 anos, dando um exemplo prático do dia a dia.",
       FLASHCARDS:
@@ -95,7 +110,10 @@ export async function POST(request: Request) {
         "Transforme o texto desorganizado abaixo em uma nota limpa com subtítulos (##), tópicos curtos (- ) e tarefas (- [ ] ) quando houver ações.",
     };
 
-    const actionInstruction = instructions[body.action];
+    const actionInstruction =
+      typeof body.action === "string" && Object.hasOwn(instructions, body.action)
+        ? instructions[body.action]
+        : null;
     if (!actionInstruction) {
       return NextResponse.json({ error: "Ação de escrita inválida." }, { status: 400 });
     }
@@ -108,7 +126,7 @@ export async function POST(request: Request) {
         ? `\nPreferências do usuário: ${cfg.memories.map((m) => m.text).join("; ")}`
         : "";
       const system = `Você é o assistente de escrita do SAM. Fale em português natural (exceto quando traduzir), sem jargões técnicos, respondendo diretamente com o texto final pronto para inserir na nota.${memHint}`;
-      const prompt = `${actionInstruction}\n\nTÍTULO DA NOTA: ${body.pageTitle ?? ""}\nCONTEÚDO:\n${sourceText.slice(0, 12000)}`;
+      const prompt = `${actionInstruction}\n\nTÍTULO DA NOTA: ${safePageTitle}\nCONTEÚDO:\n${sourceText.slice(0, 12000)}`;
 
       for (const cand of candidates) {
         let model = cand.model;

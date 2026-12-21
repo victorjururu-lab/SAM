@@ -10,6 +10,7 @@ export function SamDialogModal() {
   const [inputValue, setInputValue] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -34,6 +35,23 @@ export function SamDialogModal() {
         e.stopPropagation();
         if (active.kind === "CONFIRM") closeConfirm(false);
         else closePrompt(null);
+      } else if (e.key === "Tab" && formRef.current) {
+        const focusables = Array.from(
+          formRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const cur = document.activeElement as HTMLElement | null;
+        if (e.shiftKey && (cur === first || !formRef.current.contains(cur))) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && (cur === last || !formRef.current.contains(cur))) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener("keydown", onKey, true);
@@ -64,6 +82,7 @@ export function SamDialogModal() {
       aria-modal="true"
     >
       <form
+        ref={formRef}
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-sm rounded-sam-xl bg-sam-elevated border border-sam-border shadow-sam-float overflow-hidden animate-sam-spring-in text-xs"

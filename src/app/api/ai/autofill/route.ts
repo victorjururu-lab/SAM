@@ -58,12 +58,19 @@ export async function POST(request: Request) {
       );
     }
 
+    const safeCustomPrompt =
+      typeof body.customPrompt === "string"
+        ? body.customPrompt.trim().slice(0, 1200)
+        : "";
     const promptMap: Record<AutofillRequest["mode"], string> = {
       SUMMARY: "Resuma este item de banco de dados em no máximo 1 frase curta e informativa (máx 180 caracteres).",
       KEYWORDS: "Extraia de 3 a 5 palavras-chave separadas por vírgula que classifiquem este item. Retorne apenas as palavras-chave.",
-      CUSTOM_PROMPT: body.customPrompt || "Analise este item de forma objetiva em 1 frase.",
+      CUSTOM_PROMPT: safeCustomPrompt || "Analise este item de forma objetiva em 1 frase.",
     };
-    const promptPrefix = promptMap[body.mode];
+    const promptPrefix =
+      typeof body.mode === "string" && Object.hasOwn(promptMap, body.mode)
+        ? promptMap[body.mode]
+        : null;
     if (!promptPrefix) {
       return NextResponse.json({ error: "Modo de preenchimento inválido." }, { status: 400 });
     }

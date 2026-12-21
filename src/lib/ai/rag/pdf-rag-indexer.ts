@@ -680,7 +680,10 @@ export async function indexPdfFromUrlForAi(params: {
         `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
           driveId
         )}?alt=media`,
-        { headers: { Authorization: `Bearer ${accessToken}` } }
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(45000),
+        }
       );
 
     let res = await fetchDrivePdf(token);
@@ -697,7 +700,10 @@ export async function indexPdfFromUrlForAi(params: {
     }
     source = await res.blob();
   } else {
-    const res = await fetch(url);
+    if (!/^(https?:\/\/|blob:|\/)/i.test(url)) {
+      throw new Error("Endereço de PDF não suportado para leitura automática.");
+    }
+    const res = await fetch(url, { signal: AbortSignal.timeout(45000) });
     if (!res.ok) {
       throw new Error(
         "Não foi possível baixar o PDF para leitura (verifique se o link permite acesso direto)."

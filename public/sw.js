@@ -57,10 +57,12 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       caches.match(req).then((cached) => {
         if (cached) return cached;
-        return fetch(req).then((res) => {
-          void putInCache(req, res);
-          return res;
-        });
+        return fetch(req)
+          .then((res) => {
+            void putInCache(req, res);
+            return res;
+          })
+          .catch(() => new Response("", { status: 503 }));
       })
     );
     return;

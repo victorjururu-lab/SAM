@@ -116,6 +116,14 @@ export function PageCoverHeader({
   const resolvedCoverImg = useResolvedMediaUrl(
     page.coverType === "IMAGE" ? page.coverValue : null
   );
+  const activeDragCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      activeDragCleanupRef.current?.();
+      activeDragCleanupRef.current = null;
+    };
+  }, []);
 
   const isImage = page.coverType === "IMAGE";
   const coverSizeMode: "CROPPED" | "FULL" =
@@ -342,13 +350,18 @@ export function PageCoverHeader({
       setDraftPosY(next);
     };
 
+    activeDragCleanupRef.current?.();
     const onUp = () => {
       setIsDragging(false);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);

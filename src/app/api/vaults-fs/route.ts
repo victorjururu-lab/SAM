@@ -43,13 +43,28 @@ export async function POST(request: Request) {
       );
     }
 
-    const body = (await request.json()) as {
-      folderPath: string;
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Corpo da requisição JSON inválido." },
+        { status: 400 }
+      );
+    }
+    if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+      return NextResponse.json(
+        { error: "Formato de requisição inválido." },
+        { status: 400 }
+      );
+    }
+    const body = rawBody as {
+      folderPath?: unknown;
       vaultName?: string;
       icon?: string;
     };
 
-    if (!body.folderPath || !body.folderPath.trim()) {
+    if (typeof body.folderPath !== "string" || !body.folderPath.trim()) {
       return NextResponse.json(
         { error: "Informe o caminho da pasta de notas (ex: X:\\MinhasNotas)." },
         { status: 400 }
