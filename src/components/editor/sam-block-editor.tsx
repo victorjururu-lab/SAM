@@ -2015,6 +2015,7 @@ function SingleBlockRow({
       data-sam-block-id={block.id}
       className={cn(
         "relative group/block rounded-sam-sm transition-all",
+        menuOpen && "z-40",
         isDragging && "opacity-35 ring-1 ring-dashed ring-sam-accent/60",
         isSelected && "bg-sam-accent-soft/45 ring-1 ring-sam-accent/50",
         isHighlighted &&
@@ -2049,7 +2050,7 @@ function SingleBlockRow({
 
       <div className="flex items-start gap-1">
         {!readOnly && (
-          <div className="opacity-55 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100 transition-opacity flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
+          <div className="flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
             <button
               type="button"
               onClick={() =>
@@ -2061,7 +2062,12 @@ function SingleBlockRow({
                   block.parentBlockId
                 )
               }
-              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary"
+              className={cn(
+                "p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary transition-opacity",
+                menuOpen
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100"
+              )}
               title="Novo bloco abaixo"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -2076,7 +2082,12 @@ function SingleBlockRow({
                 if (e.shiftKey) onToggleSelect();
                 else setMenuOpen((v) => !v);
               }}
-              className="p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-ink-primary cursor-grab active:cursor-grabbing touch-none"
+              className={cn(
+                "p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary cursor-grab active:cursor-grabbing touch-none transition-opacity",
+                menuOpen
+                  ? "opacity-100"
+                  : "opacity-100 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100"
+              )}
               title="Arraste para reordenar · Clique para opções"
             >
               <GripVertical className="w-3.5 h-3.5" />
@@ -2088,7 +2099,7 @@ function SingleBlockRow({
                   className="fixed inset-0 z-40"
                   onClick={() => setMenuOpen(false)}
                 />
-                <div className="absolute left-0 top-7 z-50 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs animate-sam-spring-in">
+                <div className="absolute left-0 top-7 z-50 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs animate-sam-spring-in opacity-100">
                   <button
                     type="button"
                     onClick={() => {
