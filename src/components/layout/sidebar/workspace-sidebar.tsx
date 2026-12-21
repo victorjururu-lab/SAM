@@ -224,6 +224,31 @@ export function WorkspaceSidebar() {
       const sibling = activeNonTrashPages.find((p) => p.id === siblingId);
       if (!sibling || sibling.id === draggedId) return;
       moveSidebarItem(draggedId, sibling.parentPageId, sibling.id);
+      return;
+    }
+
+    if (overRaw.startsWith("after::")) {
+      const siblingId = overRaw.slice("after::".length);
+      const sibling = activeNonTrashPages.find((p) => p.id === siblingId);
+      const dragged = activeNonTrashPages.find((p) => p.id === draggedId);
+      if (!sibling || !dragged || sibling.id === draggedId) return;
+      const draggedIsFolder = dragged.kind === "FOLDER";
+      const sameGroupSiblings = activeNonTrashPages
+        .filter(
+          (p) =>
+            !p.parentDatabaseId &&
+            !p.isTemplate &&
+            p.parentPageId === sibling.parentPageId &&
+            p.id !== draggedId &&
+            (p.kind === "FOLDER") === draggedIsFolder
+        )
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+      const idx = sameGroupSiblings.findIndex((s) => s.id === sibling.id);
+      const nextSiblingId =
+        idx >= 0 && idx < sameGroupSiblings.length - 1
+          ? sameGroupSiblings[idx + 1].id
+          : null;
+      moveSidebarItem(draggedId, sibling.parentPageId, nextSiblingId);
     }
   };
 
@@ -722,9 +747,14 @@ function DraggableExplorerNode({
     disabled: isEditing,
   });
 
-  // Linha superior fina para reordenar ou mover para o mesmo nível deste item
+  // Metade superior / inferior da linha para reordenar facilmente acima ou abaixo de outra nota
   const beforeDrop = useDroppable({
     id: `before::${item.id}`,
+    disabled: isDragging,
+  });
+
+  const afterDrop = useDroppable({
+    id: `after::${item.id}`,
     disabled: isDragging,
   });
 
@@ -758,22 +788,15 @@ function DraggableExplorerNode({
   };
 
   const isHighlightedFolderDrop =
-    isFolder && insideFolderDrop.isOver && !invalidFolderDrop && !isDragging;
+    isFolder &&
+    insideFolderDrop.isOver &&
+    !beforeDrop.isOver &&
+    !afterDrop.isOver &&
+    !invalidFolderDrop &&
+    !isDragging;
 
   return (
-    <div className={cn("select-none", isDragging && "opacity-35")}>
-      {/* Linha magnética superior para posicionar antes deste item */}
-      {isDraggingAny && !isDragging && (
-        <div
-          ref={beforeDrop.setNodeRef}
-          style={{ marginLeft: `${8 + depth * 13}px` }}
-          className={cn(
-            "h-1 rounded-full transition-all",
-            beforeDrop.isOver ? "bg-sam-accent h-1.5 my-0.5" : "bg-transparent"
-          )}
-        />
-      )}
-
+    <div className={cn("relative select-none", isDragging && "opacity-35")}>
       <div
         ref={setCombinedRowRef}
         {...(isEditing ? {} : attributes)}
@@ -794,7 +817,7 @@ function DraggableExplorerNode({
           }
         }}
         className={cn(
-          "group flex items-center gap-1.5 pr-1.5 py-1 rounded-sam-sm text-[12.5px] transition-all cursor-grab active:cursor-grabbing",
+          "relative group flex items-center gap-1.5 pr-1.5 py-1 rounded-sam-sm text-[12.5px] transition-all cursor-grab active:cursor-grabbing",
           isHighlightedFolderDrop
             ? "bg-amber-500/20 text-sam-ink-primary ring-1 ring-amber-500 font-medium"
             : isActive
@@ -803,6 +826,37 @@ function DraggableExplorerNode({
           isDraggingAny && invalidFolderDrop && "opacity-40 cursor-not-allowed"
         )}
       >
+        {/* Alvos amplos de reordenação (ativos só enquanto arrasta): metade superior = acima, metade inferior = abaixo */}
+        {isDraggingAny && !isDragging && (
+          <>
+            <div
+              ref={beforeDrop.setNodeRef}
+              className={cn(
+                "absolute inset-x-0 top-0 z-20 pointer-events-auto",
+                isFolder ? "h-1/4 min-h-[6px]" : "h-1/2"
+              )}
+            />
+            <div
+              ref={afterDrop.setNodeRef}
+              className={cn(
+                "absolute inset-x-0 bottom-0 z-20 pointer-events-auto",
+                isFolder ? "h-1/5 min-h-[5px]" : "h-1/2"
+              )}
+            />
+            {beforeDrop.isOver && (
+              <div
+                style={{ left: `${8 + depth * 13}px` }}
+                className="pointer-events-none absolute right-1 top-0 h-0.5 rounded-full bg-sam-accent z-30"
+              />
+            )}
+            {afterDrop.isOver && !beforeDrop.isOver && (
+              <div
+                style={{ left: `${8 + depth * 13}px` }}
+                className="pointer-events-none absolute right-1 bottom-0 h-0.5 rounded-full bg-sam-accent z-30"
+              />
+            )}
+          </>
+        )}
         <span
           onClick={(e) => {
             if (isFolder || hasChildren) {

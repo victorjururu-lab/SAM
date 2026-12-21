@@ -2911,6 +2911,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       }
     }
 
+    const itemIsFolder = item.kind === "FOLDER";
     const siblings = state.pages
       .filter(
         (p) =>
@@ -2918,23 +2919,36 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           !p.parentDatabaseId &&
           !p.isTemplate &&
           p.parentPageId === newParentPageId &&
-          p.id !== item.id
+          p.id !== item.id &&
+          (p.kind === "FOLDER") === itemIsFolder
       )
       .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
-    let newSortOrder: string;
-    if (beforeSiblingId) {
-      const bIdx = siblings.findIndex((s) => s.id === beforeSiblingId);
-      if (bIdx >= 0) {
-        const prevRank = bIdx > 0 ? siblings[bIdx - 1].sortOrder : null;
-        newSortOrder = rankBetween(prevRank, siblings[bIdx].sortOrder);
-      } else {
-        const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
-        newSortOrder = rankBetween(lastRank, null);
-      }
-    } else {
-      const lastRank = siblings[siblings.length - 1]?.sortOrder ?? null;
-      newSortOrder = rankBetween(lastRank, null);
+    const insertIdx = beforeSiblingId
+      ? siblings.findIndex((s) => s.id === beforeSiblingId)
+      : -1;
+    const prevRank =
+      insertIdx > 0
+        ? siblings[insertIdx - 1].sortOrder
+        : insertIdx < 0 && siblings.length > 0
+          ? siblings[siblings.length - 1].sortOrder
+          : null;
+    const nextRank = insertIdx >= 0 ? siblings[insertIdx].sortOrder : null;
+
+    let newSortOrder = rankBetween(prevRank, nextRank);
+    // Se houver colisão ou empates legados de sortOrder no mesmo nível, renumera o grupo inteiro
+    const hasOrderConflict =
+      (prevRank !== null && compareSortOrder(newSortOrder, prevRank) <= 0) ||
+      (nextRank !== null && compareSortOrder(newSortOrder, nextRank) >= 0);
+
+    const normalizedRankMap = new Map<string, string>();
+    if (hasOrderConflict) {
+      const orderedIds = siblings.map((s) => s.id);
+      const targetPos = insertIdx >= 0 ? insertIdx : orderedIds.length;
+      orderedIds.splice(targetPos, 0, item.id);
+      const freshRanks = rankSequence(orderedIds.length);
+      orderedIds.forEach((id, idx) => normalizedRankMap.set(id, freshRanks[idx]));
+      newSortOrder = normalizedRankMap.get(item.id) ?? newSortOrder;
     }
 
     const newAncestryPath = targetParent
@@ -2960,6 +2974,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ancestryPath:
             newSubtreePrefix + p.ancestryPath.slice(oldSubtreePrefix.length),
         };
+      }
+      const normRank = normalizedRankMap.get(p.id);
+      if (normRank) {
+        return { ...p, sortOrder: normRank };
       }
       return p;
     });
