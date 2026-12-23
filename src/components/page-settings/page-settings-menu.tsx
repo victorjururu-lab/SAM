@@ -310,7 +310,7 @@ export function PageSettingsPopover({ page, onClose }: Props) {
           />
           <SwitchRow
             icon={<LayoutTemplate className="w-3.5 h-3.5" />}
-            label="Exibir painel de Backlinks"
+            label="Mostrar conexões da nota"
             checked={page.showBacklinks}
             onChange={(v) => updatePage(page.id, { showBacklinks: v })}
           />

@@ -9,6 +9,7 @@ import {
   Link2,
   Sparkles,
   User,
+  X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import {
@@ -297,7 +298,13 @@ export function MentionAndWikiPopup({
   );
 }
 
-export function AutomaticBacklinksPanel({ pageId }: { pageId: string }) {
+export function AutomaticBacklinksPanel({
+  pageId,
+  onDismiss,
+}: {
+  pageId: string;
+  onDismiss?: () => void;
+}) {
   const { pages, blocks, openPageInTab, linkUnlinkedMention } =
     useWorkspaceStore();
   const [expanded, setExpanded] = useState(true);
@@ -316,26 +323,40 @@ export function AutomaticBacklinksPanel({ pageId }: { pageId: string }) {
 
   return (
     <div className="mt-10 pt-5 border-t border-sam-border space-y-3 text-xs">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        className="w-full flex items-center justify-between text-sam-ink-secondary hover:text-sam-ink-primary"
-      >
-        <span className="flex items-center gap-2 font-semibold">
-          <Link2 className="w-3.5 h-3.5 text-sam-accent" />
-          <span>
-            Conexões com esta nota ({backlinks.length} conectada
-            {backlinks.length !== 1 ? "s" : ""}
-            {unlinkedMentions.length > 0
-              ? ` · ${unlinkedMentions.length} menção sem link`
-              : ""}
-            )
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left text-sam-ink-secondary hover:text-sam-ink-primary"
+        >
+          <span className="flex items-center gap-2 font-semibold min-w-0">
+            <Link2 className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+            <span className="truncate">
+              Conexões com esta nota ({backlinks.length} conectada
+              {backlinks.length !== 1 ? "s" : ""}
+              {unlinkedMentions.length > 0
+                ? ` · ${unlinkedMentions.length} ${unlinkedMentions.length === 1 ? "menção" : "menções"} sem link`
+                : ""}
+              )
+            </span>
           </span>
-        </span>
-        <span className="text-[11px] text-sam-ink-muted">
-          {expanded ? "Recolher" : "Mostrar"}
-        </span>
-      </button>
+          <span className="text-[11px] text-sam-ink-muted shrink-0">
+            {expanded ? "Recolher" : "Expandir"}
+          </span>
+        </button>
+
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-sam-sm text-[11px] font-medium text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle border border-transparent hover:border-sam-border shrink-0 transition-colors"
+            title="Ocultar permanentemente nesta nota (reative no menu ⋯)"
+          >
+            <X className="w-3 h-3" />
+            <span>Ocultar</span>
+          </button>
+        )}
+      </div>
 
       {expanded && (
         <div className="space-y-3">

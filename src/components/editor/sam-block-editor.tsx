@@ -1166,7 +1166,17 @@ export function SamBlockEditor({
         )}
 
         {/* Painel Inferior de Conexões (Backlinks + Menções Não Vinculadas 1-clique) */}
-        {page.showBacklinks && <AutomaticBacklinksPanel pageId={page.id} />}
+        {page.showBacklinks && (
+          <AutomaticBacklinksPanel
+            pageId={page.id}
+            onDismiss={() => {
+              updatePage(page.id, { showBacklinks: false });
+              showToast(
+                "Conexões ocultadas nesta nota. Reative quando quiser em ⋯ → Mostrar conexões da nota."
+              );
+            }}
+          />
+        )}
       </div>
     </div>
   );
