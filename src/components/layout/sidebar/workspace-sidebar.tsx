@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MeasuringStrategy,
+  MouseSensor,
   TouchSensor,
+  closestCenter,
   pointerWithin,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
@@ -27,6 +30,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  GripVertical,
   Hash,
   LayoutGrid,
   LayoutTemplate,
@@ -96,11 +100,24 @@ export function WorkspaceSidebar() {
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const sidebarSide = useAppearanceStore((s) => s.config.layout.sidebarPosition);
 
-  // Distância de 6px diferencia clique simples (abrir nota / expandir pasta) de arrastar!
+  // Desktop: arrasta pela linha inteira com o mouse (6px).
+  // Celular: arrasta pela alça ⋮⋮ (touch-none, sem brigar com o scroll da lista!).
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 80, tolerance: 5 } })
   );
+
+  // Prioriza o alvo exato sob o dedo/ponteiro; se deslizar levemente para fora,
+  // faz fallback para a nota/pasta mais próxima (sem jogar para a raiz por acidente).
+  const sidebarCollisionDetection = useCallback<CollisionDetection>((args) => {
+    const pointerHits = pointerWithin(args);
+    if (pointerHits.length > 0) return pointerHits;
+    const itemContainers = args.droppableContainers.filter(
+      (c) => String(c.id) !== "root::vault"
+    );
+    if (itemContainers.length === 0) return [];
+    return closestCenter({ ...args, droppableContainers: itemContainers });
+  }, []);
 
   const toggleExpand = (key: string) =>
     setExpandedIds((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -488,12 +505,13 @@ export function WorkspaceSidebar() {
       {/* Lista Principal com Drag & Drop de Notas e Pastas */}
       <DndContext
         sensors={sensors}
-        collisionDetection={pointerWithin}
+        collisionDetection={sidebarCollisionDetection}
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onDragCancel={() => setActiveDragId(null)}
       >
-        <div className="flex-1 overflow-y-auto px-1.5 py-2 space-y-2 flex flex-col">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-1.5 py-2 space-y-2 flex flex-col">
           {activeTagFilter && (
             <div className="mx-1 p-2 rounded-sam-md bg-sam-accent-soft/60 border border-sam-accent/30 space-y-1">
               <div className="flex items-center justify-between text-[11px] font-semibold text-sam-accent">
@@ -799,8 +817,13 @@ function DraggableExplorerNode({
     <div className={cn("relative select-none", isDragging && "opacity-35")}>
       <div
         ref={setCombinedRowRef}
-        {...(isEditing ? {} : attributes)}
-        {...(isEditing ? {} : listeners)}
+        onMouseDown={
+          isEditing
+            ? undefined
+            : (listeners?.onMouseDown as
+                | React.MouseEventHandler<HTMLDivElement>
+                | undefined)
+        }
         style={{ paddingLeft: `${8 + depth * 13}px` }}
         onClick={(e) => {
           if (isEditing) return;
@@ -817,7 +840,7 @@ function DraggableExplorerNode({
           }
         }}
         className={cn(
-          "relative group flex items-center gap-1.5 pr-1.5 py-1 rounded-sam-sm text-[12.5px] transition-all cursor-grab active:cursor-grabbing",
+          "relative group flex items-center gap-1.5 pr-1.5 py-2 md:py-1 rounded-sam-sm text-[13px] md:text-[12.5px] transition-all md:cursor-grab md:active:cursor-grabbing",
           isHighlightedFolderDrop
             ? "bg-amber-500/20 text-sam-ink-primary ring-1 ring-amber-500 font-medium"
             : isActive
@@ -826,36 +849,34 @@ function DraggableExplorerNode({
           isDraggingAny && invalidFolderDrop && "opacity-40 cursor-not-allowed"
         )}
       >
-        {/* Alvos amplos de reordenação (ativos só enquanto arrasta): metade superior = acima, metade inferior = abaixo */}
-        {isDraggingAny && !isDragging && (
-          <>
-            <div
-              ref={beforeDrop.setNodeRef}
-              className={cn(
-                "absolute inset-x-0 top-0 z-20 pointer-events-auto",
-                isFolder ? "h-1/4 min-h-[6px]" : "h-1/2"
-              )}
-            />
-            <div
-              ref={afterDrop.setNodeRef}
-              className={cn(
-                "absolute inset-x-0 bottom-0 z-20 pointer-events-auto",
-                isFolder ? "h-1/5 min-h-[5px]" : "h-1/2"
-              )}
-            />
-            {beforeDrop.isOver && (
-              <div
-                style={{ left: `${8 + depth * 13}px` }}
-                className="pointer-events-none absolute right-1 top-0 h-0.5 rounded-full bg-sam-accent z-30"
-              />
-            )}
-            {afterDrop.isOver && !beforeDrop.isOver && (
-              <div
-                style={{ left: `${8 + depth * 13}px` }}
-                className="pointer-events-none absolute right-1 bottom-0 h-0.5 rounded-full bg-sam-accent z-30"
-              />
-            )}
-          </>
+        {/* Alvos sempre montados para o @dnd-kit medir imediatamente; só capturam toque/mouse durante o arraste */}
+        <div
+          ref={beforeDrop.setNodeRef}
+          className={cn(
+            "absolute inset-x-0 top-0 z-20",
+            isFolder ? "h-1/4 min-h-[7px]" : "h-1/2",
+            isDraggingAny && !isDragging ? "pointer-events-auto" : "pointer-events-none"
+          )}
+        />
+        <div
+          ref={afterDrop.setNodeRef}
+          className={cn(
+            "absolute inset-x-0 bottom-0 z-20",
+            isFolder ? "h-1/5 min-h-[6px]" : "h-1/2",
+            isDraggingAny && !isDragging ? "pointer-events-auto" : "pointer-events-none"
+          )}
+        />
+        {isDraggingAny && !isDragging && beforeDrop.isOver && (
+          <div
+            style={{ left: `${8 + depth * 13}px` }}
+            className="pointer-events-none absolute right-1 top-0 h-0.5 rounded-full bg-sam-accent z-30"
+          />
+        )}
+        {isDraggingAny && !isDragging && afterDrop.isOver && !beforeDrop.isOver && (
+          <div
+            style={{ left: `${8 + depth * 13}px` }}
+            className="pointer-events-none absolute right-1 bottom-0 h-0.5 rounded-full bg-sam-accent z-30"
+          />
         )}
         <span
           onClick={(e) => {
@@ -965,17 +986,37 @@ function DraggableExplorerNode({
           </span>
         )}
 
-        {/* Menu ⋯ sempre tocável no celular (resolve ausência de hover no touch) */}
-        {!isDraggingAny && !isEditing && (
+        {/* Alça de arraste dedicada no celular (mantida montada durante o drag para não cortar touchmove/touchend no Android/iOS!) + Menu ⋯ */}
+        {!isEditing && (
           <div
-            className="relative md:hidden shrink-0"
+            className="relative md:hidden flex items-center gap-0.5 shrink-0"
             onClick={(e) => e.stopPropagation()}
-            onPointerDown={(e) => e.stopPropagation()}
           >
             <button
               type="button"
+              {...attributes}
+              onTouchStart={
+                listeners?.onTouchStart as
+                  | React.TouchEventHandler<HTMLButtonElement>
+                  | undefined
+              }
+              style={{ WebkitTouchCallout: "none" }}
+              className={cn(
+                "p-1.5 rounded text-sam-ink-faint active:text-sam-accent active:bg-sam-subtle touch-none select-none cursor-grab active:cursor-grabbing",
+                isDraggingAny && !isDragging && "opacity-0 pointer-events-none"
+              )}
+              aria-label="Segure e arraste para reordenar"
+              title="Arrastar para reordenar ou mover"
+            >
+              <GripVertical className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setMobileMenuOpen((v) => !v)}
-              className="p-1 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-ink-primary"
+              className={cn(
+                "p-1 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-ink-primary",
+                isDraggingAny && "invisible pointer-events-none"
+              )}
               aria-label="Ações do item"
             >
               <MoreHorizontal className="w-4 h-4" />
