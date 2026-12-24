@@ -225,7 +225,7 @@ export function PropertyCellEditor({
             if (onOpenItemPage) onOpenItemPage(page.id);
             else setSidePeekPageId(page.id);
           }}
-          className="opacity-0 group-hover/title:opacity-100 px-1.5 py-0.5 rounded bg-sam-elevated border border-sam-border hover:border-sam-accent text-[10px] font-medium text-sam-ink-secondary hover:text-sam-accent shrink-0 flex items-center gap-0.5 transition-opacity"
+          className="opacity-100 md:opacity-0 md:group-hover/title:opacity-100 px-1.5 py-0.5 rounded bg-sam-elevated border border-sam-border hover:border-sam-accent text-[10px] font-medium text-sam-ink-secondary hover:text-sam-accent shrink-0 flex items-center gap-0.5 transition-opacity"
         >
           <span>Abrir</span>
           <ExternalLink className="w-2.5 h-2.5" />

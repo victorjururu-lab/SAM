@@ -1020,10 +1020,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setSnapGuides({ x: guideX, y: guideY });
     };
 
+    activeDragCleanupRef.current?.();
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
       setLiveNodeOverrides({});
       setSnapGuides({});
       if (hasMoved) {
@@ -1036,6 +1040,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         );
       }
     };
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);
@@ -1177,6 +1182,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setDraftConn(latest);
     };
 
+    activeDragCleanupRef.current?.();
     const onUp = () => {
       const dragDist = Math.hypot(
         latest.currentPoint.x - latest.startPoint.x,
@@ -1205,8 +1211,12 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointercancel", onUp);
+      if (activeDragCleanupRef.current === onUp) {
+        activeDragCleanupRef.current = null;
+      }
     };
 
+    activeDragCleanupRef.current = onUp;
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     window.addEventListener("pointercancel", onUp);

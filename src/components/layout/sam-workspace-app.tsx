@@ -86,7 +86,15 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
   } = useAppearanceStore();
 
   const splitContainerRef = useRef<HTMLDivElement>(null);
+  const splitResizeCleanupRef = useRef<(() => void) | null>(null);
   const backGuardSeqRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      splitResizeCleanupRef.current?.();
+      splitResizeCleanupRef.current = null;
+    };
+  }, []);
   const suppressHistoryPushRef = useRef(false);
   const prevOverlaySnapRef = useRef<{
     activePageId: string;
@@ -338,6 +346,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
   const startSplitResize = (e: React.MouseEvent) => {
     e.preventDefault();
+    splitResizeCleanupRef.current?.();
     const container = splitContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
@@ -352,7 +361,11 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (splitResizeCleanupRef.current === onUp) {
+        splitResizeCleanupRef.current = null;
+      }
     };
+    splitResizeCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };

@@ -313,7 +313,7 @@ export function SamGraphView({
         "flex flex-col bg-sam-canvas overflow-hidden",
         mode === "LOCAL"
           ? "w-full h-full bg-sam-surface"
-          : "w-full h-full min-h-[calc(100vh-5.5rem)] p-4 md:p-6"
+          : "w-full h-full min-h-[calc(100dvh-5.5rem)] p-4 md:p-6"
       )}
     >
       {/* Barra de Controles do Grafo */}

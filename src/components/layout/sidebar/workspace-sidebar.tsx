@@ -213,6 +213,11 @@ export function WorkspaceSidebar() {
 
   const handleDragStart = (event: DragStartEvent) => {
     setActiveDragId(String(event.active.id));
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      /* ignora */
+    }
   };
 
   const handleDragEnd = (event: DragEndEvent) => {
@@ -754,6 +759,7 @@ function DraggableExplorerNode({
     if (isEditing) setDraftTitle(item.title);
   }, [isEditing, item.title]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileMenuUpward, setMobileMenuUpward] = useState(false);
 
   const {
     attributes,
@@ -1002,7 +1008,7 @@ function DraggableExplorerNode({
               }
               style={{ WebkitTouchCallout: "none" }}
               className={cn(
-                "p-1.5 rounded text-sam-ink-faint active:text-sam-accent active:bg-sam-subtle touch-none select-none cursor-grab active:cursor-grabbing",
+                "p-1.5 rounded text-sam-ink-muted/85 active:text-sam-accent active:bg-sam-subtle touch-none select-none cursor-grab active:cursor-grabbing",
                 isDraggingAny && !isDragging && "opacity-0 pointer-events-none"
               )}
               aria-label="Segure e arraste para reordenar"
@@ -1012,7 +1018,13 @@ function DraggableExplorerNode({
             </button>
             <button
               type="button"
-              onClick={() => setMobileMenuOpen((v) => !v)}
+              onClick={(e) => {
+                if (!mobileMenuOpen) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setMobileMenuUpward(rect.bottom > window.innerHeight - 260);
+                }
+                setMobileMenuOpen((v) => !v);
+              }}
               className={cn(
                 "p-1 rounded hover:bg-sam-border/70 text-sam-ink-muted hover:text-sam-ink-primary",
                 isDraggingAny && "invisible pointer-events-none"
@@ -1027,7 +1039,12 @@ function DraggableExplorerNode({
                   className="fixed inset-0 z-40"
                   onClick={() => setMobileMenuOpen(false)}
                 />
-                <div className="absolute right-0 top-7 z-50 w-44 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1 space-y-0.5 text-xs">
+                <div
+                  className={cn(
+                    "absolute right-0 z-50 w-44 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1 space-y-0.5 text-xs",
+                    mobileMenuUpward ? "bottom-8" : "top-7"
+                  )}
+                >
                   <button
                     type="button"
                     onClick={() => {

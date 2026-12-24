@@ -5,8 +5,10 @@ import {
   closestCenter,
   DndContext,
   DragOverlay,
-  PointerSensor,
+  MeasuringStrategy,
+  MouseSensor,
   TouchSensor,
+  useDndContext,
   useDraggable,
   useDroppable,
   useSensor,
@@ -280,8 +282,8 @@ export function SamBlockEditor({
   const editorRootRef = useRef<HTMLDivElement>(null);
 
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 180, tolerance: 6 } })
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 100, tolerance: 5 } })
   );
 
   useEffect(() => {
@@ -437,6 +439,11 @@ export function SamBlockEditor({
   const handleDragStart = (event: DragStartEvent) => {
     if (page.isLocked) return;
     setActiveDragBlockId(String(event.active.id));
+    try {
+      navigator.vibrate?.(12);
+    } catch {
+      /* ignora */
+    }
   };
 
   const handleDragCancel = () => {
@@ -1119,6 +1126,7 @@ export function SamBlockEditor({
             <DndContext
               sensors={sensors}
               collisionDetection={closestCenter}
+              measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
               onDragStart={handleDragStart}
               onDragEnd={handleDragEnd}
               onDragCancel={handleDragCancel}
@@ -1220,10 +1228,19 @@ function MultiColumnRow({
   renderColumnChildren: (col: SamBlock) => React.ReactNode;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const colResizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      colResizeCleanupRef.current?.();
+      colResizeCleanupRef.current = null;
+    };
+  }, []);
 
   const startResize = (idx: number, e: React.MouseEvent) => {
     if (readOnly) return;
     e.preventDefault();
+    colResizeCleanupRef.current?.();
     const leftCol = columns[idx];
     const rightCol = columns[idx + 1];
     if (!leftCol || !rightCol || !containerRef.current) return;
@@ -1247,8 +1264,12 @@ function MultiColumnRow({
     const onUp = () => {
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      if (colResizeCleanupRef.current === onUp) {
+        colResizeCleanupRef.current = null;
+      }
     };
 
+    colResizeCleanupRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
   };
@@ -1346,6 +1367,8 @@ function SingleBlockRow({
   const afterDrop = useDroppable({ id: `${block.id}::after` });
   const leftDrop = useDroppable({ id: `${block.id}::left` });
   const rightDrop = useDroppable({ id: `${block.id}::right` });
+  const { active: dndActive } = useDndContext();
+  const isAnyBlockDragging = Boolean(dndActive);
 
   useEffect(() => {
     const el = editableRef.current;
@@ -1387,6 +1410,15 @@ function SingleBlockRow({
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
+    // Remove <br> órfão deixado por Android/Safari quando o bloco é esvaziado para manter o placeholder visível
+    if (
+      el.innerHTML === "<br>" ||
+      (el.innerText.replace(/\n/g, "").trim() === "" &&
+        el.querySelectorAll("img,a,br").length <= 1 &&
+        el.querySelectorAll("img,a").length === 0)
+    ) {
+      el.innerHTML = "";
+    }
     const text = el.innerText;
 
     // Atalhos Markdown Ao Vivo (H1–H6, Listas, Checklists, Citações e Divisores!)
@@ -1808,7 +1840,7 @@ function SingleBlockRow({
                   ];
                 updateBlock(block.id, { props: { accentColor: nextColor } });
               }}
-              className="opacity-0 group-hover/callout:opacity-100 text-[10px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded bg-sam-canvas/60"
+              className="opacity-100 md:opacity-0 md:group-hover/callout:opacity-100 text-[10px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded bg-sam-canvas/60"
               title="Trocar cor do destaque"
             >
               Cor
@@ -1969,14 +2001,16 @@ function SingleBlockRow({
       <div
         ref={leftDrop.setNodeRef}
         className={cn(
-          "absolute left-0 top-1 bottom-1 w-3 z-20 pointer-events-auto rounded-l transition-colors",
+          "absolute left-0 top-1 bottom-1 w-3 z-20 rounded-l transition-colors",
+          isAnyBlockDragging ? "pointer-events-auto" : "pointer-events-none",
           leftDrop.isOver && "bg-sam-ai/70 w-2"
         )}
       />
       <div
         ref={rightDrop.setNodeRef}
         className={cn(
-          "absolute right-0 top-1 bottom-1 w-3 z-20 pointer-events-auto rounded-r transition-colors",
+          "absolute right-0 top-1 bottom-1 w-3 z-20 rounded-r transition-colors",
+          isAnyBlockDragging ? "pointer-events-auto" : "pointer-events-none",
           rightDrop.isOver && "bg-sam-ai/70 w-2"
         )}
       />

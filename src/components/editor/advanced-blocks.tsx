@@ -984,7 +984,7 @@ export function MediaAndEmbedBlockRenderer({
             className="w-full h-auto block"
           />
           {!readOnly && (
-            <div className="opacity-0 group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 bg-black/75 text-white px-2 py-1 rounded flex items-center gap-2 text-[10px]">
+            <div className="opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity absolute bottom-2 right-2 bg-black/75 text-white px-2 py-1 rounded flex items-center gap-2 text-[10px]">
               <span>Tamanho: {widthPct}%</span>
               <input
                 type="range"

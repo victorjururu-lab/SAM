@@ -130,7 +130,10 @@ export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
                   closeTab(pane.id, tab.id);
                 }}
                 title="Fechar aba"
-                className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-sam-border/60 text-sam-ink-faint hover:text-sam-danger"
+                className={cn(
+                  "p-0.5 rounded hover:bg-sam-border/60 text-sam-ink-faint hover:text-sam-danger transition-opacity",
+                  isActive ? "opacity-75 hover:opacity-100" : "opacity-0 group-hover:opacity-100"
+                )}
               >
                 <X className="w-3 h-3" />
               </button>

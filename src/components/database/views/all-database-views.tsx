@@ -3,12 +3,16 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   DndContext,
-  PointerSensor,
+  DragOverlay,
+  MeasuringStrategy,
+  MouseSensor,
+  TouchSensor,
   useDraggable,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import {
   AlertTriangle,
@@ -17,6 +21,7 @@ import {
   ChevronRight,
   CornerDownRight,
   ExternalLink,
+  GripVertical,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -201,7 +206,7 @@ export function DatabaseTableView({
                       <button
                         type="button"
                         onClick={() => deleteDatabaseProperty(prop.id)}
-                        className="opacity-0 group-hover/th:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-danger"
+                        className="opacity-100 md:opacity-0 md:group-hover/th:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-danger"
                         title="Excluir coluna"
                       >
                         <Trash2 className="w-3 h-3" />
@@ -263,7 +268,7 @@ export function DatabaseTableView({
                                 parentItemPageId: item.id,
                               })
                             }
-                            className="opacity-0 group-hover/row:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-accent shrink-0"
+                            className="opacity-100 md:opacity-0 md:group-hover/row:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-accent shrink-0"
                             title="Criar sub-item hierárquico"
                           >
                             <Plus className="w-3 h-3" />
@@ -286,7 +291,7 @@ export function DatabaseTableView({
                 <button
                   type="button"
                   onClick={() => movePageToTrash(item.id)}
-                  className="opacity-0 group-hover/row:opacity-100 p-1 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-danger"
+                  className="opacity-100 md:opacity-0 md:group-hover/row:opacity-100 p-1 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-danger"
                   title="Mover item para a Lixeira"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -393,8 +398,10 @@ export function DatabaseBoardView({
   const { cellValues, updateCellValue, updateDatabaseView, createPage } =
     useWorkspaceStore();
 
+  const [activeCardId, setActiveCardId] = useState<string | null>(null);
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } })
+    useSensor(MouseSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 100, tolerance: 5 } })
   );
 
   const groupableProps = properties.filter(
@@ -494,7 +501,23 @@ export function DatabaseBoardView({
         </label>
       </div>
 
-      <DndContext sensors={sensors} onDragEnd={handleDragEnd}>
+      <DndContext
+        sensors={sensors}
+        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        onDragStart={(e: DragStartEvent) => {
+          setActiveCardId(String(e.active.id));
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            /* ignora */
+          }
+        }}
+        onDragCancel={() => setActiveCardId(null)}
+        onDragEnd={(e) => {
+          setActiveCardId(null);
+          handleDragEnd(e);
+        }}
+      >
         <div className="space-y-5">
           {subGroups.map((sg) => (
             <div key={sg.id} className="space-y-2">
@@ -567,6 +590,13 @@ export function DatabaseBoardView({
             </div>
           ))}
         </div>
+        <DragOverlay dropAnimation={null}>
+          {activeCardId ? (
+            <div className="w-64 rounded-sam-md bg-sam-elevated border border-sam-accent shadow-sam-float p-2.5 text-xs font-semibold text-sam-ink-primary pointer-events-none truncate">
+              {items.find((it) => it.id === activeCardId)?.title || "Cartão"}
+            </div>
+          ) : null}
+        </DragOverlay>
       </DndContext>
     </div>
   );
@@ -663,12 +693,15 @@ function KanbanDraggableCard({
     <div
       ref={setNodeRef}
       style={style}
-      {...attributes}
-      {...listeners}
+      onMouseDown={
+        listeners?.onMouseDown as
+          | React.MouseEventHandler<HTMLDivElement>
+          | undefined
+      }
       onClick={onOpen}
       className={cn(
-        "rounded-sam-md bg-sam-elevated border border-sam-border hover:border-sam-accent/60 shadow-2xs overflow-hidden cursor-grab active:cursor-grabbing transition-all",
-        isDragging && "opacity-55 scale-[1.02] z-30"
+        "rounded-sam-md bg-sam-elevated border border-sam-border hover:border-sam-accent/60 shadow-2xs overflow-hidden md:cursor-grab md:active:cursor-grabbing transition-all",
+        isDragging && "opacity-40 scale-[1.01] z-30"
       )}
     >
       {page.coverType !== "NONE" && page.coverValue && (
@@ -689,13 +722,30 @@ function KanbanDraggableCard({
         />
       )}
       <div className="p-2.5 space-y-2">
-        <div className="text-xs font-semibold text-sam-ink-primary flex items-start gap-1.5">
-          <SamPageIcon
-            kind={page.kind}
-            iconValue={page.iconValue}
-            className="w-3.5 h-3.5 mt-0.5 shrink-0 text-sam-ink-muted"
-          />
-          <span className="leading-snug">{page.title || "Sem título"}</span>
+        <div className="text-xs font-semibold text-sam-ink-primary flex items-start justify-between gap-1.5">
+          <div className="flex items-start gap-1.5 min-w-0">
+            <SamPageIcon
+              kind={page.kind}
+              iconValue={page.iconValue}
+              className="w-3.5 h-3.5 mt-0.5 shrink-0 text-sam-ink-muted"
+            />
+            <span className="leading-snug">{page.title || "Sem título"}</span>
+          </div>
+          <button
+            type="button"
+            {...attributes}
+            onTouchStart={
+              listeners?.onTouchStart as
+                | React.TouchEventHandler<HTMLButtonElement>
+                | undefined
+            }
+            onClick={(e) => e.stopPropagation()}
+            style={{ WebkitTouchCallout: "none" }}
+            className="md:hidden p-1 -mr-1 -mt-0.5 rounded text-sam-ink-muted active:text-sam-accent touch-none select-none shrink-0"
+            aria-label="Segure e arraste o cartão"
+          >
+            <GripVertical className="w-4 h-4" />
+          </button>
         </div>
 
         <div
@@ -1223,7 +1273,7 @@ export function DatabaseCalendarView({
                         },
                       })
                     }
-                    className="opacity-0 group-hover/day:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
+                    className="opacity-100 md:opacity-0 md:group-hover/day:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
                     title={`Criar item em ${iso}`}
                   >
                     <Plus className="w-3 h-3" />
