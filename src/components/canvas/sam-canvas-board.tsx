@@ -12,7 +12,10 @@ import {
   AlignVerticalSpaceAround,
   ArrowDownToLine,
   ArrowUpToLine,
+  CheckSquare,
   ChevronUp,
+  ClipboardCopy,
+  ClipboardPaste,
   Copy,
   ExternalLink,
   FileText,
@@ -21,7 +24,9 @@ import {
   Hand,
   Image as ImageIcon,
   LocateFixed,
+  Maximize2,
   Minus,
+  MoreHorizontal,
   MousePointer2,
   Move,
   Palette,
@@ -32,6 +37,7 @@ import {
   Trash2,
   Type,
   Upload,
+  X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samPrompt } from "@/stores/dialog-store";
@@ -387,8 +393,19 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   // Popovers da barra de seleção e do dock inferior
   const [colorPickerOpen, setColorPickerOpen] = useState(false);
   const [alignMenuOpen, setAlignMenuOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileBoardMenuOpen, setMobileBoardMenuOpen] = useState(false);
+  const [mobileMultiSelect, setMobileMultiSelect] = useState(false);
+  const [clipboardCount, setClipboardCount] = useState<number>(
+    () => canvasClipboardCache?.nodes.length ?? 0
+  );
   const [textMenuOpen, setTextMenuOpen] = useState(false);
   const [notePickerOpen, setNotePickerOpen] = useState(false);
+
+  // Mantém o contador sincronizado ao alternar entre quadros Canvas
+  useEffect(() => {
+    setClipboardCount(canvasClipboardCache?.nodes.length ?? 0);
+  }, [page.id]);
 
   // No celular (sem botão do meio), alterna toque com 1 dedo entre Mover e Selecionar área
   const [mobileTouchTool, setMobileTouchTool] = useState<"PAN" | "SELECT">("PAN");
@@ -470,7 +487,142 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     return () => el.removeEventListener("wheel", onWheel);
   }, [applyZoomAtClientPoint]);
 
-  // Atalhos de teclado (Delete apaga selecionadas, Esc limpa seleção/edição, Ctrl+A seleciona todas)
+  const clearCanvasSelection = useCallback(() => {
+    setSelectedIds([]);
+    setSelectedEdgeId(null);
+    setColorPickerOpen(false);
+    setAlignMenuOpen(false);
+    setMobileMoreOpen(false);
+  }, []);
+
+  const handleSelectAllNodes = useCallback(() => {
+    setSelectedIds(board.nodes.map((n) => n.id));
+    setSelectedEdgeId(null);
+    setMobileBoardMenuOpen(false);
+    if (board.nodes.length > 0) {
+      showToast(
+        board.nodes.length > 1
+          ? `${board.nodes.length} cartões selecionados`
+          : "1 cartão selecionado"
+      );
+    }
+  }, [board.nodes, showToast]);
+
+  const handleCopySelected = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const nodesToCopy = board.nodes.filter((n) => selSet.has(n.id));
+    if (nodesToCopy.length === 0) return;
+    const edgesToCopy = board.edges.filter(
+      (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
+    );
+    canvasClipboardCache = {
+      nodes: structuredClone(nodesToCopy),
+      edges: structuredClone(edgesToCopy),
+    };
+    setClipboardCount(nodesToCopy.length);
+    setMobileMoreOpen(false);
+    showToast(
+      nodesToCopy.length > 1
+        ? `${nodesToCopy.length} cartões copiados`
+        : "Cartão copiado"
+    );
+  }, [board.edges, board.nodes, selectedIds, showToast]);
+
+  const handlePasteClipboard = useCallback(() => {
+    if (!canvasClipboardCache?.nodes.length) return;
+    const idMap = new Map<string, string>();
+    const newIds: string[] = [];
+    for (const n of canvasClipboardCache.nodes) {
+      const created = addCanvasNode(page.id, {
+        type: n.type,
+        x: n.x + 32,
+        y: n.y + 32,
+        width: n.width,
+        height: n.height,
+        color: n.color,
+        title: n.title,
+        hasHeader: n.hasHeader,
+        fontSize: n.fontSize,
+        text: n.text,
+        linkedPageId: n.linkedPageId,
+        url: n.url,
+      });
+      idMap.set(n.id, created.id);
+      newIds.push(created.id);
+    }
+    for (const ed of canvasClipboardCache.edges) {
+      const nf = idMap.get(ed.fromNodeId);
+      const nt = idMap.get(ed.toNodeId);
+      if (nf && nt) {
+        addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
+      }
+    }
+    // Avança o deslocamento para colagens consecutivas
+    canvasClipboardCache = {
+      nodes: canvasClipboardCache.nodes.map((n) => ({
+        ...n,
+        x: n.x + 32,
+        y: n.y + 32,
+      })),
+      edges: canvasClipboardCache.edges,
+    };
+    setClipboardCount(canvasClipboardCache.nodes.length);
+    setSelectedIds(newIds);
+    setMobileBoardMenuOpen(false);
+    setMobileMoreOpen(false);
+    showToast(newIds.length > 1 ? `${newIds.length} cartões colados` : "Cartão colado");
+  }, [addCanvasEdge, addCanvasNode, page.id, showToast]);
+
+  const handleClearClipboard = useCallback(() => {
+    canvasClipboardCache = null;
+    setClipboardCount(0);
+    setMobileBoardMenuOpen(false);
+  }, []);
+
+  const handleDuplicateByIds = useCallback(() => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const srcNodes = board.nodes.filter((n) => selSet.has(n.id));
+    if (srcNodes.length === 0) return;
+    const srcEdges = board.edges.filter(
+      (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
+    );
+    const idMap = new Map<string, string>();
+    const newIds: string[] = [];
+    for (const n of srcNodes) {
+      const created = addCanvasNode(page.id, {
+        type: n.type,
+        x: n.x + 28,
+        y: n.y + 28,
+        width: n.width,
+        height: n.height,
+        color: n.color,
+        title: n.title,
+        hasHeader: n.hasHeader,
+        fontSize: n.fontSize,
+        text: n.text,
+        linkedPageId: n.linkedPageId,
+        url: n.url,
+      });
+      idMap.set(n.id, created.id);
+      newIds.push(created.id);
+    }
+    for (const ed of srcEdges) {
+      const nf = idMap.get(ed.fromNodeId);
+      const nt = idMap.get(ed.toNodeId);
+      if (nf && nt) {
+        addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
+      }
+    }
+    setSelectedIds(newIds);
+    setMobileMoreOpen(false);
+    showToast(
+      newIds.length > 1 ? `${newIds.length} cartões duplicados` : "Cartão duplicado"
+    );
+  }, [addCanvasEdge, addCanvasNode, board.edges, board.nodes, page.id, selectedIds, showToast]);
+
+  // Atalhos de teclado (Delete apaga selecionadas, Esc limpa seleção/edição, Ctrl+A/C/D/V)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -485,6 +637,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         setTapConnectFrom(null);
         setColorPickerOpen(false);
         setAlignMenuOpen(false);
+        setMobileMoreOpen(false);
+        setMobileBoardMenuOpen(false);
+        setMobileMultiSelect(false);
         setTextMenuOpen(false);
         setNotePickerOpen(false);
         if (!inInput) {
@@ -502,120 +657,38 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
         e.preventDefault();
         deleteCanvasNodes(page.id, selectedIds);
-        setSelectedIds([]);
+        clearCanvasSelection();
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedEdgeId) {
         e.preventDefault();
         deleteCanvasEdge(page.id, selectedEdgeId);
         setSelectedEdgeId(null);
       } else if (mod && lower === "a") {
         e.preventDefault();
-        setSelectedIds(board.nodes.map((n) => n.id));
+        handleSelectAllNodes();
       } else if (mod && lower === "c" && selectedIds.length > 0) {
         e.preventDefault();
-        const selSet = new Set(selectedIds);
-        const nodesToCopy = board.nodes.filter((n) => selSet.has(n.id));
-        const edgesToCopy = board.edges.filter(
-          (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
-        );
-        canvasClipboardCache = {
-          nodes: structuredClone(nodesToCopy),
-          edges: structuredClone(edgesToCopy),
-        };
-        showToast(
-          nodesToCopy.length > 1
-            ? `${nodesToCopy.length} cartões copiados`
-            : "Cartão copiado"
-        );
+        handleCopySelected();
       } else if (mod && lower === "d" && selectedIds.length > 0) {
         e.preventDefault();
-        const selSet = new Set(selectedIds);
-        const srcNodes = board.nodes.filter((n) => selSet.has(n.id));
-        const srcEdges = board.edges.filter(
-          (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
-        );
-        const idMap = new Map<string, string>();
-        const newIds: string[] = [];
-        for (const n of srcNodes) {
-          const created = addCanvasNode(page.id, {
-            type: n.type,
-            x: n.x + 28,
-            y: n.y + 28,
-            width: n.width,
-            height: n.height,
-            color: n.color,
-            title: n.title,
-            hasHeader: n.hasHeader,
-            fontSize: n.fontSize,
-            text: n.text,
-            linkedPageId: n.linkedPageId,
-            url: n.url,
-          });
-          idMap.set(n.id, created.id);
-          newIds.push(created.id);
-        }
-        for (const ed of srcEdges) {
-          const nf = idMap.get(ed.fromNodeId);
-          const nt = idMap.get(ed.toNodeId);
-          if (nf && nt) {
-            addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
-          }
-        }
-        setSelectedIds(newIds);
-        showToast(newIds.length > 1 ? `${newIds.length} cartões duplicados` : "Cartão duplicado");
+        handleDuplicateByIds();
       } else if (mod && lower === "v" && canvasClipboardCache?.nodes.length) {
         e.preventDefault();
-        const idMap = new Map<string, string>();
-        const newIds: string[] = [];
-        for (const n of canvasClipboardCache.nodes) {
-          const created = addCanvasNode(page.id, {
-            type: n.type,
-            x: n.x + 32,
-            y: n.y + 32,
-            width: n.width,
-            height: n.height,
-            color: n.color,
-            title: n.title,
-            hasHeader: n.hasHeader,
-            fontSize: n.fontSize,
-            text: n.text,
-            linkedPageId: n.linkedPageId,
-            url: n.url,
-          });
-          idMap.set(n.id, created.id);
-          newIds.push(created.id);
-        }
-        for (const ed of canvasClipboardCache.edges) {
-          const nf = idMap.get(ed.fromNodeId);
-          const nt = idMap.get(ed.toNodeId);
-          if (nf && nt) {
-            addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
-          }
-        }
-        // Avança o deslocamento para colagens consecutivas
-        canvasClipboardCache = {
-          nodes: canvasClipboardCache.nodes.map((n) => ({
-            ...n,
-            x: n.x + 32,
-            y: n.y + 32,
-          })),
-          edges: canvasClipboardCache.edges,
-        };
-        setSelectedIds(newIds);
+        handlePasteClipboard();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
-    addCanvasEdge,
-    addCanvasNode,
-    board.edges,
-    board.nodes,
+    clearCanvasSelection,
     deleteCanvasEdge,
     deleteCanvasNodes,
+    handleCopySelected,
+    handleDuplicateByIds,
+    handlePasteClipboard,
+    handleSelectAllNodes,
     page.id,
     selectedEdgeId,
     selectedIds,
-    showToast,
   ]);
 
   // Centraliza e amplia o zoom exatamente sobre um conjunto de notas (função "Ampliar na seleção")
@@ -796,6 +869,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setTapConnectFrom(null);
       setColorPickerOpen(false);
       setAlignMenuOpen(false);
+      setMobileMoreOpen(false);
+      setMobileBoardMenuOpen(false);
       setTextMenuOpen(false);
       setNotePickerOpen(false);
       setSelectedEdgeId(null);
@@ -1102,11 +1177,13 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
 
     setColorPickerOpen(false);
     setAlignMenuOpen(false);
+    setMobileMoreOpen(false);
+    setMobileBoardMenuOpen(false);
     setSelectedEdgeId(null);
 
-    // Atualiza seleção (Shift/Ctrl alterna; clicar em um já selecionado mantém o grupo selecionado)
+    // Atualiza seleção (Shift/Ctrl ou modo "Vários" no celular alterna; clicar em um já selecionado mantém o grupo)
     let activeSelection = selectedIds;
-    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+    if (e.shiftKey || e.ctrlKey || e.metaKey || (e.pointerType === "touch" && mobileMultiSelect)) {
       activeSelection = selectedIds.includes(clickedNode.id)
         ? selectedIds.filter((id) => id !== clickedNode.id)
         : [...selectedIds, clickedNode.id];
@@ -1395,42 +1472,14 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     [displayNodes, selectedIds]
   );
 
-  const handleDuplicateSelected = () => {
-    if (selectedNodes.length === 0) return;
-    const selSet = new Set(selectedIds);
-    const srcEdges = board.edges.filter(
-      (ed) => selSet.has(ed.fromNodeId) && selSet.has(ed.toNodeId)
-    );
-    const idMap = new Map<string, string>();
-    const newIds: string[] = [];
-    for (const n of selectedNodes) {
-      const created = addCanvasNode(page.id, {
-        type: n.type,
-        x: n.x + 28,
-        y: n.y + 28,
-        width: n.width,
-        height: n.height,
-        color: n.color,
-        title: n.title,
-        hasHeader: n.hasHeader,
-        fontSize: n.fontSize,
-        text: n.text,
-        linkedPageId: n.linkedPageId,
-        url: n.url,
-      });
-      idMap.set(n.id, created.id);
-      newIds.push(created.id);
-    }
-    for (const ed of srcEdges) {
-      const nf = idMap.get(ed.fromNodeId);
-      const nt = idMap.get(ed.toNodeId);
-      if (nf && nt) {
-        addCanvasEdge(page.id, nf, nt, ed.color, ed.label, ed.fromSide, ed.toSide);
-      }
-    }
-    setSelectedIds(newIds);
-    showToast(newIds.length > 1 ? `${newIds.length} cartões duplicados` : "Cartão duplicado");
-  };
+  const handleDuplicateSelected = handleDuplicateByIds;
+
+  const nodeHasTextHeader = (node: SamCanvasNode) =>
+    node.type === "TEXT_CARD"
+      ? node.hasHeader !== undefined
+        ? node.hasHeader
+        : Boolean(node.title && node.title.trim())
+      : node.type !== "GROUP_CARD";
 
   const handleChangeZOrder = (direction: "FRONT" | "BACK") => {
     if (selectedNodes.length === 0) return;
@@ -1827,7 +1876,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       {/* Cabeçalho Flutuante Minimalista */}
       <div
         data-canvas-ui
-        className="absolute top-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs max-w-[52vw] sm:max-w-xs"
+        className="absolute top-3 left-3 z-20 flex items-center gap-2 px-3 py-1.5 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs max-w-[40vw] sm:max-w-xs"
       >
         <input
           type="text"
@@ -1857,7 +1906,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             title="Arrastar quadro com 1 dedo"
           >
             <Hand className="w-3 h-3" />
-            <span>Quadro</span>
+            <span className="hidden sm:inline">Quadro</span>
           </button>
           <button
             type="button"
@@ -1871,7 +1920,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             title="Arrastar para selecionar várias notas"
           >
             <MousePointer2 className="w-3 h-3" />
-            <span>Área</span>
+            <span className="hidden sm:inline">Área</span>
           </button>
         </div>
 
@@ -1913,6 +1962,92 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         >
           <LocateFixed className="w-3.5 h-3.5" />
         </button>
+
+        {/* Menu rápido mobile do quadro (Selecionar tudo, Seleção múltipla, Colar) */}
+        <div className="relative md:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setTextMenuOpen(false);
+              setNotePickerOpen(false);
+              setMobileMoreOpen(false);
+              setMobileBoardMenuOpen((v) => !v);
+            }}
+            className={cn(
+              "p-1 rounded hover:bg-sam-subtle",
+              mobileBoardMenuOpen || mobileMultiSelect
+                ? "text-sam-accent bg-sam-accent-soft"
+                : "text-sam-ink-muted"
+            )}
+            title="Mais opções do quadro"
+            aria-label="Mais opções do quadro"
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          {mobileBoardMenuOpen && (
+            <>
+              <div
+                className="fixed inset-0 z-30"
+                onClick={() => setMobileBoardMenuOpen(false)}
+              />
+              <div className="absolute right-0 top-9 z-40 w-52 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMultiSelect((v) => !v);
+                    setMobileBoardMenuOpen(false);
+                  }}
+                  className={cn(
+                    "w-full text-left px-2.5 py-2 rounded-sam-sm flex items-center gap-2 transition-colors",
+                    mobileMultiSelect
+                      ? "bg-sam-accent-soft text-sam-accent font-medium"
+                      : "hover:bg-sam-subtle text-sam-ink-primary"
+                  )}
+                >
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    {mobileMultiSelect
+                      ? "Sair de selecionar vários"
+                      : "Selecionar vários (toque)"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={board.nodes.length === 0}
+                  onClick={handleSelectAllNodes}
+                  className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary disabled:opacity-40"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted" />
+                  <span>Selecionar tudo</span>
+                </button>
+                {clipboardCount > 0 && (
+                  <>
+                    <div className="h-px bg-sam-border my-1" />
+                    <button
+                      type="button"
+                      onClick={handlePasteClipboard}
+                      className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-accent font-medium"
+                    >
+                      <ClipboardPaste className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        Colar {clipboardCount > 1 ? `(${clipboardCount})` : "cópia"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleClearClipboard}
+                      className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-muted"
+                    >
+                      <X className="w-3.5 h-3.5 shrink-0" />
+                      <span>Limpar área de cópia</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </div>
       </div>
 
       {/* Aviso de conexão por toque (mobile) */}
@@ -1930,6 +2065,25 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             className="underline shrink-0 text-[10px] opacity-90"
           >
             Cancelar
+          </button>
+        </div>
+      )}
+
+      {/* Aviso do modo seleção múltipla (mobile) */}
+      {mobileMultiSelect && !tapConnectFrom && (
+        <div
+          data-canvas-ui
+          className="flex md:hidden absolute top-14 left-1/2 -translate-x-1/2 z-30 items-center gap-2 px-3.5 py-1.5 rounded-full bg-sam-accent text-sam-accent-fg text-[11px] font-medium shadow-sam-float max-w-[92vw]"
+        >
+          <span className="truncate">
+            Seleção múltipla ({selectedIds.length}) — toque nos cartões
+          </span>
+          <button
+            type="button"
+            onClick={() => setMobileMultiSelect(false)}
+            className="underline shrink-0 text-[10px] opacity-90"
+          >
+            Concluir
           </button>
         </div>
       )}
@@ -2054,7 +2208,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                             deleteCanvasEdge(page.id, edge.id);
                             setSelectedEdgeId(null);
                           }}
-                          className="text-sam-danger font-bold px-0.5 hover:scale-110"
+                          className="text-sam-danger font-bold px-1.5 py-0.5 md:px-0.5 md:py-0 text-xs md:text-[10px] hover:scale-110"
                           title="Remover seta"
                         >
                           ×
@@ -2288,6 +2442,20 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
               />
 
               <ToolbarIconBtn
+                icon={<ClipboardCopy className="w-4 h-4" />}
+                title="Copiar seleção (Ctrl+C)"
+                onClick={handleCopySelected}
+              />
+
+              {clipboardCount > 0 && (
+                <ToolbarIconBtn
+                  icon={<ClipboardPaste className="w-4 h-4" />}
+                  title={`Colar ${clipboardCount} ${clipboardCount > 1 ? "cartões" : "cartão"} (Ctrl+V)`}
+                  onClick={handlePasteClipboard}
+                />
+              )}
+
+              <ToolbarIconBtn
                 icon={<Copy className="w-4 h-4" />}
                 title="Duplicar seleção (Ctrl+D)"
                 onClick={handleDuplicateSelected}
@@ -2377,12 +2545,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           const isGroup = node.type === "GROUP_CARD";
 
           // TEXT_CARD: decide se mostra a barra de título (hasHeader === true, ou cartões antigos que já tinham título preenchido)
-          const showTextHeader =
-            node.type === "TEXT_CARD"
-              ? node.hasHeader !== undefined
-                ? node.hasHeader
-                : Boolean(node.title && node.title.trim())
-              : node.type !== "GROUP_CARD";
+          const showTextHeader = nodeHasTextHeader(node);
 
           const linkedNote = node.linkedPageId
             ? pages.find((p) => p.id === node.linkedPageId)
@@ -2841,15 +3004,175 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             </div>
           )}
 
-          <div className="flex items-center gap-1 px-2 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-sam-ink-secondary">
+          {mobileMoreOpen && (
+            <div className="w-[min(92vw,300px)] rounded-sam-lg bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float p-2 space-y-1 text-xs">
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={handleCopySelected}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <ClipboardCopy className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span>Copiar</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={clipboardCount === 0}
+                  onClick={handlePasteClipboard}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary disabled:opacity-40"
+                >
+                  <ClipboardPaste className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                  <span>
+                    Colar{clipboardCount > 1 ? ` (${clipboardCount})` : ""}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleChangeZOrder("FRONT");
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <ArrowUpToLine className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span>Trazer à frente</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleChangeZOrder("BACK");
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <ArrowDownToLine className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span>Enviar atrás</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCreateGroupFromSelection();
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <Group className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span>Criar grupo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    zoomToNodes(selectedNodes);
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <ScanSearch className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span>Ampliar</span>
+                </button>
+                {selectedNodes.length === 1 &&
+                  selectedNodes[0].type === "TEXT_CARD" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        autoFitTextCard(
+                          selectedNodes[0],
+                          nodeHasTextHeader(selectedNodes[0])
+                        );
+                        setMobileMoreOpen(false);
+                      }}
+                      className="col-span-2 flex items-center gap-2 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+                      <span>Ajustar caixa ao tamanho do texto</span>
+                    </button>
+                  )}
+              </div>
+
+              {selectedHasResizableText && (
+                <div className="flex items-center justify-between px-2.5 py-1.5 rounded-sam-sm bg-sam-surface/70 border border-sam-border/70">
+                  <span className="text-[11px] text-sam-ink-muted">Fonte</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustSelectedFontSize(-2)}
+                      className="px-2 py-1 rounded-sam-sm bg-sam-elevated border border-sam-border text-[11px] font-semibold"
+                    >
+                      A-
+                    </button>
+                    <span className="font-mono text-[11px] w-7 text-center text-sam-ink-primary">
+                      {currentSelectedFontSize}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleAdjustSelectedFontSize(2)}
+                      className="px-2 py-1 rounded-sam-sm bg-sam-elevated border border-sam-border text-[11px] font-semibold"
+                    >
+                      A+
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="h-px bg-sam-border my-1" />
+
+              <div className="grid grid-cols-2 gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMultiSelect((v) => !v);
+                    setMobileMoreOpen(false);
+                  }}
+                  className={cn(
+                    "flex items-center gap-1.5 px-2.5 py-2 rounded-sam-sm text-left",
+                    mobileMultiSelect
+                      ? "bg-sam-accent-soft text-sam-accent font-medium"
+                      : "hover:bg-sam-subtle text-sam-ink-primary"
+                  )}
+                >
+                  <MousePointer2 className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {mobileMultiSelect ? "Sair vários" : "Vários (toque)"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSelectAllNodes();
+                    setMobileMoreOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-primary"
+                >
+                  <CheckSquare className="w-3.5 h-3.5 text-sam-ink-muted shrink-0" />
+                  <span className="truncate">Selec. tudo</span>
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={clearCanvasSelection}
+                className="w-full flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted text-[11px]"
+              >
+                <X className="w-3 h-3" />
+                <span>Desmarcar ({selectedIds.length})</span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-0.5 px-2 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-border shadow-sam-float text-sam-ink-secondary">
             <ToolbarIconBtn
               icon={<Trash2 className="w-4 h-4" />}
               title="Apagar"
               danger
               onClick={() => {
                 deleteCanvasNodes(page.id, selectedIds);
-                setSelectedIds([]);
+                clearCanvasSelection();
               }}
+            />
+            <ToolbarIconBtn
+              icon={<Copy className="w-4 h-4" />}
+              title="Duplicar seleção"
+              onClick={handleDuplicateSelected}
             />
             <ToolbarIconBtn
               icon={<Palette className="w-4 h-4" />}
@@ -2857,18 +3180,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
               active={colorPickerOpen}
               onClick={() => {
                 setAlignMenuOpen(false);
+                setMobileMoreOpen(false);
                 setColorPickerOpen((v) => !v);
               }}
-            />
-            <ToolbarIconBtn
-              icon={<ScanSearch className="w-4 h-4" />}
-              title="Ampliar na seleção"
-              onClick={() => zoomToNodes(selectedNodes)}
-            />
-            <ToolbarIconBtn
-              icon={<Group className="w-4 h-4" />}
-              title="Criar grupo"
-              onClick={handleCreateGroupFromSelection}
             />
             {selectedNodes.length >= 2 && (
               <ToolbarIconBtn
@@ -2877,51 +3191,73 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 active={alignMenuOpen}
                 onClick={() => {
                   setColorPickerOpen(false);
+                  setMobileMoreOpen(false);
                   setAlignMenuOpen((v) => !v);
                 }}
               />
             )}
-            {selectedHasResizableText && (
-              <>
-                <span className="w-px h-4 bg-sam-border mx-0.5" />
-                <button
-                  type="button"
-                  onClick={() => handleAdjustSelectedFontSize(-2)}
-                  className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle text-[11px] font-semibold"
-                  title="Diminuir fonte"
-                >
-                  A-
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleAdjustSelectedFontSize(2)}
-                  className="px-1.5 py-1 rounded-sam-sm hover:bg-sam-subtle text-[11px] font-semibold"
-                  title="Aumentar fonte"
-                >
-                  A+
-                </button>
-              </>
-            )}
             {selectedNodes.length === 1 &&
               (selectedNodes[0].type === "TEXT_CARD" ||
                 selectedNodes[0].type === "GROUP_CARD") && (
-                <>
-                  <span className="w-px h-4 bg-sam-border mx-0.5" />
-                  <ToolbarIconBtn
-                    icon={<Pencil className="w-4 h-4" />}
-                    title="Editar texto"
-                    onClick={() => {
-                      setEditingNodeId(selectedNodes[0].id);
-                      setEditingFocusTarget(
-                        selectedNodes[0].type === "GROUP_CARD" ? "title" : "body"
-                      );
-                    }}
-                  />
-                </>
+                <ToolbarIconBtn
+                  icon={<Pencil className="w-4 h-4" />}
+                  title="Editar texto"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    setEditingNodeId(selectedNodes[0].id);
+                    setEditingFocusTarget(
+                      selectedNodes[0].type === "GROUP_CARD" ? "title" : "body"
+                    );
+                  }}
+                />
               )}
+            <span className="w-px h-4 bg-sam-border mx-0.5" />
+            <ToolbarIconBtn
+              icon={<MoreHorizontal className="w-4 h-4" />}
+              title="Mais ações"
+              active={mobileMoreOpen}
+              onClick={() => {
+                setColorPickerOpen(false);
+                setAlignMenuOpen(false);
+                setMobileMoreOpen((v) => !v);
+              }}
+            />
           </div>
         </div>
       )}
+
+      {/* Botão flutuante mobile de Colar (quando há cartões copiados e nada está selecionado) */}
+      {clipboardCount > 0 &&
+        !selectionBounds &&
+        !editingNodeId &&
+        !marquee &&
+        !draftConn && (
+          <div
+            data-canvas-ui
+            onPointerDown={(e) => e.stopPropagation()}
+            className="flex md:hidden absolute bottom-16 left-1/2 -translate-x-1/2 z-30 items-center gap-1 pl-3 pr-1.5 py-1.5 rounded-full bg-sam-elevated/95 backdrop-blur-md border border-sam-accent/60 shadow-sam-float text-xs"
+          >
+            <button
+              type="button"
+              onClick={handlePasteClipboard}
+              className="flex items-center gap-1.5 text-sam-accent font-medium whitespace-nowrap"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>
+                Colar {clipboardCount > 1 ? `(${clipboardCount})` : "cópia"}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={handleClearClipboard}
+              className="p-1 rounded-full hover:bg-sam-subtle text-sam-ink-muted"
+              title="Limpar cópia"
+              aria-label="Limpar cópia"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
 
       {/* ================================================================
           DOCK INFERIOR DE CRIAÇÃO (Caixa de Texto Padrão vs Com Título, Nota, Imagem, PDF, Site)
