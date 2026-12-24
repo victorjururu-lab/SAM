@@ -502,12 +502,31 @@ function getOrCreateDeviceId(): string {
   return fallbackDeviceId;
 }
 
-/** Assinatura leve do conteúdo real dos cofres (ignora revisão, timestamps de sync e vetores locais) */
+/** Serialização determinística (chaves ordenadas recursivamente) para evitar falsos conflitos após round-trip no Firestore */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value) ?? "null";
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableStringify(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableStringify(obj[k])}`).join(",")}}`;
+}
+
+function sortById<T extends { id: string }>(items: T[]): T[] {
+  return [...items].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** Assinatura leve do conteúdo real dos cofres (ignora revisão, timestamps de sync, vetores locais e ordem de chaves) */
 function canonicalContentSignature(storage: SamMultiVaultStorage): string {
   const vaultIds = Object.keys(storage.vaultSnapshots ?? {}).sort();
   const payload = {
     activeVaultId: storage.activeVaultId,
-    vaultsMeta: (storage.vaultsMeta ?? []).map((m) => ({
+    vaultsMeta: sortById(storage.vaultsMeta ?? []).map((m) => ({
       id: m.id,
       name: m.name,
       icon: m.icon,
@@ -516,43 +535,59 @@ function canonicalContentSignature(storage: SamMultiVaultStorage): string {
       const s = storage.vaultSnapshots[vid];
       return {
         id: vid,
-        pages: (s?.pages ?? []).map((p) => [
+        pages: sortById(s?.pages ?? []).map((p) => [
           p.id,
           p.title,
-          p.parentPageId,
+          p.parentPageId ?? null,
           p.sortOrder,
-          p.isInTrash,
-          p.coverValue,
-          p.coverPositionY,
-          p.coverSizeMode,
-          p.iconValue,
-          p.isFavorite,
-          p.showBacklinks,
-          p.fontFamily,
-          p.smallText,
-          p.fullWidth,
-          p.isLocked,
-          p.showTableOfContents,
-          p.isTemplate,
+          Boolean(p.isInTrash),
+          p.coverValue ?? null,
+          p.coverPositionY ?? 50,
+          p.coverSizeMode ?? "COVER",
+          p.iconValue ?? "",
+          Boolean(p.isFavorite),
+          p.showBacklinks !== false,
+          p.fontFamily ?? "DEFAULT",
+          Boolean(p.smallText),
+          Boolean(p.fullWidth),
+          Boolean(p.isLocked),
+          Boolean(p.showTableOfContents),
+          Boolean(p.isTemplate),
           p.tags ?? [],
           p.aliases ?? [],
         ]),
-        blocks: (s?.blocks ?? []).map((b) => [
+        blocks: sortById(s?.blocks ?? []).map((b) => [
           b.id,
           b.pageId,
-          b.parentBlockId,
+          b.parentBlockId ?? null,
           b.sortOrder,
           b.type,
           b.html,
           b.props ?? {},
         ]),
-        syncedContainers: s?.syncedContainers ?? [],
+        syncedContainers: sortById(s?.syncedContainers ?? []),
         canvases: Object.entries(s?.canvases ?? {})
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-          .map(([cid, c]) => [cid, c.nodes?.length ?? 0, c.edges?.length ?? 0, c.nodes ?? [], c.edges ?? []]),
-        databases: (s?.databases ?? []).map((d) => [d.id, d.name, d.description ?? "", d.hostPageId]),
-        properties: (s?.properties ?? []).map((p) => [p.id, p.databaseId, p.name, p.type]),
-        views: (s?.views ?? []).map((v) => [
+          .map(([cid, c]) => [
+            cid,
+            c.nodes?.length ?? 0,
+            c.edges?.length ?? 0,
+            sortById(c.nodes ?? []),
+            sortById(c.edges ?? []),
+          ]),
+        databases: sortById(s?.databases ?? []).map((d) => [
+          d.id,
+          d.name,
+          d.description ?? "",
+          d.hostPageId,
+        ]),
+        properties: sortById(s?.properties ?? []).map((p) => [
+          p.id,
+          p.databaseId,
+          p.name,
+          p.type,
+        ]),
+        views: sortById(s?.views ?? []).map((v) => [
           v.id,
           v.databaseId,
           v.name,
@@ -562,12 +597,21 @@ function canonicalContentSignature(storage: SamMultiVaultStorage): string {
           v.layoutOptions ?? {},
         ]),
         cellValues: s?.cellValues ?? {},
-        comments: (s?.comments ?? []).map((c) => [c.id, c.isResolved, c.messages?.length ?? 0]),
-        reminders: (s?.reminders ?? []).map((r) => [r.id, r.label, r.remindAt, r.triggered]),
+        comments: sortById(s?.comments ?? []).map((c) => [
+          c.id,
+          Boolean(c.isResolved),
+          c.messages?.length ?? 0,
+        ]),
+        reminders: sortById(s?.reminders ?? []).map((r) => [
+          r.id,
+          r.label,
+          r.remindAt,
+          Boolean(r.triggered),
+        ]),
       };
     }),
   };
-  return simpleHash(JSON.stringify(payload));
+  return simpleHash(stableStringify(payload));
 }
 const initialMulti = createInitialMultiVaultStorage();
 const initialSnap =

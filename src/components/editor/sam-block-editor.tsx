@@ -8,7 +8,6 @@ import {
   MeasuringStrategy,
   MouseSensor,
   TouchSensor,
-  useDndContext,
   useDraggable,
   useDroppable,
   useSensor,
@@ -581,6 +580,7 @@ export function SamBlockEditor({
           blk.type === "NUMBERED_LIST_ITEM" ? getNumberedIndex(blk) : 1
         }
         readOnly={page.isLocked}
+        isAnyBlockDragging={Boolean(activeDragBlockId)}
         isHighlighted={highlightedBlockId === blk.id}
         isSelected={selectedBlockIds.includes(blk.id)}
         onToggleSelect={() => toggleBlockSelection(blk.id)}
@@ -1310,6 +1310,7 @@ interface SingleBlockRowProps {
   childrenCount?: number;
   numberedIndex: number;
   readOnly: boolean;
+  isAnyBlockDragging: boolean;
   isHighlighted: boolean;
   isSelected: boolean;
   onToggleSelect: () => void;
@@ -1335,6 +1336,7 @@ function SingleBlockRow({
   childrenCount = 0,
   numberedIndex,
   readOnly,
+  isAnyBlockDragging,
   isHighlighted,
   isSelected,
   onToggleSelect,
@@ -1354,6 +1356,7 @@ function SingleBlockRow({
     useWorkspaceStore();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuUpward, setMenuUpward] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
   const lastUndoRevRef = useRef(undoRevision);
 
@@ -1367,8 +1370,6 @@ function SingleBlockRow({
   const afterDrop = useDroppable({ id: `${block.id}::after` });
   const leftDrop = useDroppable({ id: `${block.id}::left` });
   const rightDrop = useDroppable({ id: `${block.id}::right` });
-  const { active: dndActive } = useDndContext();
-  const isAnyBlockDragging = Boolean(dndActive);
 
   useEffect(() => {
     const el = editableRef.current;
@@ -1410,12 +1411,14 @@ function SingleBlockRow({
 
   const handleInput = (e: React.FormEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
+    const isComposing = (e.nativeEvent as InputEvent)?.isComposing;
     // Remove <br> órfão deixado por Android/Safari quando o bloco é esvaziado para manter o placeholder visível
     if (
-      el.innerHTML === "<br>" ||
-      (el.innerText.replace(/\n/g, "").trim() === "" &&
-        el.querySelectorAll("img,a,br").length <= 1 &&
-        el.querySelectorAll("img,a").length === 0)
+      !isComposing &&
+      (el.innerHTML === "<br>" ||
+        (el.innerText.replace(/\n/g, "") === "" &&
+          el.querySelectorAll("img,a,br").length <= 1 &&
+          el.querySelectorAll("img,a").length === 0))
     ) {
       el.innerHTML = "";
     }
@@ -2033,7 +2036,7 @@ function SingleBlockRow({
                 "p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary transition-opacity",
                 menuOpen
                   ? "opacity-100"
-                  : "opacity-100 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100"
+                  : "opacity-100 md:opacity-0 md:group-hover/block:opacity-100 md:focus-within:opacity-100"
               )}
               title="Novo bloco abaixo"
             >
@@ -2046,14 +2049,21 @@ function SingleBlockRow({
               {...attributes}
               {...listeners}
               onClick={(e) => {
-                if (e.shiftKey) onToggleSelect();
-                else setMenuOpen((v) => !v);
+                if (e.shiftKey) {
+                  onToggleSelect();
+                  return;
+                }
+                if (!menuOpen) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setMenuUpward(rect.bottom > window.innerHeight - 320);
+                }
+                setMenuOpen((v) => !v);
               }}
               className={cn(
                 "p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary cursor-grab active:cursor-grabbing touch-none transition-opacity",
                 menuOpen
                   ? "opacity-100"
-                  : "opacity-100 sm:opacity-0 sm:group-hover/block:opacity-100 sm:focus-within:opacity-100"
+                  : "opacity-100 md:opacity-0 md:group-hover/block:opacity-100 md:focus-within:opacity-100"
               )}
               title="Arraste para reordenar · Clique para opções"
             >
@@ -2066,7 +2076,12 @@ function SingleBlockRow({
                   className="fixed inset-0 z-40"
                   onClick={() => setMenuOpen(false)}
                 />
-                <div className="absolute left-0 top-7 z-50 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs animate-sam-spring-in opacity-100">
+                <div
+                  className={cn(
+                    "absolute left-0 z-50 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs animate-sam-spring-in opacity-100",
+                    menuUpward ? "bottom-8" : "top-7"
+                  )}
+                >
                   <button
                     type="button"
                     onClick={() => {

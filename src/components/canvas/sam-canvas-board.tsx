@@ -920,6 +920,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     startClientY: number,
     minThreshold = 2.5
   ) => {
+    activeDragCleanupRef.current?.();
     const idsToMove = new Set<string>(activeSelection);
     for (const id of activeSelection) {
       const n = board.nodes.find((x) => x.id === id);
@@ -1020,7 +1021,6 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setSnapGuides({ x: guideX, y: guideY });
     };
 
-    activeDragCleanupRef.current?.();
     const onUp = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
@@ -1146,6 +1146,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   ) => {
     e.stopPropagation();
     e.preventDefault();
+    activeDragCleanupRef.current?.();
     const startPoint = getAnchorPoint(fromNode, fromSide);
 
     let latest: DraftConnection = {
@@ -1182,7 +1183,6 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setDraftConn(latest);
     };
 
-    activeDragCleanupRef.current?.();
     const onUp = () => {
       const dragDist = Math.hypot(
         latest.currentPoint.x - latest.startPoint.x,

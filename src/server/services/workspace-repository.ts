@@ -239,12 +239,8 @@ async function saveToFirestore(
       const lockUntil = Number(metaData.writeLockUntil ?? 0);
       const activeLock =
         Boolean(metaData.writeLockOwner) && Date.now() < lockUntil;
-      const sameDeviceLock =
-        activeLock &&
-        Boolean(options?.deviceId) &&
-        metaData.writeLockDeviceId === options?.deviceId;
 
-      if (activeLock && !options?.force && !sameDeviceLock) {
+      if (activeLock && !options?.force) {
         return {
           acquired: false as const,
           reason: "lock" as const,
@@ -370,7 +366,7 @@ async function saveToFirestore(
       }
     }
 
-    await db.runTransaction(async (tx) => {
+    const lockConflict = await db.runTransaction(async (tx) => {
       const snap = await tx.get(metaRef);
       const data = snap.exists
         ? (snap.data() as {
@@ -380,12 +376,10 @@ async function saveToFirestore(
           })
         : {};
       if (data.writeLockOwner && data.writeLockOwner !== lockOwner) {
-        throw new SamSyncConflictError(
-          storage,
-          Number(data.revision ?? nextRevision),
-          data.lastDeviceId ?? null,
-          "lock"
-        );
+        return {
+          revision: Number(data.revision ?? nextRevision),
+          lastDeviceId: data.lastDeviceId ?? null,
+        };
       }
       tx.set(metaRef, {
         schemaVersion: 2,
@@ -399,7 +393,17 @@ async function saveToFirestore(
         writeLockDeviceId: null,
         writeLockUntil: 0,
       });
+      return null;
     });
+    if (lockConflict) {
+      const freshServerStorage = await loadFromFirestore(uid);
+      throw new SamSyncConflictError(
+        freshServerStorage,
+        lockConflict.revision,
+        lockConflict.lastDeviceId,
+        "lock"
+      );
+    }
 
     return { revision: nextRevision, savedAt: now };
   } catch (err) {

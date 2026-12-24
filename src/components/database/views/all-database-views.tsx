@@ -667,15 +667,11 @@ function KanbanDraggableCard({
   groupPropId: string;
   onOpen: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, transform, isDragging } =
+  const { attributes, listeners, setNodeRef, isDragging } =
     useDraggable({ id: page.id });
   const resolvedCover = useResolvedMediaUrl(
     page.coverType === "IMAGE" ? page.coverValue : null
   );
-
-  const style = transform
-    ? { transform: `translate3d(${transform.x}px, ${transform.y}px, 0)` }
-    : undefined;
 
   const badgeProps = properties
     .filter(
@@ -692,16 +688,21 @@ function KanbanDraggableCard({
   return (
     <div
       ref={setNodeRef}
-      style={style}
+      {...attributes}
       onMouseDown={
         listeners?.onMouseDown as
           | React.MouseEventHandler<HTMLDivElement>
           | undefined
       }
+      onKeyDown={
+        listeners?.onKeyDown as
+          | React.KeyboardEventHandler<HTMLDivElement>
+          | undefined
+      }
       onClick={onOpen}
       className={cn(
         "rounded-sam-md bg-sam-elevated border border-sam-border hover:border-sam-accent/60 shadow-2xs overflow-hidden md:cursor-grab md:active:cursor-grabbing transition-all",
-        isDragging && "opacity-40 scale-[1.01] z-30"
+        isDragging && "opacity-35 ring-1 ring-dashed ring-sam-accent/60"
       )}
     >
       {page.coverType !== "NONE" && page.coverValue && (
@@ -733,12 +734,12 @@ function KanbanDraggableCard({
           </div>
           <button
             type="button"
-            {...attributes}
             onTouchStart={
               listeners?.onTouchStart as
                 | React.TouchEventHandler<HTMLButtonElement>
                 | undefined
             }
+            onMouseDown={(e) => e.stopPropagation()}
             onClick={(e) => e.stopPropagation()}
             style={{ WebkitTouchCallout: "none" }}
             className="md:hidden p-1 -mr-1 -mt-0.5 rounded text-sam-ink-muted active:text-sam-accent touch-none select-none shrink-0"
@@ -750,6 +751,7 @@ function KanbanDraggableCard({
 
         <div
           className="flex flex-wrap items-center gap-1.5"
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => e.stopPropagation()}
         >
           {badgeProps.map((bp) => (
