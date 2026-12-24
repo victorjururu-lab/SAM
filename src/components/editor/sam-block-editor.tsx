@@ -1535,10 +1535,104 @@ function SingleBlockRow({
       }
     }
 
-    // 2. Enter e Shift+Enter: sempre criam nova linha/parágrafo dentro do MESMO bloco.
-    //    Para criar um novo bloco de texto, use o botão "+" ao lado das opções do bloco.
-    if (e.key === "Enter" && !slashPopup && !mentionPopup) {
+    // 2. Listas (marcadores, numerada, checklist): Enter cria o próximo item da lista;
+    //    Shift+Enter cria nova linha dentro do mesmo item; Enter em item vazio sai da lista.
+    //    Outros blocos: Enter e Shift+Enter criam nova linha/parágrafo dentro do MESMO bloco.
+    const isListBlock =
+      block.type === "BULLETED_LIST_ITEM" ||
+      block.type === "NUMBERED_LIST_ITEM" ||
+      block.type === "TASK_ITEM";
+    const isImeComposing = Boolean(
+      (e.nativeEvent as KeyboardEvent)?.isComposing
+    );
+
+    if (e.key === "Enter" && !slashPopup && !mentionPopup && !isImeComposing) {
       e.preventDefault();
+
+      if (isListBlock && !e.shiftKey) {
+        const isEmptyItem =
+          currentText.replace(/\n/g, "") === "" &&
+          el.querySelectorAll("img,a").length === 0;
+
+        if (isEmptyItem) {
+          el.innerHTML = "";
+          updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
+          requestAnimationFrame(() => placeCaretAtStart(el));
+          return;
+        }
+
+        const sel = window.getSelection();
+        let beforeHtml = sanitizeInlineHtml(
+          el.innerHTML.replace(/(?:<br\s*\/?>)+$/i, "")
+        );
+        let beforePlain = currentText.replace(/\n+$/, "");
+        let afterHtml = "";
+
+        if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+          const range = sel.getRangeAt(0);
+          range.deleteContents();
+
+          const beforeRange = document.createRange();
+          beforeRange.setStart(el, 0);
+          beforeRange.setEnd(range.startContainer, range.startOffset);
+
+          const afterRange = document.createRange();
+          afterRange.setStart(range.endContainer, range.endOffset);
+          afterRange.setEnd(el, el.childNodes.length);
+
+          const beforeDiv = document.createElement("div");
+          beforeDiv.appendChild(beforeRange.cloneContents());
+          const rawBefore = beforeDiv.innerHTML;
+          beforeHtml = sanitizeInlineHtml(
+            rawBefore.replace(/(?:<br\s*\/?>)+$/i, "")
+          );
+          const beforePlainDiv = document.createElement("div");
+          beforePlainDiv.innerHTML = beforeHtml;
+          beforePlainDiv
+            .querySelectorAll("br")
+            .forEach((br) => br.replaceWith("\n"));
+          beforePlain = beforePlainDiv.textContent ?? "";
+
+          const afterDiv = document.createElement("div");
+          afterDiv.appendChild(afterRange.cloneContents());
+          // Se o cursor estava imediatamente antes de um <br> (Shift+Enter), evita linha vazia no topo do novo item
+          const cleanedAfterRaw = afterDiv.innerHTML
+            .replace(/^<br\s*\/?>/i, "")
+            .replace(/(?:<br\s*\/?>)+$/i, "");
+          afterHtml = sanitizeInlineHtml(cleanedAfterRaw);
+        }
+
+        el.innerHTML = beforeHtml;
+        updateBlock(block.id, {
+          html: beforeHtml,
+          plainText: beforePlain,
+        });
+
+        const nextProps = block.type === "TASK_ITEM" ? { checked: false } : {};
+        const created = addBlock(
+          block.pageId,
+          block.id,
+          block.type,
+          nextProps,
+          block.parentBlockId,
+          afterHtml
+        );
+
+        requestAnimationFrame(() => {
+          const scopeRoot = el.closest("[data-sam-editor-root]") ?? document;
+          const nextEl = scopeRoot.querySelector<HTMLElement>(
+            `[data-sam-editable="${created.id}"]`
+          );
+          if (nextEl) {
+            if (nextEl.innerHTML !== afterHtml) {
+              nextEl.innerHTML = afterHtml;
+            }
+            placeCaretAtStart(nextEl);
+          }
+        });
+        return;
+      }
+
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
         const range = sel.getRangeAt(0);
@@ -1774,6 +1868,14 @@ function SingleBlockRow({
                     ? "pl-3.5 border-l-3 border-sam-accent italic text-sam-ink-secondary py-0.5"
                     : "sam-note-body text-sam-ink-primary";
 
+    const placeholderText =
+      block.type === "TASK_ITEM"
+        ? "Tarefa... (Enter = próximo item · Shift+Enter = nova linha)"
+        : block.type === "BULLETED_LIST_ITEM" ||
+            block.type === "NUMBERED_LIST_ITEM"
+          ? "Item da lista... (Enter = próximo item · Shift+Enter = nova linha)"
+          : "Escreva aqui... (Enter = nova linha · + = novo bloco · / = inserir)";
+
     const editableNode = (
       <div
         ref={editableRef}
@@ -1785,7 +1887,7 @@ function SingleBlockRow({
         onMouseDown={handleLinkMouseDown}
         onAuxClick={(e) => e.preventDefault()}
         onClick={handleEditorClick}
-        data-placeholder="Escreva aqui... (Enter = nova linha · + = novo bloco · / = inserir)"
+        data-placeholder={placeholderText}
         className={cn(
           "flex-1 min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
           typographyClass
