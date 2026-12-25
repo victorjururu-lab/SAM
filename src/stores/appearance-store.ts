@@ -13,6 +13,7 @@ import {
   type SamAppearanceConfig,
   type SamAppearanceLayout,
   type SamAppearanceTypography,
+  type SamSpellcheckConfig,
 } from "@/types/appearance";
 
 const STORAGE_KEY = "sam_appearance_v1";
@@ -28,6 +29,13 @@ function mergeAppearance(
     background: { ...DEFAULT_APPEARANCE.background, ...(raw.background ?? {}) },
     layout: { ...DEFAULT_APPEARANCE.layout, ...(raw.layout ?? {}) },
     typography: { ...DEFAULT_APPEARANCE.typography, ...(raw.typography ?? {}) },
+    spellcheck: {
+      ...DEFAULT_APPEARANCE.spellcheck,
+      ...(raw.spellcheck ?? {}),
+      ignoredWords: Array.isArray(raw.spellcheck?.ignoredWords)
+        ? raw.spellcheck.ignoredWords.filter((w): w is string => typeof w === "string")
+        : [],
+    },
   };
 }
 
@@ -155,6 +163,7 @@ interface AppearanceStore {
   updateBackground: (patch: Partial<SamAppearanceBackground>) => void;
   updateLayout: (patch: Partial<SamAppearanceLayout>) => void;
   updateTypography: (patch: Partial<SamAppearanceTypography>) => void;
+  updateSpellcheck: (patch: Partial<SamSpellcheckConfig>) => void;
   toggleZenMode: () => void;
   resetAppearance: () => void;
   exportAppearanceJson: () => string;
@@ -259,6 +268,16 @@ export const useAppearanceStore = create<AppearanceStore>((set, get) => ({
       typography: { ...cur.typography, ...patch },
     };
     applyAppearanceToDocument(next);
+    saveToStorage(next);
+    set({ config: next });
+  },
+
+  updateSpellcheck: (patch) => {
+    const cur = get().config;
+    const next: SamAppearanceConfig = {
+      ...cur,
+      spellcheck: { ...DEFAULT_APPEARANCE.spellcheck, ...cur.spellcheck, ...patch },
+    };
     saveToStorage(next);
     set({ config: next });
   },

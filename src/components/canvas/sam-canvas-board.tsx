@@ -40,6 +40,9 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { useAppearanceStore } from "@/stores/appearance-store";
+import { DEFAULT_APPEARANCE } from "@/types/appearance";
+import { applyAutocorrectInTextareaValue } from "@/lib/editor/pt-br-autocorrect";
 import { samPrompt } from "@/stores/dialog-store";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
@@ -351,6 +354,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   >({});
   const [snapGuides, setSnapGuides] = useState<{ x?: number; y?: number }>({});
   const [isFileDragOver, setIsFileDragOver] = useState(false);
+  const spellcheckConfig = useAppearanceStore(
+    (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
+  );
 
   const displayNodes = useMemo(
     () =>
@@ -2723,11 +2729,30 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                         autoFocus={editingFocusTarget === "title"}
                         value={node.title ?? ""}
                         onPointerDown={(e) => e.stopPropagation()}
-                        onChange={(e) =>
+                        lang="pt-BR"
+                        spellCheck={spellcheckConfig.nativeSpellCheck}
+                        autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
+                        onChange={(e) => {
+                          const el = e.currentTarget;
+                          const nativeEvt = e.nativeEvent as InputEvent;
+                          if (nativeEvt?.isComposing) {
+                            updateCanvasNode(page.id, node.id, { title: el.value });
+                            return;
+                          }
+                          const corrected = applyAutocorrectInTextareaValue(
+                            el.value,
+                            el.selectionStart,
+                            spellcheckConfig
+                          );
                           updateCanvasNode(page.id, node.id, {
-                            title: e.target.value,
-                          })
-                        }
+                            title: corrected.value,
+                          });
+                          if (corrected.changed) {
+                            requestAnimationFrame(() => {
+                              el.setSelectionRange(corrected.caret, corrected.caret);
+                            });
+                          }
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === "Enter") {
                             e.preventDefault();
@@ -2799,12 +2824,31 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                       data-canvas-body={node.id}
                       autoFocus={editingFocusTarget === "body"}
                       value={node.text ?? ""}
+                      lang="pt-BR"
+                      spellCheck={spellcheckConfig.nativeSpellCheck}
+                      autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
                       onPointerDown={(e) => e.stopPropagation()}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        const el = e.currentTarget;
+                        const nativeEvt = e.nativeEvent as InputEvent;
+                        if (nativeEvt?.isComposing) {
+                          updateCanvasNode(page.id, node.id, { text: el.value });
+                          return;
+                        }
+                        const corrected = applyAutocorrectInTextareaValue(
+                          el.value,
+                          el.selectionStart,
+                          spellcheckConfig
+                        );
                         updateCanvasNode(page.id, node.id, {
-                          text: e.target.value,
-                        })
-                      }
+                          text: corrected.value,
+                        });
+                        if (corrected.changed) {
+                          requestAnimationFrame(() => {
+                            el.setSelectionRange(corrected.caret, corrected.caret);
+                          });
+                        }
+                      }}
                       style={{ fontSize: `${node.fontSize ?? 13}px` }}
                       placeholder="Escreva aqui..."
                       className="w-full h-full bg-transparent text-sam-ink-primary placeholder:text-sam-ink-faint resize-none focus:outline-none leading-relaxed"

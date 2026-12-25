@@ -90,6 +90,19 @@ export interface SamAppearanceTypography {
   elevation: SamElevationMode;
 }
 
+export type SamAutoCorrectMode = "DESKTOP_ONLY" | "ALWAYS" | "OFF";
+
+export interface SamSpellcheckConfig {
+  /** Ativa o sublinhado ortográfico nativo do navegador (spellCheck=true) */
+  nativeSpellCheck: boolean;
+  /** Controla a autocorreção automática ao digitar (padrão: só no PC) */
+  autoCorrectMode: SamAutoCorrectMode;
+  /** Primeira letra maiúscula automática após ponto final, ! ou ? */
+  autoCapitalize: boolean;
+  /** Palavras que o autocorretor nunca deve alterar (ex.: nomes próprios / RPG) */
+  ignoredWords: string[];
+}
+
 export interface SamAppearanceConfig {
   presetId: string;
   isDark: boolean;
@@ -97,6 +110,7 @@ export interface SamAppearanceConfig {
   background: SamAppearanceBackground;
   layout: SamAppearanceLayout;
   typography: SamAppearanceTypography;
+  spellcheck: SamSpellcheckConfig;
 }
 
 export interface SamThemePreset {
@@ -359,6 +373,12 @@ export const DEFAULT_APPEARANCE: SamAppearanceConfig = {
     chatBubbleStyle: "CLASSIC",
     density: "BALANCED",
     elevation: "SUBTLE",
+  },
+  spellcheck: {
+    nativeSpellCheck: true,
+    autoCorrectMode: "DESKTOP_ONLY",
+    autoCapitalize: true,
+    ignoredWords: [],
   },
 };
 

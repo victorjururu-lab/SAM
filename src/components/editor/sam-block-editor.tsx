@@ -41,6 +41,11 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
+import {
+  applyAutocorrectInEditable,
+  applyAutocorrectInTextareaValue,
+} from "@/lib/editor/pt-br-autocorrect";
+import { DEFAULT_APPEARANCE } from "@/types/appearance";
 import type { BlockType, SamBlock, SamPage } from "@/types/workspace";
 import type { SamColorToken } from "@/types/blocks";
 import {
@@ -251,6 +256,9 @@ export function SamBlockEditor({
   );
   const [rawMdDraft, setRawMdDraft] = useState("");
   const appearanceLayout = useAppearanceStore((s) => s.config.layout);
+  const spellcheckConfig = useAppearanceStore(
+    (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
+  );
   const [showQuickToolbar, setShowQuickToolbar] = useState(false);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const [openCoverPickerNow, setOpenCoverPickerNow] = useState(false);
@@ -1114,9 +1122,32 @@ export function SamBlockEditor({
             <textarea
               readOnly={page.isLocked}
               value={rawMdDraft}
-              onChange={(e) => setRawMdDraft(e.target.value)}
+              lang="pt-BR"
+              spellCheck={spellcheckConfig.nativeSpellCheck}
+              autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
+              onChange={(e) => {
+                const el = e.currentTarget;
+                const nativeEvt = e.nativeEvent as InputEvent;
+                if (nativeEvt?.isComposing) {
+                  setRawMdDraft(el.value);
+                  return;
+                }
+                const corrected = applyAutocorrectInTextareaValue(
+                  el.value,
+                  el.selectionStart,
+                  spellcheckConfig,
+                  { skipMarkdownCode: true }
+                );
+                if (corrected.changed) {
+                  setRawMdDraft(corrected.value);
+                  requestAnimationFrame(() => {
+                    el.setSelectionRange(corrected.caret, corrected.caret);
+                  });
+                } else {
+                  setRawMdDraft(el.value);
+                }
+              }}
               rows={Math.max(16, rawMdDraft.split("\n").length + 3)}
-              spellCheck={false}
               placeholder="Escreva em Markdown puro (# Títulos, - Listas, - [ ] Tarefas, [[Outra Nota]])..."
               className="w-full bg-transparent font-mono text-sm text-sam-ink-primary leading-relaxed focus:outline-none resize-y"
             />
@@ -1354,6 +1385,9 @@ function SingleBlockRow({
 }: SingleBlockRowProps) {
   const { addBlock, updateBlock, deleteBlocks, duplicateBlock, undoRevision } =
     useWorkspaceStore();
+  const spellcheckConfig = useAppearanceStore(
+    (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
+  );
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuUpward, setMenuUpward] = useState(false);
@@ -1421,6 +1455,9 @@ function SingleBlockRow({
           el.querySelectorAll("img,a").length === 0))
     ) {
       el.innerHTML = "";
+    }
+    if (!isComposing && block.type !== "CODE_BLOCK") {
+      applyAutocorrectInEditable(el, spellcheckConfig);
     }
     const text = el.innerText;
 
@@ -1882,6 +1919,9 @@ function SingleBlockRow({
         data-sam-editable={block.id}
         contentEditable={!readOnly}
         suppressContentEditableWarning
+        lang="pt-BR"
+        spellCheck={spellcheckConfig.nativeSpellCheck}
+        autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
         onInput={handleInput}
         onKeyDown={handleKeyDown}
         onMouseDown={handleLinkMouseDown}

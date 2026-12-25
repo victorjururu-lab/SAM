@@ -16,8 +16,10 @@ import {
 } from "lucide-react";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import {
+  DEFAULT_APPEARANCE,
   SAM_THEME_PRESETS,
   type SamAppearanceColors,
+  type SamAutoCorrectMode,
   type SamBackgroundType,
   type SamBarPosition,
   type SamChatBubbleStyle,
@@ -46,6 +48,7 @@ export function SamCustomizerDrawer() {
     updateBackground,
     updateLayout,
     updateTypography,
+    updateSpellcheck,
     resetAppearance,
     exportAppearanceJson,
     importAppearanceJson,
@@ -53,8 +56,22 @@ export function SamCustomizerDrawer() {
 
   const [tab, setTab] = useState<TabId>("THEMES");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [ignoredWordDraft, setIgnoredWordDraft] = useState("");
   const bgFileInputRef = useRef<HTMLInputElement>(null);
   const importFileRef = useRef<HTMLInputElement>(null);
+  const spellcheck = config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck;
+
+  const handleAddIgnoredWord = () => {
+    const clean = ignoredWordDraft.trim().toLowerCase();
+    if (!clean) return;
+    const current = spellcheck.ignoredWords ?? [];
+    if (current.some((w) => w.toLowerCase() === clean)) {
+      setIgnoredWordDraft("");
+      return;
+    }
+    updateSpellcheck({ ignoredWords: [...current, clean] });
+    setIgnoredWordDraft("");
+  };
 
   useEffect(() => {
     if (!isCustomizerOpen) return;
@@ -798,6 +815,124 @@ export function SamCustomizerDrawer() {
                       { value: "GLASS", label: "Vidro" },
                     ]}
                   />
+                </div>
+              </div>
+
+              <div className="pt-3 border-t border-sam-border space-y-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-sam-ink-muted">
+                  Corretor ortográfico (PC)
+                </div>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-[11px] text-sam-ink-primary font-medium">
+                      Sublinhado ortográfico do navegador (PT-BR)
+                    </div>
+                    <div className="text-[10px] text-sam-ink-muted">
+                      Ativa spellcheck nas notas, modo Markdown e Canvas
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={spellcheck.nativeSpellCheck}
+                    onChange={(e) =>
+                      updateSpellcheck({ nativeSpellCheck: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[hsl(var(--sam-accent))] shrink-0"
+                  />
+                </label>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-sam-ink-secondary">
+                    Autocorreção automática ao digitar
+                  </div>
+                  <PillGrid<SamAutoCorrectMode>
+                    value={spellcheck.autoCorrectMode}
+                    onChange={(autoCorrectMode) =>
+                      updateSpellcheck({ autoCorrectMode })
+                    }
+                    options={[
+                      { value: "DESKTOP_ONLY", label: "Só no PC" },
+                      { value: "ALWAYS", label: "Sempre" },
+                      { value: "OFF", label: "Desligado" },
+                    ]}
+                  />
+                  <p className="text-[10px] text-sam-ink-muted leading-snug">
+                    No modo “Só no PC”, o celular mantém apenas o corretor nativo do teclado.
+                  </p>
+                </div>
+
+                <label className="flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <div className="text-[11px] text-sam-ink-primary font-medium">
+                      Maiúscula automática após ponto final
+                    </div>
+                    <div className="text-[10px] text-sam-ink-muted">
+                      Respeita abreviações comuns (ex., dr., sr., etc.)
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={spellcheck.autoCapitalize}
+                    onChange={(e) =>
+                      updateSpellcheck({ autoCapitalize: e.target.checked })
+                    }
+                    className="w-4 h-4 accent-[hsl(var(--sam-accent))] shrink-0"
+                  />
+                </label>
+
+                <div className="space-y-1.5">
+                  <div className="text-[11px] text-sam-ink-secondary">
+                    Palavras ignoradas (dicionário pessoal)
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={ignoredWordDraft}
+                      onChange={(e) => setIgnoredWordDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddIgnoredWord();
+                        }
+                      }}
+                      placeholder="Ex.: Ortus, Vaeloria, nao..."
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-sam-sm bg-sam-surface border border-sam-border text-[11px] text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddIgnoredWord}
+                      className="px-2.5 py-1.5 rounded-sam-sm bg-sam-accent text-sam-accent-fg text-[11px] font-medium hover:bg-sam-accent-hover shrink-0"
+                    >
+                      Adicionar
+                    </button>
+                  </div>
+                  {spellcheck.ignoredWords.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {spellcheck.ignoredWords.map((word) => (
+                        <span
+                          key={word}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sam-surface border border-sam-border text-[10px] text-sam-ink-secondary"
+                        >
+                          <span>{word}</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateSpellcheck({
+                                ignoredWords: spellcheck.ignoredWords.filter(
+                                  (w) => w !== word
+                                ),
+                              })
+                            }
+                            className="hover:text-sam-danger"
+                            aria-label={`Remover ${word}`}
+                          >
+                            <X className="w-2.5 h-2.5" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </>
