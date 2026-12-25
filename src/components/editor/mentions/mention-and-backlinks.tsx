@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Bell,
@@ -305,19 +305,34 @@ export function AutomaticBacklinksPanel({
   pageId: string;
   onDismiss?: () => void;
 }) {
-  const { pages, blocks, openPageInTab, linkUnlinkedMention } =
-    useWorkspaceStore();
+  const pages = useWorkspaceStore((s) => s.pages);
+  const blocks = useWorkspaceStore((s) => s.blocks);
+  const openPageInTab = useWorkspaceStore((s) => s.openPageInTab);
+  const linkUnlinkedMention = useWorkspaceStore((s) => s.linkUnlinkedMention);
   const [expanded, setExpanded] = useState(true);
 
-  const backlinks = useMemo(
-    () => computeBacklinksForPage(pageId, pages, blocks),
-    [blocks, pageId, pages]
+  // Debounce (650ms) para evitar varrer todos os blocos do cofre a cada tecla digitada
+  const [backlinks, setBacklinks] = useState(() =>
+    computeBacklinksForPage(pageId, pages, blocks)
   );
+  const [unlinkedMentions, setUnlinkedMentions] = useState(() =>
+    computeUnlinkedMentionsForPage(pageId, pages, blocks)
+  );
+  const prevPageIdRef = useRef(pageId);
 
-  const unlinkedMentions = useMemo(
-    () => computeUnlinkedMentionsForPage(pageId, pages, blocks),
-    [blocks, pageId, pages]
-  );
+  useEffect(() => {
+    if (prevPageIdRef.current !== pageId) {
+      prevPageIdRef.current = pageId;
+      setBacklinks(computeBacklinksForPage(pageId, pages, blocks));
+      setUnlinkedMentions(computeUnlinkedMentionsForPage(pageId, pages, blocks));
+      return;
+    }
+    const timer = setTimeout(() => {
+      setBacklinks(computeBacklinksForPage(pageId, pages, blocks));
+      setUnlinkedMentions(computeUnlinkedMentionsForPage(pageId, pages, blocks));
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [blocks, pageId, pages]);
 
   if (backlinks.length === 0 && unlinkedMentions.length === 0) return null;
 

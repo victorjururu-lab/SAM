@@ -1383,8 +1383,11 @@ function SingleBlockRow({
   inlineAiPopup,
   children,
 }: SingleBlockRowProps) {
-  const { addBlock, updateBlock, deleteBlocks, duplicateBlock, undoRevision } =
-    useWorkspaceStore();
+  const addBlock = useWorkspaceStore((s) => s.addBlock);
+  const updateBlock = useWorkspaceStore((s) => s.updateBlock);
+  const deleteBlocks = useWorkspaceStore((s) => s.deleteBlocks);
+  const duplicateBlock = useWorkspaceStore((s) => s.duplicateBlock);
+  const undoRevision = useWorkspaceStore((s) => s.undoRevision);
   const spellcheckConfig = useAppearanceStore(
     (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
   );
@@ -1393,6 +1396,47 @@ function SingleBlockRow({
   const [menuUpward, setMenuUpward] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
   const lastUndoRevRef = useRef(undoRevision);
+  const inputFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingInputDirtyRef = useRef(false);
+
+  const clearPendingInputTimer = () => {
+    if (inputFlushTimerRef.current) {
+      clearTimeout(inputFlushTimerRef.current);
+      inputFlushTimerRef.current = null;
+    }
+    pendingInputDirtyRef.current = false;
+  };
+
+  const flushPendingInput = () => {
+    if (!pendingInputDirtyRef.current) return;
+    if (inputFlushTimerRef.current) {
+      clearTimeout(inputFlushTimerRef.current);
+      inputFlushTimerRef.current = null;
+    }
+    pendingInputDirtyRef.current = false;
+    const el = editableRef.current;
+    if (!el || readOnly) return;
+    updateBlock(block.id, {
+      html: sanitizeInlineHtml(el.innerHTML),
+      plainText: el.innerText,
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (inputFlushTimerRef.current) {
+        clearTimeout(inputFlushTimerRef.current);
+        inputFlushTimerRef.current = null;
+      }
+      if (pendingInputDirtyRef.current && editableRef.current && !readOnly) {
+        pendingInputDirtyRef.current = false;
+        useWorkspaceStore.getState().updateBlock(block.id, {
+          html: sanitizeInlineHtml(editableRef.current.innerHTML),
+          plainText: editableRef.current.innerText,
+        });
+      }
+    };
+  }, [block.id, readOnly]);
 
   const { attributes, listeners, setNodeRef: setDragRef, isDragging } =
     useDraggable({
@@ -1410,6 +1454,9 @@ function SingleBlockRow({
     if (!el) return;
     const isUndoRedoSync = lastUndoRevRef.current !== undoRevision;
     lastUndoRevRef.current = undoRevision;
+    if (isUndoRedoSync) {
+      clearPendingInputTimer();
+    }
     const safeBlockHtml = sanitizeInlineHtml(block.html);
     if (el.innerHTML === safeBlockHtml) return;
     const isFocused = document.activeElement === el;
@@ -1485,6 +1532,7 @@ function SingleBlockRow({
       for (const rule of mdRules) {
         const m = text.match(rule.regex);
         if (m) {
+          clearPendingInputTimer();
           const rest = m[1] ?? "";
           el.textContent = rest;
           const safeRestHtml = sanitizeInlineHtml(el.innerHTML);
@@ -1501,6 +1549,7 @@ function SingleBlockRow({
       }
 
       if (text.trim() === "---") {
+        clearPendingInputTimer();
         updateBlock(block.id, { type: "DIVIDER", html: "", plainText: "" });
         addBlock(block.pageId, block.id, "PARAGRAPH", {}, block.parentBlockId);
         return;
@@ -1514,6 +1563,7 @@ function SingleBlockRow({
         useWorkspaceStore.getState().pages
       );
       if (converted.changed) {
+        clearPendingInputTimer();
         const nextHtml = sanitizeInlineHtml(`${converted.html}&nbsp;`);
         el.innerHTML = nextHtml;
         placeCaretAtEnd(el);
@@ -1523,10 +1573,20 @@ function SingleBlockRow({
       }
     }
 
-    updateBlock(block.id, {
-      html: sanitizeInlineHtml(el.innerHTML),
-      plainText: text,
-    });
+    // Debounce curto (160ms) para digitação fluida sem sanitizar/clonar estado a cada tecla
+    pendingInputDirtyRef.current = true;
+    if (inputFlushTimerRef.current) clearTimeout(inputFlushTimerRef.current);
+    inputFlushTimerRef.current = setTimeout(() => {
+      inputFlushTimerRef.current = null;
+      if (!pendingInputDirtyRef.current) return;
+      pendingInputDirtyRef.current = false;
+      const curEl = editableRef.current;
+      if (!curEl) return;
+      updateBlock(block.id, {
+        html: sanitizeInlineHtml(curEl.innerHTML),
+        plainText: curEl.innerText,
+      });
+    }, 160);
 
     const slashMatch = text.match(/(?:^|\s)\/([a-zA-Z0-9À-ÿ_-]*)$/);
     if (slashMatch) onTriggerSlash(slashMatch[1]);
@@ -1585,6 +1645,7 @@ function SingleBlockRow({
 
     if (e.key === "Enter" && !slashPopup && !mentionPopup && !isImeComposing) {
       e.preventDefault();
+      clearPendingInputTimer();
 
       if (isListBlock && !e.shiftKey) {
         const isEmptyItem =
@@ -1719,7 +1780,12 @@ function SingleBlockRow({
       if (isAtStart) {
         if (block.type !== "PARAGRAPH") {
           e.preventDefault();
-          updateBlock(block.id, { type: "PARAGRAPH" });
+          clearPendingInputTimer();
+          updateBlock(block.id, {
+            type: "PARAGRAPH",
+            html: sanitizeInlineHtml(el.innerHTML),
+            plainText: currentText,
+          });
           return;
         }
 
@@ -1733,6 +1799,7 @@ function SingleBlockRow({
           const prevBlockId = prevEl.getAttribute("data-sam-editable");
           if (prevBlockId) {
             e.preventDefault();
+            clearPendingInputTimer();
             const joinOffset = prevEl.innerText.length;
             const currentHtml = el.innerHTML;
             const mergedHtml = sanitizeInlineHtml(
@@ -1923,6 +1990,7 @@ function SingleBlockRow({
         spellCheck={spellcheckConfig.nativeSpellCheck}
         autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
         onInput={handleInput}
+        onBlur={flushPendingInput}
         onKeyDown={handleKeyDown}
         onMouseDown={handleLinkMouseDown}
         onAuxClick={(e) => e.preventDefault()}

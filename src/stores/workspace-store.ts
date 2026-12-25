@@ -484,6 +484,7 @@ let fallbackDeviceId: string | null = null;
 let accountEpoch = 0;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const ragReindexTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const yjsSyncTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function getOrCreateDeviceId(): string {
   const KEY = "sam_device_id_v1";
@@ -659,21 +660,23 @@ function getVaultHistory(vaultId: string): VaultUndoHistory {
 }
 
 function captureUndoSnapshot(state: SamWorkspaceStore): UndoSnapshot {
-  return structuredClone({
-    pages: state.pages,
-    blocks: state.blocks,
-    syncedContainers: state.syncedContainers,
-    canvases: state.canvases ?? {},
-    databases: state.databases,
-    properties: state.properties,
-    views: state.views,
-    cellValues: state.cellValues,
-    comments: state.comments,
-    reminders: state.reminders,
-    panes: state.panes,
+  // Cópia rasa estrutural (os arrays/objetos do store são tratados como imutáveis):
+  // evita `structuredClone` do cofre inteiro a cada tecla digitada.
+  return {
+    pages: [...state.pages],
+    blocks: [...state.blocks],
+    syncedContainers: [...state.syncedContainers],
+    canvases: { ...(state.canvases ?? {}) },
+    databases: [...state.databases],
+    properties: [...state.properties],
+    views: [...state.views],
+    cellValues: { ...state.cellValues },
+    comments: [...state.comments],
+    reminders: [...state.reminders],
+    panes: [...state.panes],
     focusedPaneId: state.focusedPaneId,
     activePageId: state.activePageId,
-  });
+  };
 }
 
 function countCanvasItems(canvases: Record<string, SamCanvasBoardData>): {
@@ -719,15 +722,25 @@ function getEditCoalesceKey(
 
   if (changedContentKeys.length === 0) return "__NO_CONTENT_CHANGE__";
 
-  // Edição de texto dentro de um mesmo bloco (sem criar/apagar blocos)
-  if (changedContentKeys.length === 1 && changedContentKeys[0] === "blocks" && patch.blocks) {
+  // Edição de texto dentro de um mesmo bloco (sem criar/apagar blocos).
+  // Aceita também alteração conjunta em `pages` quando apenas `updatedAt` da página do bloco foi atualizado.
+  const isBlockOnly =
+    changedContentKeys.length === 1 && changedContentKeys[0] === "blocks";
+  const isBlockPlusPageTimestamp =
+    changedContentKeys.length === 2 &&
+    changedContentKeys.includes("blocks") &&
+    changedContentKeys.includes("pages");
+
+  if ((isBlockOnly || isBlockPlusPageTimestamp) && patch.blocks) {
     if (patch.blocks.length === prev.blocks.length) {
       let diffBlockId: string | null = null;
+      let diffBlockPageId: string | null = null;
       let diffCount = 0;
       for (let i = 0; i < patch.blocks.length; i++) {
         if (patch.blocks[i] !== prev.blocks[i]) {
           diffCount++;
           diffBlockId = patch.blocks[i].id;
+          diffBlockPageId = patch.blocks[i].pageId;
           if (
             patch.blocks[i].type !== prev.blocks[i].type ||
             patch.blocks[i].parentBlockId !== prev.blocks[i].parentBlockId ||
@@ -737,7 +750,30 @@ function getEditCoalesceKey(
           }
         }
       }
-      if (diffCount === 1 && diffBlockId) return `block-text:${diffBlockId}`;
+      if (diffCount !== 1 || !diffBlockId) return null;
+
+      if (isBlockPlusPageTimestamp) {
+        if (!patch.pages || patch.pages.length !== prev.pages.length) return null;
+        for (let i = 0; i < patch.pages.length; i++) {
+          const a = prev.pages[i];
+          const b = patch.pages[i];
+          if (a !== b) {
+            if (
+              b.id !== diffBlockPageId ||
+              a.title !== b.title ||
+              a.isInTrash !== b.isInTrash ||
+              a.parentPageId !== b.parentPageId ||
+              a.isFavorite !== b.isFavorite ||
+              a.sortOrder !== b.sortOrder ||
+              a.tags !== b.tags ||
+              a.aliases !== b.aliases
+            ) {
+              return null;
+            }
+          }
+        }
+      }
+      return `block-text:${diffBlockId}`;
     }
     return null;
   }
@@ -4286,15 +4322,23 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ? stripHtmlToText(patch.html)
           : target.plainText;
 
-    // Auto-detecção de #tags digitadas no texto para organizar a nota automaticamente!
+    // Auto-detecção de #tags digitadas no texto (só aciona atualização se houver tag realmente nova!)
     const tagMatches = updatedPlain.match(/(?:^|\s)#([a-zA-Z0-9À-ÿ_-]{2,24})/g);
+    let addedAnyTag = false;
     if (tagMatches && tagMatches.length > 0) {
+      const targetPage = state.pages.find((p) => p.id === target.pageId);
+      const existingTags = new Set(targetPage?.tags ?? []);
       tagMatches.forEach((rawTag) => {
         const clean = rawTag.trim().slice(1).toLowerCase();
-        get().addPageTag(target.pageId, clean);
+        if (!existingTags.has(clean)) {
+          existingTags.add(clean);
+          addedAnyTag = true;
+          get().addPageTag(target.pageId, clean);
+        }
       });
     }
 
+    const basePages = addedAnyTag ? get().pages : state.pages;
     const nextBlocks = state.blocks.map((b) =>
       b.id === blockId
         ? {
@@ -4309,15 +4353,26 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         : b
     );
 
-    const nextPages = state.pages.map((p) =>
+    const nextPages = basePages.map((p) =>
       p.id === target.pageId ? { ...p, updatedAt: now } : p
     );
 
     set({ blocks: nextBlocks, pages: nextPages });
-    samYjsCollab.syncBlocksToYjs(
+
+    // Debounce da ponte Yjs (450ms) para evitar stringify/transação CRDT a cada tecla
+    const prevYjsTimer = yjsSyncTimers.get(target.pageId);
+    if (prevYjsTimer) clearTimeout(prevYjsTimer);
+    yjsSyncTimers.set(
       target.pageId,
-      nextBlocks.filter((b) => b.pageId === target.pageId)
+      setTimeout(() => {
+        yjsSyncTimers.delete(target.pageId);
+        const latestBlocks = get().blocks.filter(
+          (b) => b.pageId === target.pageId
+        );
+        samYjsCollab.syncBlocksToYjs(target.pageId, latestBlocks);
+      }, 450)
     );
+
     // Debounce da reindexação RAG (500ms) para digitação instantânea sem travar cada tecla
     const prevRagTimer = ragReindexTimers.get(target.pageId);
     if (prevRagTimer) clearTimeout(prevRagTimer);

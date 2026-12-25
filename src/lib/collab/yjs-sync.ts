@@ -10,6 +10,7 @@ import type { SamBlock } from "@/types/workspace";
  */
 class SamYjsCollabManager {
   private docs = new Map<string, Y.Doc>();
+  private docUpdateCounts = new Map<string, number>();
   private lastSyncedSignature = new Map<string, string>();
   private channel: BroadcastChannel | null = null;
   private listeners = new Map<string, Set<(blocks: SamBlock[]) => void>>();
@@ -18,6 +19,7 @@ class SamYjsCollabManager {
     { tabId: string; userName: string; color: string; pageId: string; updatedAt: number }
   >();
   private tabId = `tab_${Math.random().toString(36).slice(2, 9)}`;
+  private static readonly MAX_DOC_UPDATES_BEFORE_COMPACT = 40;
 
   constructor() {
     if (typeof window !== "undefined" && "BroadcastChannel" in window) {
@@ -71,19 +73,53 @@ class SamYjsCollabManager {
     return doc;
   }
 
-  syncBlocksToYjs(pageId: string, blocks: SamBlock[]): Uint8Array {
-    const doc = this.getOrCreateDoc(pageId);
-    const sig = JSON.stringify(blocks);
-    if (this.lastSyncedSignature.get(pageId) === sig) {
-      return Y.encodeStateAsUpdate(doc);
+  private compactDoc(docId: string, blocks: SamBlock[]): Y.Doc {
+    const prev = this.docs.get(docId);
+    if (prev) {
+      try {
+        prev.destroy();
+      } catch {
+        /* ignora */
+      }
+      this.docs.delete(docId);
     }
-    this.lastSyncedSignature.set(pageId, sig);
-    const yBlocks = doc.getArray<SamBlock>("blocks");
-    doc.transact(() => {
-      yBlocks.delete(0, yBlocks.length);
+    this.docUpdateCounts.set(docId, 0);
+    const fresh = this.getOrCreateDoc(docId);
+    const yBlocks = fresh.getArray<SamBlock>("blocks");
+    fresh.transact(() => {
       yBlocks.insert(0, blocks);
     }, "local-editor");
-    return Y.encodeStateAsUpdate(doc);
+    return fresh;
+  }
+
+  syncBlocksToYjs(
+    pageId: string,
+    blocks: SamBlock[],
+    returnEncodedUpdate = false
+  ): Uint8Array | null {
+    const sig = JSON.stringify(blocks);
+    if (this.lastSyncedSignature.get(pageId) === sig) {
+      if (!returnEncodedUpdate) return null;
+      return Y.encodeStateAsUpdate(this.getOrCreateDoc(pageId));
+    }
+    this.lastSyncedSignature.set(pageId, sig);
+
+    // Evita acúmulo infinito de tombstones/histórico no Y.Doc após muitas edições
+    const prevCount = this.docUpdateCounts.get(pageId) ?? 0;
+    let doc: Y.Doc;
+    if (prevCount >= SamYjsCollabManager.MAX_DOC_UPDATES_BEFORE_COMPACT) {
+      doc = this.compactDoc(pageId, blocks);
+    } else {
+      doc = this.getOrCreateDoc(pageId);
+      const yBlocks = doc.getArray<SamBlock>("blocks");
+      doc.transact(() => {
+        yBlocks.delete(0, yBlocks.length);
+        yBlocks.insert(0, blocks);
+      }, "local-editor");
+      this.docUpdateCounts.set(pageId, prevCount + 1);
+    }
+
+    return returnEncodedUpdate ? Y.encodeStateAsUpdate(doc) : null;
   }
 
   clearAllDocs(): void {
@@ -95,6 +131,7 @@ class SamYjsCollabManager {
       }
     }
     this.docs.clear();
+    this.docUpdateCounts.clear();
     this.lastSyncedSignature.clear();
     this.activePeers.clear();
   }
