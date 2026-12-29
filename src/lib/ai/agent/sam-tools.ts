@@ -556,7 +556,7 @@ export function buildSamAgentTools(params: {
       description:
         "Cria um novo Glossário dedicado (separado de notas e Canvas) com termos e definições personalizados.",
       parameters: z.object({
-        title: z.string().describe("Nome do glossário (ex.: Termos de RPG, Direito, Biologia)"),
+        title: z.string().describe("Nome do glossário (ex.: Estudos, Trabalho, Direito, Biologia)"),
         description: z.string().optional().describe("Descrição ou gênero do glossário"),
         entries: z
           .array(

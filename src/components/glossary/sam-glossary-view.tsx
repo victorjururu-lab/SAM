@@ -295,7 +295,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
             type="text"
             value={page.title}
             onChange={(e) => updatePage(page.id, { title: e.target.value })}
-            placeholder="Nome do Glossário (ex.: Termos de Fantasia, Direito, RPG...)"
+            placeholder="Nome do Glossário (ex.: Estudos, Trabalho, Finanças, Idiomas...)"
             className="w-full bg-transparent font-serif text-3xl md:text-4xl font-bold text-sam-ink-primary placeholder:text-sam-ink-faint focus:outline-none"
           />
 
@@ -359,7 +359,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
               </code>{" "}
               ou com categoria opcional:{" "}
               <code className="px-1 py-0.5 rounded bg-sam-canvas border border-sam-border">
-                Ortus [Lugar]: Continente principal da campanha
+                ROI [Finanças]: Retorno sobre o investimento
               </code>
               .
             </p>
@@ -368,7 +368,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
               placeholder={
-                "Ortus [Lugar]: Continente principal da história\nÉter: Energia arcana presente no ar\nConselho Cinza: Ordem secreta de magos"
+                "ROI [Finanças]: Retorno sobre o investimento\nPrazo: Data limite de entrega do projeto\nHome office: Trabalho realizado de casa"
               }
               className="w-full rounded-sam-md bg-sam-canvas border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent resize-y"
             />
@@ -406,14 +406,14 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
               type="text"
               value={newTerm}
               onChange={(e) => setNewTerm(e.target.value)}
-              placeholder="Palavra ou expressão (ex.: Ortus)"
+              placeholder="Palavra ou expressão (ex.: Sigla, termo ou conceito)"
               className="md:col-span-2 rounded-sam-md bg-sam-canvas border border-sam-border px-3 py-2 text-sm text-sam-ink-primary focus:outline-none focus:border-sam-accent"
             />
             <input
               type="text"
               value={newCategory}
               onChange={(e) => setNewCategory(e.target.value)}
-              placeholder="Categoria (ex.: Lugar, Raça...)"
+              placeholder="Categoria (ex.: Conceito, Sigla, Projeto...)"
               className="rounded-sam-md bg-sam-canvas border border-sam-border px-3 py-2 text-sm text-sam-ink-primary focus:outline-none focus:border-sam-accent"
             />
           </div>

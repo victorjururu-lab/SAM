@@ -896,7 +896,7 @@ export function SamCustomizerDrawer() {
                           handleAddIgnoredWord();
                         }
                       }}
-                      placeholder="Ex.: Ortus, Vaeloria, nao..."
+                      placeholder="Ex.: Sobrenome, Sigla, nao..."
                       className="flex-1 min-w-0 px-2.5 py-1.5 rounded-sam-sm bg-sam-surface border border-sam-border text-[11px] text-sam-ink-primary focus:outline-none focus:border-sam-accent"
                     />
                     <button

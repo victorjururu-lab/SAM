@@ -54,7 +54,7 @@ const HELP_TOPICS: Array<{ keywords: string[]; answer: string }> = [
   {
     keywords: ["glossario", "glossários", "dicionario", "definicao de palavras"],
     answer:
-      "Os **Glossários** são listas dedicadas de palavras e significados (separadas das notas e dos quadros Canvas):\n\n- **Criar:** clique no ícone de livro com **A** na barra lateral esquerda.\n- **Usar nas notas e Canvas:** sempre que uma palavra do glossário aparecer em uma nota ou cartão do Canvas, ela fica sublinhada. No **PC**, passe o mouse por cima para ver o significado; no **celular**, toque na palavra para abrir o pop-up.\n- **Com a IA:** você pode me pedir *\"Crie um glossário chamado RPG\"*, *\"Adicione no glossário: Ortus = continente principal\"* ou perguntar *\"O que significa Ortus no glossário?\"*.",
+      "Os **Glossários** são listas dedicadas de palavras e significados (separadas das notas e dos quadros Canvas):\n\n- **Criar:** clique no ícone de livro com **A** na barra lateral esquerda.\n- **Usar nas notas e Canvas:** sempre que uma palavra do glossário aparecer em uma nota ou cartão do Canvas, ela fica sublinhada. No **PC**, passe o mouse por cima para ver o significado; no **celular**, toque na palavra para abrir o pop-up.\n- **Com a IA:** você pode me pedir *\"Crie um glossário chamado Estudos\"*, *\"Adicione no glossário: ROI = retorno sobre o investimento\"* ou perguntar *\"O que significa ROI no glossário?\"*.",
   },
   {
     keywords: ["como usar o sam", "o que o sam faz", "funcoes do sam", "ajuda do sam"],
