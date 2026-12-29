@@ -236,9 +236,6 @@ export function SamCustomizerDrawer() {
                         <div className="font-semibold text-[11px] text-sam-ink-primary truncate">
                           {preset.name}
                         </div>
-                        <div className="text-[10px] text-sam-ink-muted truncate">
-                          {preset.subtitle}
-                        </div>
                       </div>
                     </button>
                   );
