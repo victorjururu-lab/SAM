@@ -11,6 +11,7 @@ import {
   FolderOpen,
   FolderSync,
   HardDrive,
+  Home,
   LayoutGrid,
   LayoutTemplate,
   Loader2,
@@ -72,6 +73,7 @@ export function WorkspaceIconRibbon({
     openTodayDailyNote,
     openGlobalGraphInTab,
     openTasksInboxInTab,
+    openHomeInTab,
     setTemplatesModalOpen,
     createCanvasPage,
     createDatabase,
@@ -225,6 +227,12 @@ export function WorkspaceIconRibbon({
             icon={<Search className="w-4 h-4" />}
             label="Busca Rápida (Ctrl+K)"
             onClick={() => setSearchOpen(true)}
+          />
+
+          <RibbonBtn
+            icon={<Home className="w-4 h-4" />}
+            label="Painel Inicial (Início)"
+            onClick={() => openHomeInTab(false)}
           />
 
           <RibbonBtn

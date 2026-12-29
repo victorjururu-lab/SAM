@@ -157,6 +157,7 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   ) => void;
   openGlobalGraphInTab: (inNewTab?: boolean) => void;
   openTasksInboxInTab: (inNewTab?: boolean) => void;
+  openHomeInTab: (inNewTab?: boolean) => void;
   setTemplatesModalOpen: (open: boolean) => void;
   activateTab: (paneId: string, tabId: string) => void;
   closeTab: (paneId: string, tabId: string) => void;
@@ -2468,6 +2469,45 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           : p
       ),
       navigationHistory: nextNavHistory,
+    });
+    get().persistToServer();
+  },
+
+  openHomeInTab: (inNewTab = false) => {
+    const state = get();
+    const pane =
+      state.panes.find((p) => p.id === state.focusedPaneId) ?? state.panes[0];
+    if (!pane) return;
+
+    const existing = pane.tabs.find((t) => t.kind === "HOME");
+    if (existing) {
+      set({
+        panes: state.panes.map((p) =>
+          p.id === pane.id ? { ...p, activeTabId: existing.id } : p
+        ),
+      });
+      get().persistToServer();
+      return;
+    }
+
+    const newTab: SamOpenTab = {
+      id: generateId("tab"),
+      kind: "HOME",
+      title: "Início",
+      icon: "home",
+      pinned: false,
+    };
+
+    const nextTabs = inNewTab
+      ? [...pane.tabs, newTab]
+      : pane.tabs.length > 0 && !pane.tabs.find((t) => t.id === pane.activeTabId)?.pinned
+        ? pane.tabs.map((t) => (t.id === pane.activeTabId ? newTab : t))
+        : [...pane.tabs, newTab];
+
+    set({
+      panes: state.panes.map((p) =>
+        p.id === pane.id ? { ...p, tabs: nextTabs, activeTabId: newTab.id } : p
+      ),
     });
     get().persistToServer();
   },

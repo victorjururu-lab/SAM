@@ -8,7 +8,9 @@ import {
   Palette,
   Pencil,
   Plus,
+  Printer,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   Upload,
@@ -20,6 +22,7 @@ import {
   GLOSSARY_COLOR_STYLES,
   parseGlossaryBulkText,
 } from "@/lib/glossary/glossary-matcher";
+import { SamShareModal } from "@/components/share/sam-share-modal";
 import type {
   CanvasColorKey,
   SamGlossaryEntry,
@@ -92,6 +95,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
   // Importação em lote
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState("");
+  const [shareOpen, setShareOpen] = useState(false);
   const [expandedOccurrencesId, setExpandedOccurrencesId] = useState<
     string | null
   >(null);
@@ -261,7 +265,23 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 flex-wrap">
+            <div className="sam-no-print flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sam-sm bg-sam-surface hover:bg-sam-subtle border border-sam-border text-xs text-sam-ink-secondary"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>Compartilhar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-sam-sm bg-sam-surface hover:bg-sam-subtle border border-sam-border text-xs text-sam-ink-secondary"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>PDF</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setBulkOpen((v) => !v)}
@@ -394,7 +414,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
         {/* Formulário de adicionar nova palavra */}
         <form
           onSubmit={handleAdd}
-          className="rounded-sam-xl bg-sam-elevated border border-sam-border shadow-xs p-4 space-y-3"
+          className="sam-no-print rounded-sam-xl bg-sam-elevated border border-sam-border shadow-xs p-4 space-y-3"
         >
           <div className="text-xs font-semibold text-sam-ink-primary flex items-center gap-1.5">
             <Plus className="w-4 h-4 text-sam-accent" />
@@ -475,7 +495,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
 
         {/* Barra de busca, filtros e ordenação */}
         {entries.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="sam-no-print flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[200px]">
               <Search className="w-3.5 h-3.5 text-sam-ink-muted absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -772,6 +792,9 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
           </div>
         )}
       </div>
+      {shareOpen && (
+        <SamShareModal page={page} onClose={() => setShareOpen(false)} />
+      )}
     </div>
   );
 }

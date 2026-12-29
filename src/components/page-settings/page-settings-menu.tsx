@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import {
   Download,
   FileCode,
@@ -15,9 +15,11 @@ import {
   MessageSquare,
   Network,
   Printer,
+  Share2,
   Type,
   Upload,
 } from "lucide-react";
+import { SamShareModal } from "@/components/share/sam-share-modal";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import type { PageFontFamily, SamPage } from "@/types/workspace";
@@ -67,6 +69,7 @@ export function PageSettingsPopover({ page, onClose }: Props) {
 
   const importInputRef = useRef<HTMLInputElement>(null);
   const coverUploadRef = useRef<HTMLInputElement>(null);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const hostedDb = databases.find((d) => d.hostPageId === page.id);
 
@@ -203,6 +206,18 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     { id: "SERIF", label: "Serif", sampleClass: "font-serif" },
     { id: "MONO", label: "Mono", sampleClass: "font-mono" },
   ];
+
+  if (shareOpen) {
+    return (
+      <SamShareModal
+        page={page}
+        onClose={() => {
+          setShareOpen(false);
+          onClose();
+        }}
+      />
+    );
+  }
 
   return (
     <>
@@ -440,6 +455,15 @@ export function PageSettingsPopover({ page, onClose }: Props) {
               PDF / Imprimir
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setShareOpen(true)}
+            className="w-full flex items-center justify-center gap-1.5 py-1.5 px-2 rounded bg-sam-accent-soft hover:opacity-90 border border-sam-accent/30 text-sam-accent font-medium transition-opacity"
+          >
+            <Share2 className="w-3.5 h-3.5" />
+            Compartilhar link público (somente leitura)
+          </button>
 
           <button
             type="button"

@@ -23,6 +23,7 @@ import {
 import { PropertyCellEditor } from "@/components/database/properties/property-cell-editor";
 import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
 import { SamGlossaryView } from "@/components/glossary/sam-glossary-view";
+import { SamHomeDashboard } from "@/components/home/sam-home-dashboard";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
 import { SamTasksInboxView } from "@/components/tasks/sam-tasks-inbox";
 import { SamTemplatesModal } from "@/components/templates/sam-templates-modal";
@@ -426,6 +427,10 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
     if (activeTab.kind === "GRAPH_GLOBAL") {
       return <SamGraphView mode="GLOBAL" />;
+    }
+
+    if (activeTab.kind === "HOME") {
+      return <SamHomeDashboard />;
     }
 
     if (activeTab.kind === "TASKS_INBOX") {

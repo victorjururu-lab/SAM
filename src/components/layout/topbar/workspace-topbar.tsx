@@ -96,7 +96,7 @@ export function BrowserPaneTabBar({ pane }: { pane: SamWorkspacePane }) {
             ) : (
               <SamPageIcon
                 kind={tab.kind === "GRAPH_GLOBAL" ? "GRAPH_GLOBAL" : tabPage?.kind}
-                iconValue={tabPage?.iconValue ?? tab.icon}
+                iconValue={tab.kind === "HOME" ? "home" : (tabPage?.iconValue ?? tab.icon)}
                 className={cn(
                   "w-3.5 h-3.5 shrink-0",
                   isActive ? "text-sam-accent" : "text-sam-ink-muted"

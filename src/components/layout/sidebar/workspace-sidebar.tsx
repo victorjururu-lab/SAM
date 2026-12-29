@@ -33,6 +33,7 @@ import {
   FolderPlus,
   GripVertical,
   Hash,
+  Home,
   LayoutGrid,
   LayoutTemplate,
   MoreHorizontal,
@@ -71,6 +72,7 @@ export function WorkspaceSidebar() {
     openPageInTab,
     openTodayDailyNote,
     openTasksInboxInTab,
+    openHomeInTab,
     setTemplatesModalOpen,
     createPage,
     createFolder,
@@ -466,8 +468,23 @@ export function WorkspaceSidebar() {
         </div>
       </div>
 
-      {/* Atalhos Rápidos de Produtividade (PC & Mobile): Hoje, Tarefas e Modelos */}
-      <div className="px-2 py-1.5 border-b border-sam-border/70 grid grid-cols-3 gap-1 text-[11px]">
+      {/* Atalhos Rápidos de Produtividade (PC & Mobile): Início, Hoje, Tarefas e Modelos */}
+      <div className="px-2 py-1.5 border-b border-sam-border/70 grid grid-cols-2 gap-1 text-[11px]">
+        <button
+          type="button"
+          onClick={() => {
+            openHomeInTab(false);
+            if (typeof window !== "undefined" && window.innerWidth < 768) {
+              setSidebarOpen(false);
+            }
+          }}
+          className="flex items-center justify-center gap-1 py-1.5 px-1.5 rounded-sam-sm bg-sam-canvas/70 hover:bg-sam-subtle border border-sam-border/70 text-sam-ink-secondary hover:text-sam-ink-primary font-medium transition-colors"
+          title="Painel Inicial (Início)"
+        >
+          <Home className="w-3.5 h-3.5 text-sam-accent shrink-0" />
+          <span className="truncate">Início</span>
+        </button>
+
         <button
           type="button"
           onClick={() => {

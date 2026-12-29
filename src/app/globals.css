@@ -269,3 +269,40 @@ html[data-sam-density="SPACIOUS"] .sam-block-list {
     color: hsl(var(--sam-accent-fg));
   }
 }
+
+/* Exportação limpa para PDF / impressão */
+@media print {
+  @page {
+    margin: 14mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #1a1a1a !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  aside,
+  nav,
+  [data-canvas-ui],
+  .sam-no-print {
+    display: none !important;
+  }
+  [data-sam-editor-root] {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #1a1a1a !important;
+  }
+  [data-sam-block-id] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .sam-wiki-link,
+  [data-wiki-page],
+  [data-mention-page] {
+    color: #1f2937 !important;
+    text-decoration: underline !important;
+  }
+}

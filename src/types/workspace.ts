@@ -447,7 +447,7 @@ export interface SamGlossaryData {
 // ============================================================================
 // NAVEGAÇÃO EM ABAS, PAINÉIS DIVIDIDOS & SALVAMENTO DE LAYOUTS (WORKSPACES)
 // ============================================================================
-export type TabTargetKind = "PAGE" | "GRAPH_GLOBAL" | "TASKS_INBOX";
+export type TabTargetKind = "PAGE" | "GRAPH_GLOBAL" | "TASKS_INBOX" | "HOME";
 
 export interface SamOpenTab {
   id: string;

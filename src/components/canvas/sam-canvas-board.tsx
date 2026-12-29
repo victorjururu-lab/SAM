@@ -17,6 +17,7 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Globe,
@@ -33,6 +34,7 @@ import {
   Pencil,
   Plus,
   ScanSearch,
+  Share2,
   StickyNote,
   Trash2,
   Type,
@@ -48,6 +50,11 @@ import {
   type GlossaryLookupIndex,
 } from "@/lib/glossary/glossary-matcher";
 import { GlossaryHighlightedText } from "@/components/glossary/glossary-tooltip";
+import { SamShareModal } from "@/components/share/sam-share-modal";
+import {
+  downloadCanvasAsPng,
+  downloadCanvasAsSvg,
+} from "@/lib/canvas/canvas-export";
 import { samPrompt } from "@/stores/dialog-store";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
@@ -432,6 +439,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const [alignMenuOpen, setAlignMenuOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [mobileBoardMenuOpen, setMobileBoardMenuOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [exportingPng, setExportingPng] = useState(false);
   const [mobileMultiSelect, setMobileMultiSelect] = useState(false);
   const [clipboardCount, setClipboardCount] = useState<number>(
     () => canvasClipboardCache?.nodes.length ?? 0
@@ -2000,8 +2009,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           <LocateFixed className="w-3.5 h-3.5" />
         </button>
 
-        {/* Menu rápido mobile do quadro (Selecionar tudo, Seleção múltipla, Colar) */}
-        <div className="relative md:hidden">
+        {/* Menu rápido do quadro (Exportar PNG/SVG, Compartilhar, e atalhos mobile) */}
+        <div className="relative">
           <button
             type="button"
             onClick={() => {
@@ -2016,8 +2025,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 ? "text-sam-accent bg-sam-accent-soft"
                 : "text-sam-ink-muted"
             )}
-            title="Mais opções do quadro"
-            aria-label="Mais opções do quadro"
+            title="Opções do quadro (Exportar PNG/SVG, Compartilhar)"
+            aria-label="Opções do quadro"
           >
             <MoreHorizontal className="w-3.5 h-3.5" />
           </button>
@@ -2028,7 +2037,67 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                 className="fixed inset-0 z-30"
                 onClick={() => setMobileBoardMenuOpen(false)}
               />
-              <div className="absolute right-0 top-9 z-40 w-52 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-0.5 text-xs">
+              <div className="absolute right-0 top-9 z-40 w-56 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileBoardMenuOpen(false);
+                    setShareOpen(true);
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                >
+                  <Share2 className="w-3.5 h-3.5 shrink-0 text-sam-accent" />
+                  <span>Compartilhar link público</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={exportingPng}
+                  onClick={async () => {
+                    setMobileBoardMenuOpen(false);
+                    setExportingPng(true);
+                    try {
+                      const isDark =
+                        typeof document !== "undefined" &&
+                        document.documentElement.classList.contains("dark");
+                      await downloadCanvasAsPng({
+                        title: page.title || "Canvas",
+                        board,
+                        isDark,
+                      });
+                      showToast("Quadro exportado em PNG!");
+                    } catch {
+                      showToast("Não foi possível exportar PNG.");
+                    } finally {
+                      setExportingPng(false);
+                    }
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted" />
+                  <span>Exportar imagem (PNG)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileBoardMenuOpen(false);
+                    const isDark =
+                      typeof document !== "undefined" &&
+                      document.documentElement.classList.contains("dark");
+                    downloadCanvasAsSvg({
+                      title: page.title || "Canvas",
+                      board,
+                      isDark,
+                    });
+                    showToast("Quadro exportado em SVG!");
+                  }}
+                  className="w-full text-left px-2.5 py-2 rounded-sam-sm hover:bg-sam-subtle flex items-center gap-2 text-sam-ink-primary"
+                >
+                  <Download className="w-3.5 h-3.5 shrink-0 text-sam-ink-muted" />
+                  <span>Exportar vetor (SVG)</span>
+                </button>
+
+                <div className="h-px bg-sam-border my-1" />
+
                 <button
                   type="button"
                   onClick={() => {
@@ -2036,7 +2105,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     setMobileBoardMenuOpen(false);
                   }}
                   className={cn(
-                    "w-full text-left px-2.5 py-2 rounded-sam-sm flex items-center gap-2 transition-colors",
+                    "w-full text-left px-2.5 py-2 rounded-sam-sm flex items-center gap-2 transition-colors md:hidden",
                     mobileMultiSelect
                       ? "bg-sam-accent-soft text-sam-accent font-medium"
                       : "hover:bg-sam-subtle text-sam-ink-primary"
@@ -3515,6 +3584,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           <span className="hidden sm:inline">Site</span>
         </button>
       </div>
+      {shareOpen && (
+        <SamShareModal page={page} onClose={() => setShareOpen(false)} />
+      )}
     </div>
   );
 }
