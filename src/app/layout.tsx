@@ -3,6 +3,7 @@ import { Inter, JetBrains_Mono, Newsreader } from "next/font/google";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import { PwaProvider } from "@/components/pwa/pwa-register";
+import { FirebaseAnalyticsProvider } from "@/components/analytics/firebase-analytics-provider";
 
 const samSans = Inter({
   subsets: ["latin"],
@@ -64,6 +65,7 @@ export default function RootLayout({
       suppressHydrationWarning
     >
       <body className="font-sans">
+        <FirebaseAnalyticsProvider />
         <PwaProvider>{children}</PwaProvider>
       </body>
     </html>

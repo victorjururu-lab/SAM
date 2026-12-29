@@ -26,6 +26,9 @@ const firebaseConfig = {
   projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID ?? "",
   storageBucket: process.env.NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET ?? "",
   appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID ?? "",
+  ...(process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID
+    ? { measurementId: process.env.NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID }
+    : {}),
 };
 
 /**
@@ -39,11 +42,19 @@ export function isFirebaseClientEnabled(): boolean {
 let cachedApp: FirebaseApp | null = null;
 let cachedAuth: Auth | null = null;
 
+export function getFirebaseClientApp(): FirebaseApp | null {
+  if (!isFirebaseClientEnabled()) return null;
+  if (cachedApp) return cachedApp;
+  cachedApp = getApps()[0] ?? initializeApp(firebaseConfig);
+  return cachedApp;
+}
+
 export function getFirebaseClientAuth(): Auth | null {
   if (!isFirebaseClientEnabled()) return null;
   if (cachedAuth) return cachedAuth;
-  cachedApp = getApps()[0] ?? initializeApp(firebaseConfig);
-  cachedAuth = getAuth(cachedApp);
+  const app = getFirebaseClientApp();
+  if (!app) return null;
+  cachedAuth = getAuth(app);
   return cachedAuth;
 }
 
