@@ -16,7 +16,7 @@ export type CoverType = "NONE" | "COLOR" | "GRADIENT" | "IMAGE";
 export type PageFontFamily = "SANS" | "SERIF" | "MONO";
 
 /** Tipo amigável do item na árvore do cofre */
-export type VaultItemKind = "NOTE" | "FOLDER" | "CANVAS" | "COLLECTION";
+export type VaultItemKind = "NOTE" | "FOLDER" | "CANVAS" | "COLLECTION" | "GLOSSARY";
 
 export type BlockType =
   | "PARAGRAPH"
@@ -415,6 +415,36 @@ export interface SamCanvasBoardData {
 }
 
 // ============================================================================
+// GLOSSÁRIOS PERSONALIZADOS (TERMOS & DEFINIÇÕES COM TOOLTIP EM NOTAS E CANVAS)
+// ============================================================================
+export interface SamGlossaryEntry {
+  id: string;
+  term: string;
+  /** Variações / apelidos / plurais que também exibem o significado */
+  aliases?: string[];
+  /** Definição ou explicação escrita pelo usuário */
+  definition: string;
+  /** Categoria opcional (ex.: "Raça", "Lugar", "Magia", "Conceito") */
+  category?: string;
+  /** Cor opcional de destaque da palavra */
+  color?: CanvasColorKey;
+  /** Diferenciar maiúsculas de minúsculas (padrão: false) */
+  caseSensitive?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SamGlossaryData {
+  glossaryPageId: string;
+  /** Descrição ou gênero do glossário (ex.: "RPG Fantasia", "Termos Técnicos") */
+  description?: string;
+  /** Cor padrão dos termos deste glossário quando não sobrescrita na entrada */
+  accentColor?: CanvasColorKey;
+  entries: SamGlossaryEntry[];
+  updatedAt: string;
+}
+
+// ============================================================================
 // NAVEGAÇÃO EM ABAS, PAINÉIS DIVIDIDOS & SALVAMENTO DE LAYOUTS (WORKSPACES)
 // ============================================================================
 export type TabTargetKind = "PAGE" | "GRAPH_GLOBAL" | "TASKS_INBOX";
@@ -484,6 +514,9 @@ export type SamAiToolName =
   | "CREATE_FOLDER"
   | "SET_REMINDER"
   | "CREATE_CANVAS_MAP"
+  | "CREATE_GLOSSARY"
+  | "UPSERT_GLOSSARY_ENTRY"
+  | "DELETE_GLOSSARY_ENTRY"
   | "LINK_NOTES"
   | "ARCHIVE_NOTES"
   | "COMPLETE_TASKS";
@@ -569,6 +602,8 @@ export interface SamWorkspaceSnapshot {
   views: SamDatabaseView[];
   /** Quadros brancos infinitos deste cofre (canvasPageId -> dados) */
   canvases?: Record<string, SamCanvasBoardData>;
+  /** Glossários personalizados deste cofre (glossaryPageId -> dados) */
+  glossaries?: Record<string, SamGlossaryData>;
   /** Estado das abas, telas divididas e layouts salvos deste cofre */
   windowState?: {
     splitDirection: SplitDirection;

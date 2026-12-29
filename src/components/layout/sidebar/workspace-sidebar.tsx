@@ -19,6 +19,7 @@ import {
 } from "@dnd-kit/core";
 import {
   CalendarDays,
+  BookA,
   Check,
   CheckSquare,
   ChevronDown,
@@ -74,6 +75,7 @@ export function WorkspaceSidebar() {
     createPage,
     createFolder,
     createCanvasPage,
+    createGlossaryPage,
     createDatabase,
     updatePage,
     moveSidebarItem,
@@ -278,6 +280,7 @@ export function WorkspaceSidebar() {
     const children = getChildren(item.id);
     const isFolder = item.kind === "FOLDER";
     const isCanvas = item.kind === "CANVAS";
+    const isGlossary = item.kind === "GLOSSARY";
     const isCollection = isCollectionPage(item);
     const isExpanded = Boolean(expandedIds[item.id]);
     const isActive = !isFolder && activePageId === item.id;
@@ -291,6 +294,7 @@ export function WorkspaceSidebar() {
         hasChildren={children.length > 0}
         isFolder={isFolder}
         isCanvas={isCanvas}
+        isGlossary={isGlossary}
         isCollection={isCollection}
         isExpanded={isExpanded}
         isActive={isActive}
@@ -437,6 +441,14 @@ export function WorkspaceSidebar() {
             title="Novo Quadro Branco (.canvas)"
           >
             <Palette className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => createGlossaryPage("Novo Glossário", null)}
+            className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-violet-500"
+            title="Novo Glossário (palavras e significados)"
+          >
+            <BookA className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -710,6 +722,7 @@ function DraggableExplorerNode({
   hasChildren,
   isFolder,
   isCanvas,
+  isGlossary,
   isCollection,
   isExpanded,
   isActive,
@@ -734,6 +747,7 @@ function DraggableExplorerNode({
   hasChildren: boolean;
   isFolder: boolean;
   isCanvas: boolean;
+  isGlossary: boolean;
   isCollection: boolean;
   isExpanded: boolean;
   isActive: boolean;
@@ -916,6 +930,13 @@ function DraggableExplorerNode({
                 isActive ? "text-sam-accent" : "text-sam-ink-muted"
               )}
             />
+          ) : isGlossary ? (
+            <BookA
+              className={cn(
+                "w-3.5 h-3.5",
+                isActive ? "text-violet-500" : "text-violet-500/80"
+              )}
+            />
           ) : isCollection ? (
             <LayoutGrid
               className={cn(
@@ -989,6 +1010,12 @@ function DraggableExplorerNode({
         {isCanvas && !isHighlightedFolderDrop && !isEditing && (
           <span className="text-[9px] px-1 rounded bg-sam-ai-soft text-sam-ai font-medium shrink-0">
             canvas
+          </span>
+        )}
+
+        {isGlossary && !isHighlightedFolderDrop && !isEditing && (
+          <span className="text-[9px] px-1 rounded bg-violet-500/12 text-violet-600 dark:text-violet-300 font-medium shrink-0">
+            glossário
           </span>
         )}
 

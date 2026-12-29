@@ -5,6 +5,7 @@ import type {
   SamCellValue,
   SamDatabase,
   SamDatabaseProperty,
+  SamGlossaryData,
   SamPage,
   SamRagChunk,
   SamSyncedContainer,
@@ -96,6 +97,7 @@ export function buildSemanticChunksForPage(params: {
   properties: SamDatabaseProperty[];
   rowCells?: Record<string, SamCellValue>;
   canvasData?: SamCanvasBoardData;
+  glossaryData?: SamGlossaryData;
   existingChunks?: SamRagChunk[];
 }): SamRagChunk[] {
   const {
@@ -106,6 +108,7 @@ export function buildSemanticChunksForPage(params: {
     properties,
     rowCells,
     canvasData,
+    glossaryData,
     existingChunks = [],
   } = params;
 
@@ -148,6 +151,35 @@ export function buildSemanticChunksForPage(params: {
         embedding:
           reused?.embedding ??
           computeDeterministicEmbedding(`${pageHeaderLabel} ${content}`),
+        updatedAt: now,
+      });
+    }
+  }
+
+  // 1b. Se for Glossário, indexa cada termo com sua definição, categoria e variações
+  if (page.kind === "GLOSSARY" && glossaryData && glossaryData.entries.length > 0) {
+    for (const entry of glossaryData.entries) {
+      const aliasPart =
+        entry.aliases && entry.aliases.length > 0
+          ? ` (variações: ${entry.aliases.join(", ")})`
+          : "";
+      const catPart = entry.category ? ` [${entry.category}]` : "";
+      const content = `Glossário "${page.title}" — ${entry.term}${aliasPart}${catPart}: ${entry.definition}`;
+      const hash = simpleHash(`${page.id}::glossary::${entry.id}::${content}`);
+      const reused = existingByHash.get(hash);
+      chunks.push({
+        id: reused?.id ?? generateId("chk"),
+        workspaceId: page.workspaceId,
+        pageId: page.id,
+        databaseId: null,
+        blockId: null,
+        ancestryPath: page.ancestryPath,
+        headingBreadcrumb: `${pageHeaderLabel} › ${entry.term}`,
+        content,
+        contentHash: hash,
+        embedding:
+          reused?.embedding ??
+          computeDeterministicEmbedding(`${page.title} ${entry.term} ${aliasPart} ${entry.category ?? ""} ${entry.definition}`),
         updatedAt: now,
       });
     }

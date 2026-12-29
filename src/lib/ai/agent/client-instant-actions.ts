@@ -52,9 +52,14 @@ const HELP_TOPICS: Array<{ keywords: string[]; answer: string }> = [
       "Os **Cofres** são cadernos totalmente isolados:\n\nClique no nome do cofre no topo da barra lateral esquerda para criar novos cofres (ex.: *Estudos*, *Trabalho*, *Projetos*). Cada cofre tem suas próprias pastas, notas, quadros e conversas.",
   },
   {
+    keywords: ["glossario", "glossários", "dicionario", "definicao de palavras"],
+    answer:
+      "Os **Glossários** são listas dedicadas de palavras e significados (separadas das notas e dos quadros Canvas):\n\n- **Criar:** clique no ícone de livro com **A** na barra lateral esquerda.\n- **Usar nas notas e Canvas:** sempre que uma palavra do glossário aparecer em uma nota ou cartão do Canvas, ela fica sublinhada. No **PC**, passe o mouse por cima para ver o significado; no **celular**, toque na palavra para abrir o pop-up.\n- **Com a IA:** você pode me pedir *\"Crie um glossário chamado RPG\"*, *\"Adicione no glossário: Ortus = continente principal\"* ou perguntar *\"O que significa Ortus no glossário?\"*.",
+  },
+  {
     keywords: ["como usar o sam", "o que o sam faz", "funcoes do sam", "ajuda do sam"],
     answer:
-      "No **SAM**, você pode:\n\n- **Notas e Blocos:** digite `/` para inserir títulos, listas, tarefas ou tabelas, e `[[` para ligar notas.\n- **Pastas e Cofres:** organize tudo em pastas (renomeáveis) e cofres isolados.\n- **Quadros Brancos (Canvas):** mapas mentais infinitos com duplo clique, seleção múltipla e setas.\n- **Grafo:** mapa visual de conexões entre notas.\n- **Assistente de IA:** tira dúvidas sobre suas notas, cria tarefas/lembretes, faz faxina no cofre e funciona na nuvem ou 100% offline.\n- **Personalização & Desfazer:** altere todas as cores/fontes no pincel do topo e use `Ctrl + Z` / `Ctrl + Y` a qualquer momento.",
+      "No **SAM**, você pode:\n\n- **Notas e Blocos:** digite `/` para inserir títulos, listas, tarefas ou tabelas, e `[[` para ligar notas.\n- **Pastas e Cofres:** organize tudo em pastas (renomeáveis) e cofres isolados.\n- **Glossários:** cadastre palavras e significados para ver tooltips automáticos ao passar o mouse (PC) ou tocar (celular) em qualquer nota ou Canvas.\n- **Quadros Brancos (Canvas):** mapas mentais infinitos com duplo clique, seleção múltipla e setas.\n- **Grafo:** mapa visual de conexões entre notas.\n- **Assistente de IA:** tira dúvidas sobre suas notas e glossários, cria tarefas/lembretes/termos, faz faxina no cofre e funciona na nuvem ou 100% offline.\n- **Personalização & Desfazer:** altere todas as cores/fontes no pincel do topo e use `Ctrl + Z` / `Ctrl + Y` a qualquer momento.",
   },
 ];
 
@@ -100,6 +105,163 @@ export function tryClientInstantResponse(params: {
       engineLabel: "Memória · Offline",
       savedMemory: memoryText,
     };
+  }
+
+  // 0.5) Glossários (criar, adicionar/atualizar termo, remover termo e consultar significado instantaneamente!)
+  if (!readOnly) {
+    const createGlossaryMatch = question.match(
+      /^(?:cri[ae]|fa[cç]a|novo|abra)\s+(?:um\s+)?gloss[aá]rio\s+(?:chamado|intitulado|de|sobre)\s+["“']?([^"”'\n.,!?]{2,60})["”']?/i
+    );
+    if (createGlossaryMatch) {
+      const title = createGlossaryMatch[1].trim();
+      return {
+        answer: `Preparei a criação do glossário **${title}**. Confirme abaixo para abrir e começar a cadastrar suas palavras!`,
+        citations: [],
+        toolProposals: [
+          {
+            id: generateId("tool"),
+            toolName: "CREATE_GLOSSARY",
+            previewSummary: `Criar glossário "${title}"`,
+            arguments: { title, description: "", entries: [] },
+            status: "AWAITING_CONFIRMATION",
+          },
+        ],
+        groundedFound: true,
+        confidence: "HIGH",
+        reasoningSteps: ["Detectei um pedido direto para criar um novo glossário."],
+        engineLabel: "Ação Instantânea · Offline",
+      };
+    }
+
+    const addTermMatch = question.match(
+      /^(?:adicion[ae]|coloc[ae]|salve?|registr[ae]|insir[ae]|defin[ae])\s+(?:(?:a\s+palavra|o\s+termo)\s+)?(.+?)\s+(?:no|ao|em)\s+(?:meu\s+)?gloss[aá]rio(?:\s+["“']?([^"”':=\n]{1,50}?)["”']?)?\s*(?::|=|—|–|com\s+(?:o\s+)?significado(?:\s+de)?|significando)\s+(.+)$/i
+    ) ||
+      question.match(
+        /^(?:adicion[ae]|coloc[ae]|salve?|registr[ae]|insir[ae])\s+(?:no|ao|em)\s+(?:meu\s+)?gloss[aá]rio(?:\s+["“']?([^"”':=\n]{1,50}?)["”']?)?\s*(?::|-)\s*([^:=—–\n]{1,60}?)\s*(?::|=|—|–| - )\s*(.+)$/i
+      );
+    if (addTermMatch) {
+      const secondPattern = /^(?:adicion[ae]|coloc[ae]|salve?|registr[ae]|insir[ae])\s+(?:no|ao|em)\s+/i.test(question);
+      const rawTerm = (secondPattern ? addTermMatch[2] : addTermMatch[1]).trim().replace(/^["“']|["”']$/g, "");
+      const glossaryTitle = (secondPattern ? addTermMatch[1] : addTermMatch[2] || "").trim();
+      const definition = addTermMatch[3].trim();
+      if (rawTerm && definition) {
+        const gPages = payload.pages.filter((p) => !p.isInTrash && p.kind === "GLOSSARY");
+        const target = glossaryTitle
+          ? gPages.find((p) => p.title.toLowerCase().includes(glossaryTitle.toLowerCase()))
+          : gPages[0];
+        return {
+          answer: target
+            ? `Pronto para salvar **${rawTerm}** no glossário **${target.title}**:\n\n> ${definition}\n\nConfirme abaixo para aplicar!`
+            : `Pronto para criar o glossário **${glossaryTitle || "Glossário Geral"}** e salvar **${rawTerm}**:\n\n> ${definition}\n\nConfirme abaixo para aplicar!`,
+          citations: [],
+          toolProposals: [
+            {
+              id: generateId("tool"),
+              toolName: "UPSERT_GLOSSARY_ENTRY",
+              previewSummary: target
+                ? `Salvar "${rawTerm}" no glossário "${target.title}"`
+                : `Criar glossário "${glossaryTitle || "Glossário Geral"}" e salvar "${rawTerm}"`,
+              previewLines: [`${rawTerm}: ${definition}`],
+              arguments: {
+                glossaryPageId: target?.id ?? "",
+                glossaryTitle: target?.title ?? (glossaryTitle || "Glossário Geral"),
+                term: rawTerm,
+                definition,
+              },
+              status: "AWAITING_CONFIRMATION",
+            },
+          ],
+          groundedFound: true,
+          confidence: "HIGH",
+          reasoningSteps: ["Detectei um pedido para adicionar/atualizar uma palavra no glossário."],
+          engineLabel: "Ação Instantânea · Offline",
+        };
+      }
+    }
+
+    const delTermMatch = question.match(
+      /^(?:remov[ae]|apagu[ae]|exclu[ae]|tir[ae])\s+(?:a\s+palavra\s+|o\s+termo\s+)?["“']?([^"”'\n]{2,60}?)["”']?\s+do\s+(?:meu\s+)?gloss[aá]rio(?:\s+["“']?([^"”'\n.,!?]{1,50})["”']?)?/i
+    );
+    if (delTermMatch && payload.glossaries) {
+      const term = delTermMatch[1].trim();
+      const gName = (delTermMatch[2] || "").trim().toLowerCase();
+      const gPages = payload.pages.filter((p) => !p.isInTrash && p.kind === "GLOSSARY");
+      for (const gp of gPages) {
+        if (gName && !gp.title.toLowerCase().includes(gName)) continue;
+        const found = payload.glossaries[gp.id]?.entries.find(
+          (e) => e.term.trim().toLowerCase() === term.toLowerCase()
+        );
+        if (found) {
+          return {
+            answer: `Confirme abaixo para remover **${found.term}** do glossário **${gp.title}**.`,
+            citations: [],
+            toolProposals: [
+              {
+                id: generateId("tool"),
+                toolName: "DELETE_GLOSSARY_ENTRY",
+                previewSummary: `Remover "${found.term}" do glossário "${gp.title}"`,
+                arguments: { glossaryPageId: gp.id, entryId: found.id },
+                status: "AWAITING_CONFIRMATION",
+              },
+            ],
+            groundedFound: true,
+            confidence: "HIGH",
+            reasoningSteps: [`Encontrei "${found.term}" no glossário "${gp.title}".`],
+            engineLabel: "Ação Instantânea · Offline",
+          };
+        }
+      }
+    }
+  }
+
+  // Consulta rápida de significado no glossário ("o que significa X?", "o que é X no glossário?")
+  if (
+    payload.glossaries &&
+    /\b(o que significa|qual (?:e|é) o significado|definicao de|definição de|significado de|o que (?:e|é) .* glossario|o que (?:e|é) .* glossário)\b/i.test(
+      qNorm
+    )
+  ) {
+    const gPages = payload.pages.filter((p) => !p.isInTrash && p.kind === "GLOSSARY");
+    const matches: Array<{ title: string; pageId: string; term: string; category?: string; definition: string }> = [];
+    for (const gp of gPages) {
+      for (const e of payload.glossaries[gp.id]?.entries ?? []) {
+        const candidates = [e.term, ...(e.aliases ?? [])]
+          .map((c) => normalizeText(c))
+          .filter((c) => c.length >= 2);
+        if (candidates.some((c) => qNorm.includes(c))) {
+          matches.push({
+            title: gp.title,
+            pageId: gp.id,
+            term: e.term,
+            category: e.category,
+            definition: e.definition,
+          });
+        }
+      }
+    }
+    if (matches.length > 0) {
+      const lines = matches.slice(0, 5).map(
+        (m) =>
+          `- **${m.term}**${m.category ? ` _(${m.category})_` : ""} — ${m.definition} _(${m.title})_`
+      );
+      return {
+        answer: `Encontrei ${matches.length === 1 ? "este significado" : "estes significados"} nos seus glossários:\n\n${lines.join("\n")}`,
+        citations: matches.slice(0, 5).map((m, idx) => ({
+          citationIndex: idx + 1,
+          chunkId: `gloss_${m.pageId}_${m.term}`,
+          pageId: m.pageId,
+          blockId: null,
+          pageTitle: m.title,
+          quoteSnippet: `${m.term}: ${m.definition}`,
+          score: 1,
+        })),
+        toolProposals: [],
+        groundedFound: true,
+        confidence: "HIGH",
+        reasoningSteps: ["Consultei diretamente os termos cadastrados nos seus glossários."],
+        engineLabel: "Glossário · Offline",
+      };
+    }
   }
 
   // 1) Tarefas pendentes / Resumo do Dia

@@ -21,6 +21,8 @@ import type {
   SamDatabase,
   SamDatabaseProperty,
   SamDatabaseView,
+  SamGlossaryData,
+  SamGlossaryEntry,
   SamMultiVaultStorage,
   SamOpenTab,
   SamPage,
@@ -195,6 +197,12 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   // Pastas, Notas, Apelidos (Aliases), Tags (#tag) e Menções Não Vinculadas
   createFolder: (title?: string, parentFolderId?: string | null) => SamPage;
   createCanvasPage: (title?: string, parentFolderId?: string | null) => SamPage;
+  createGlossaryPage: (
+    title?: string,
+    parentFolderId?: string | null,
+    description?: string,
+    accentColor?: CanvasColorKey
+  ) => SamPage;
   createPage: (opts?: {
     title?: string;
     kind?: VaultItemKind;
@@ -302,6 +310,26 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
     canvasPageId: string,
     viewport: { x: number; y: number; zoom: number }
   ) => void;
+
+  // Glossários personalizados (termos e definições com tooltip em notas e Canvas)
+  updateGlossaryMeta: (
+    glossaryPageId: string,
+    patch: Partial<Pick<SamGlossaryData, "description" | "accentColor">>
+  ) => void;
+  addGlossaryEntry: (
+    glossaryPageId: string,
+    entry: Omit<SamGlossaryEntry, "id" | "createdAt" | "updatedAt">
+  ) => SamGlossaryEntry | null;
+  updateGlossaryEntry: (
+    glossaryPageId: string,
+    entryId: string,
+    patch: Partial<Omit<SamGlossaryEntry, "id" | "createdAt">>
+  ) => void;
+  deleteGlossaryEntry: (glossaryPageId: string, entryId: string) => void;
+  importGlossaryEntries: (
+    glossaryPageId: string,
+    entries: Array<Omit<SamGlossaryEntry, "id" | "createdAt" | "updatedAt">>
+  ) => number;
 
   // Blocos & Formatação
   addBlock: (
@@ -576,6 +604,14 @@ function canonicalContentSignature(storage: SamMultiVaultStorage): string {
             sortById(c.nodes ?? []),
             sortById(c.edges ?? []),
           ]),
+        glossaries: Object.entries(s?.glossaries ?? {})
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([gid, g]) => [
+            gid,
+            g.description ?? "",
+            g.accentColor ?? "violet",
+            sortById(g.entries ?? []),
+          ]),
         databases: sortById(s?.databases ?? []).map((d) => [
           d.id,
           d.name,
@@ -624,6 +660,7 @@ interface UndoSnapshot {
   blocks: SamBlock[];
   syncedContainers: SamWorkspaceSnapshot["syncedContainers"];
   canvases: Record<string, SamCanvasBoardData>;
+  glossaries: Record<string, SamGlossaryData>;
   databases: SamDatabase[];
   properties: SamDatabaseProperty[];
   views: SamDatabaseView[];
@@ -667,6 +704,7 @@ function captureUndoSnapshot(state: SamWorkspaceStore): UndoSnapshot {
     blocks: [...state.blocks],
     syncedContainers: [...state.syncedContainers],
     canvases: { ...(state.canvases ?? {}) },
+    glossaries: { ...(state.glossaries ?? {}) },
     databases: [...state.databases],
     properties: [...state.properties],
     views: [...state.views],
@@ -708,6 +746,8 @@ function getEditCoalesceKey(
     changedContentKeys.push("syncedContainers");
   if (patch.canvases !== undefined && patch.canvases !== prev.canvases)
     changedContentKeys.push("canvases");
+  if (patch.glossaries !== undefined && patch.glossaries !== prev.glossaries)
+    changedContentKeys.push("glossaries");
   if (patch.databases !== undefined && patch.databases !== prev.databases)
     changedContentKeys.push("databases");
   if (patch.properties !== undefined && patch.properties !== prev.properties)
@@ -858,6 +898,7 @@ function extractSnapshotFromStore(state: SamWorkspaceStore): SamWorkspaceSnapsho
     cellValues: state.cellValues,
     views: state.views,
     canvases: state.canvases ?? {},
+    glossaries: state.glossaries ?? {},
     windowState: {
       splitDirection: state.splitDirection,
       splitRatio: state.splitRatio,
@@ -953,6 +994,7 @@ function hydrateVaultFields(snap: SamWorkspaceSnapshot) {
     ...snap,
     aiConversations: hydratedConversations,
     canvases: snap.canvases ?? {},
+    glossaries: snap.glossaries ?? {},
     splitDirection: snap.windowState?.splitDirection ?? ("NONE" as SplitDirection),
     splitRatio: snap.windowState?.splitRatio ?? 0.5,
     panes: defaultPanes,
@@ -1081,6 +1123,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         blocks: previous.blocks,
         syncedContainers: previous.syncedContainers,
         canvases: previous.canvases,
+        glossaries: previous.glossaries,
         databases: previous.databases,
         properties: previous.properties,
         views: previous.views,
@@ -1121,6 +1164,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         blocks: next.blocks,
         syncedContainers: next.syncedContainers,
         canvases: next.canvases,
+        glossaries: next.glossaries,
         databases: next.databases,
         properties: next.properties,
         views: next.views,
@@ -1328,6 +1372,33 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ...(sSnap.canvases ?? {}),
           ...(lSnap.canvases ?? {}),
         };
+        const mergedGlossaries: Record<string, SamGlossaryData> = {};
+        const allGlossaryIds = new Set([
+          ...Object.keys(sSnap.glossaries ?? {}),
+          ...Object.keys(lSnap.glossaries ?? {}),
+        ]);
+        for (const gid of allGlossaryIds) {
+          const sg = sSnap.glossaries?.[gid];
+          const lg = lSnap.glossaries?.[gid];
+          if (sg && !lg) mergedGlossaries[gid] = sg;
+          else if (lg && !sg) mergedGlossaries[gid] = lg;
+          else if (sg && lg) {
+            const entryMap = new Map<string, SamGlossaryEntry>();
+            for (const e of sg.entries ?? []) entryMap.set(e.id, e);
+            for (const e of lg.entries ?? []) {
+              const prev = entryMap.get(e.id);
+              if (!prev || (e.updatedAt ?? "") >= (prev.updatedAt ?? "")) {
+                entryMap.set(e.id, e);
+              }
+            }
+            const winner =
+              (lg.updatedAt ?? "") >= (sg.updatedAt ?? "") ? lg : sg;
+            mergedGlossaries[gid] = {
+              ...winner,
+              entries: Array.from(entryMap.values()),
+            };
+          }
+        }
         const mergedRemindersMap = new Map(
           [...(sSnap.reminders ?? []), ...(lSnap.reminders ?? [])].map((r) => [r.id, r])
         );
@@ -1349,6 +1420,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           pages: Array.from(pageMap.values()),
           blocks: mergedBlocks,
           canvases: mergedCanvases,
+          glossaries: mergedGlossaries,
           reminders: Array.from(mergedRemindersMap.values()),
           cellValues: mergedCellValues,
         };
@@ -2787,6 +2859,35 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     return page;
   },
 
+  createGlossaryPage: (
+    title = "Novo Glossário",
+    parentFolderId = null,
+    description = "",
+    accentColor = "violet"
+  ) => {
+    const page = get().createPage({
+      title,
+      kind: "GLOSSARY",
+      parentPageId: parentFolderId,
+      navigate: false,
+    });
+    const now = new Date().toISOString();
+    const starterGlossary: SamGlossaryData = {
+      glossaryPageId: page.id,
+      description,
+      accentColor,
+      entries: [],
+      updatedAt: now,
+    };
+    set((s) => ({
+      glossaries: { ...(s.glossaries ?? {}), [page.id]: starterGlossary },
+    }));
+    get().openPageInTab(page.id, { inNewTab: true });
+    get().reindexPageForRag(page.id);
+    get().persistToServer();
+    return page;
+  },
+
   createPage: (opts = {}) => {
     const state = get();
     const now = new Date().toISOString();
@@ -3194,6 +3295,22 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     }
 
     const nextCanvases = { ...(state.canvases ?? {}) };
+    const nextGlossaries = { ...(state.glossaries ?? {}) };
+    if (nextGlossaries[pageId]) {
+      const srcG = nextGlossaries[pageId];
+      nextGlossaries[newPageId] = {
+        glossaryPageId: newPageId,
+        description: srcG.description,
+        accentColor: srcG.accentColor,
+        entries: (srcG.entries ?? []).map((e) => ({
+          ...structuredClone(e),
+          id: generateId("gterm"),
+          createdAt: now,
+          updatedAt: now,
+        })),
+        updatedAt: now,
+      };
+    }
     if (nextCanvases[pageId]) {
       const srcBoard = nextCanvases[pageId];
       const nodeIdMap = new Map<string, string>();
@@ -3223,6 +3340,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       blocks: [...state.blocks, ...clonedBlocks],
       cellValues: nextCells,
       canvases: nextCanvases,
+      glossaries: nextGlossaries,
     });
 
     if (copyPage.kind !== "FOLDER") {
@@ -3370,9 +3488,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
     const nextCells = { ...state.cellValues };
     const nextCanvases = { ...(state.canvases ?? {}) };
+    const nextGlossaries = { ...(state.glossaries ?? {}) };
     purgeIds.forEach((id) => {
       delete nextCells[id];
       delete nextCanvases[id];
+      delete nextGlossaries[id];
     });
 
     const remainingPages = state.pages.filter((p) => !purgeIds.has(p.id));
@@ -3402,6 +3522,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
       cellValues: nextCells,
       canvases: nextCanvases,
+      glossaries: nextGlossaries,
       comments: state.comments.filter((c) => !purgeIds.has(c.pageId)),
       versions: state.versions.filter((v) => !purgeIds.has(v.pageId)),
       reminders: state.reminders.filter((r) => !purgeIds.has(r.pageId)),
@@ -3419,9 +3540,11 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
     const nextCells = { ...state.cellValues };
     const nextCanvases = { ...(state.canvases ?? {}) };
+    const nextGlossaries = { ...(state.glossaries ?? {}) };
     purgeIds.forEach((id) => {
       delete nextCells[id];
       delete nextCanvases[id];
+      delete nextGlossaries[id];
     });
 
     const remainingPages = state.pages.filter((p) => !purgeIds.has(p.id));
@@ -3451,6 +3574,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       blocks: state.blocks.filter((b) => !purgeIds.has(b.pageId)),
       cellValues: nextCells,
       canvases: nextCanvases,
+      glossaries: nextGlossaries,
       comments: state.comments.filter((c) => !purgeIds.has(c.pageId)),
       versions: state.versions.filter((v) => !purgeIds.has(v.pageId)),
       reminders: state.reminders.filter((r) => !purgeIds.has(r.pageId)),
@@ -3694,6 +3818,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         ...(state.canvases ?? {}),
         ...(snapshot.canvases ?? {}),
       };
+      const mergedGlossaries = {
+        ...(state.glossaries ?? {}),
+        ...(snapshot.glossaries ?? {}),
+      };
       const mergedRag = [
         ...state.ragChunks,
         ...(snapshot.ragChunks ?? []).map((c) => ({
@@ -3714,6 +3842,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         views: mergedViews,
         cellValues: mergedCells,
         canvases: mergedCanvases,
+        glossaries: mergedGlossaries,
         ragChunks: mergedRag,
       });
 
@@ -4086,6 +4215,205 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       });
     });
     get().persistToServer();
+  },
+
+  // ==========================================================================
+  // GLOSSÁRIOS PERSONALIZADOS
+  // ==========================================================================
+  updateGlossaryMeta: (glossaryPageId, patch) => {
+    const now = new Date().toISOString();
+    set((s) => {
+      const cur = s.glossaries?.[glossaryPageId] ?? {
+        glossaryPageId,
+        description: "",
+        accentColor: "violet" as CanvasColorKey,
+        entries: [],
+        updatedAt: now,
+      };
+      return {
+        glossaries: {
+          ...(s.glossaries ?? {}),
+          [glossaryPageId]: { ...cur, ...patch, updatedAt: now },
+        },
+        pages: s.pages.map((p) =>
+          p.id === glossaryPageId ? { ...p, updatedAt: now } : p
+        ),
+      };
+    });
+    get().reindexPageForRag(glossaryPageId);
+    get().persistToServer();
+  },
+
+  addGlossaryEntry: (glossaryPageId, entryInput) => {
+    const term = entryInput.term.trim();
+    const definition = entryInput.definition.trim();
+    if (!term || !definition) return null;
+    const now = new Date().toISOString();
+    const created: SamGlossaryEntry = {
+      id: generateId("gterm"),
+      term,
+      definition,
+      aliases: (entryInput.aliases ?? []).map((a) => a.trim()).filter(Boolean),
+      category: entryInput.category?.trim() || undefined,
+      color: entryInput.color,
+      caseSensitive: Boolean(entryInput.caseSensitive),
+      createdAt: now,
+      updatedAt: now,
+    };
+    set((s) => {
+      const cur = s.glossaries?.[glossaryPageId] ?? {
+        glossaryPageId,
+        description: "",
+        accentColor: "violet" as CanvasColorKey,
+        entries: [],
+        updatedAt: now,
+      };
+      return {
+        glossaries: {
+          ...(s.glossaries ?? {}),
+          [glossaryPageId]: {
+            ...cur,
+            entries: [...cur.entries, created],
+            updatedAt: now,
+          },
+        },
+        pages: s.pages.map((p) =>
+          p.id === glossaryPageId ? { ...p, updatedAt: now } : p
+        ),
+      };
+    });
+    get().reindexPageForRag(glossaryPageId);
+    get().persistToServer();
+    return created;
+  },
+
+  updateGlossaryEntry: (glossaryPageId, entryId, patch) => {
+    const now = new Date().toISOString();
+    set((s) => {
+      const cur = s.glossaries?.[glossaryPageId];
+      if (!cur) return {};
+      return {
+        glossaries: {
+          ...(s.glossaries ?? {}),
+          [glossaryPageId]: {
+            ...cur,
+            entries: cur.entries.map((e) =>
+              e.id === entryId
+                ? {
+                    ...e,
+                    ...patch,
+                    term:
+                      patch.term !== undefined ? patch.term.trim() : e.term,
+                    definition:
+                      patch.definition !== undefined
+                        ? patch.definition.trim()
+                        : e.definition,
+                    aliases:
+                      patch.aliases !== undefined
+                        ? patch.aliases.map((a) => a.trim()).filter(Boolean)
+                        : e.aliases,
+                    category:
+                      patch.category !== undefined
+                        ? patch.category.trim() || undefined
+                        : e.category,
+                    updatedAt: now,
+                  }
+                : e
+            ),
+            updatedAt: now,
+          },
+        },
+        pages: s.pages.map((p) =>
+          p.id === glossaryPageId ? { ...p, updatedAt: now } : p
+        ),
+      };
+    });
+    const prevRag = ragReindexTimers.get(glossaryPageId);
+    if (prevRag) clearTimeout(prevRag);
+    ragReindexTimers.set(
+      glossaryPageId,
+      setTimeout(() => {
+        ragReindexTimers.delete(glossaryPageId);
+        get().reindexPageForRag(glossaryPageId);
+      }, 400)
+    );
+    get().persistToServer();
+  },
+
+  deleteGlossaryEntry: (glossaryPageId, entryId) => {
+    const now = new Date().toISOString();
+    set((s) => {
+      const cur = s.glossaries?.[glossaryPageId];
+      if (!cur) return {};
+      return {
+        glossaries: {
+          ...(s.glossaries ?? {}),
+          [glossaryPageId]: {
+            ...cur,
+            entries: cur.entries.filter((e) => e.id !== entryId),
+            updatedAt: now,
+          },
+        },
+        pages: s.pages.map((p) =>
+          p.id === glossaryPageId ? { ...p, updatedAt: now } : p
+        ),
+      };
+    });
+    get().reindexPageForRag(glossaryPageId);
+    get().persistToServer();
+  },
+
+  importGlossaryEntries: (glossaryPageId, rawEntries) => {
+    const now = new Date().toISOString();
+    let added = 0;
+    set((s) => {
+      const cur = s.glossaries?.[glossaryPageId] ?? {
+        glossaryPageId,
+        description: "",
+        accentColor: "violet" as CanvasColorKey,
+        entries: [],
+        updatedAt: now,
+      };
+      const existingByLower = new Set(
+        cur.entries.map((e) => e.term.trim().toLowerCase())
+      );
+      const nextEntries = [...cur.entries];
+      for (const item of rawEntries) {
+        const term = item.term.trim();
+        const definition = item.definition.trim();
+        if (!term || !definition) continue;
+        const key = term.toLowerCase();
+        if (existingByLower.has(key)) continue;
+        existingByLower.add(key);
+        nextEntries.push({
+          id: generateId("gterm"),
+          term,
+          definition,
+          aliases: (item.aliases ?? []).map((a) => a.trim()).filter(Boolean),
+          category: item.category?.trim() || undefined,
+          color: item.color,
+          caseSensitive: Boolean(item.caseSensitive),
+          createdAt: now,
+          updatedAt: now,
+        });
+        added++;
+      }
+      if (added === 0) return {};
+      return {
+        glossaries: {
+          ...(s.glossaries ?? {}),
+          [glossaryPageId]: { ...cur, entries: nextEntries, updatedAt: now },
+        },
+        pages: s.pages.map((p) =>
+          p.id === glossaryPageId ? { ...p, updatedAt: now } : p
+        ),
+      };
+    });
+    if (added > 0) {
+      get().reindexPageForRag(glossaryPageId);
+      get().persistToServer();
+    }
+    return added;
   },
 
   // ==========================================================================
@@ -5810,6 +6138,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       properties: state.properties,
       rowCells: state.cellValues[pageId],
       canvasData: state.canvases?.[pageId],
+      glossaryData: state.glossaries?.[pageId],
       existingChunks: existingPageChunks,
     });
 
@@ -6212,6 +6541,100 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
       undoData = { createdPageId: canvasPage.id };
       resultSummary = `Mapa Mental "${canvasPage.title}" criado e aberto!`;
+    } else if (proposal.toolName === "CREATE_GLOSSARY") {
+      const title = String(args.title || "Novo Glossário").trim();
+      const description = String(args.description || "").trim();
+      const accentColor = (args.accentColor as CanvasColorKey) || "violet";
+      const glossaryPage = get().createGlossaryPage(title, null, description, accentColor);
+      const rawEntries = Array.isArray(args.entries)
+        ? (args.entries as Array<{
+            term: string;
+            definition: string;
+            category?: string;
+            aliases?: string[];
+          }>)
+        : [];
+      const count =
+        rawEntries.length > 0
+          ? get().importGlossaryEntries(glossaryPage.id, rawEntries)
+          : 0;
+      undoData = { createdPageId: glossaryPage.id };
+      resultSummary = `Glossário "${glossaryPage.title}" criado${count > 0 ? ` com ${count} termo(s)` : ""}!`;
+    } else if (proposal.toolName === "UPSERT_GLOSSARY_ENTRY") {
+      const term = String(args.term || "").trim();
+      const definition = String(args.definition || "").trim();
+      const category = typeof args.category === "string" ? args.category.trim() : undefined;
+      const aliases = Array.isArray(args.aliases)
+        ? (args.aliases as string[]).map((a) => String(a).trim()).filter(Boolean)
+        : undefined;
+      let glossaryPageId = typeof args.glossaryPageId === "string" ? args.glossaryPageId : "";
+      if (!glossaryPageId || !get().pages.some((p) => p.id === glossaryPageId && !p.isInTrash)) {
+        const glossaryTitle = String(args.glossaryTitle || "").trim();
+        const existingGlossary = get().pages.find(
+          (p) =>
+            !p.isInTrash &&
+            p.kind === "GLOSSARY" &&
+            (!glossaryTitle ||
+              p.title.toLowerCase().includes(glossaryTitle.toLowerCase()))
+        );
+        if (existingGlossary) {
+          glossaryPageId = existingGlossary.id;
+        } else {
+          const createdGlossary = get().createGlossaryPage(
+            glossaryTitle || "Glossário Geral"
+          );
+          glossaryPageId = createdGlossary.id;
+        }
+      }
+      const gData = get().glossaries?.[glossaryPageId];
+      const existingEntry = gData?.entries.find(
+        (e) => e.term.trim().toLowerCase() === term.toLowerCase()
+      );
+      if (existingEntry) {
+        undoData = {
+          glossaryUndo: {
+            glossaryPageId,
+            previousEntry: structuredClone(existingEntry),
+          },
+        };
+        get().updateGlossaryEntry(glossaryPageId, existingEntry.id, {
+          definition,
+          ...(category !== undefined ? { category } : {}),
+          ...(aliases !== undefined ? { aliases } : {}),
+        });
+        resultSummary = `Termo "${term}" atualizado no glossário!`;
+      } else {
+        const created = get().addGlossaryEntry(glossaryPageId, {
+          term,
+          definition,
+          category,
+          aliases,
+        });
+        if (created) {
+          undoData = {
+            glossaryUndo: {
+              glossaryPageId,
+              createdEntryId: created.id,
+            },
+          };
+          resultSummary = `Termo "${term}" adicionado ao glossário!`;
+        }
+      }
+    } else if (proposal.toolName === "DELETE_GLOSSARY_ENTRY") {
+      const glossaryPageId = String(args.glossaryPageId || "");
+      const entryId = String(args.entryId || "");
+      const gData = get().glossaries?.[glossaryPageId];
+      const prevEntry = gData?.entries.find((e) => e.id === entryId);
+      if (prevEntry) {
+        undoData = {
+          glossaryUndo: {
+            glossaryPageId,
+            deletedEntry: structuredClone(prevEntry),
+          },
+        };
+        get().deleteGlossaryEntry(glossaryPageId, entryId);
+        resultSummary = `Termo "${prevEntry.term}" removido do glossário.`;
+      }
     } else if (proposal.toolName === "LINK_NOTES") {
       const fromPage = get().pages.find((p) => p.id === args.fromPageId && !p.isInTrash);
       const toPage = get().pages.find((p) => p.id === args.toPageId && !p.isInTrash);
@@ -6326,6 +6749,33 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       (u.completedBlockIds as string[]).forEach((bid) =>
         get().updateBlock(bid, { props: { checked: false } })
       );
+    }
+    if (u.glossaryUndo && typeof u.glossaryUndo === "object") {
+      const gu = u.glossaryUndo as {
+        glossaryPageId: string;
+        createdEntryId?: string;
+        previousEntry?: SamGlossaryEntry;
+        deletedEntry?: SamGlossaryEntry;
+      };
+      if (gu.createdEntryId) {
+        get().deleteGlossaryEntry(gu.glossaryPageId, gu.createdEntryId);
+      } else if (gu.previousEntry) {
+        get().updateGlossaryEntry(gu.glossaryPageId, gu.previousEntry.id, {
+          term: gu.previousEntry.term,
+          definition: gu.previousEntry.definition,
+          category: gu.previousEntry.category,
+          aliases: gu.previousEntry.aliases,
+        });
+      } else if (gu.deletedEntry) {
+        get().addGlossaryEntry(gu.glossaryPageId, {
+          term: gu.deletedEntry.term,
+          definition: gu.deletedEntry.definition,
+          category: gu.deletedEntry.category,
+          aliases: gu.deletedEntry.aliases,
+          color: gu.deletedEntry.color,
+          caseSensitive: gu.deletedEntry.caseSensitive,
+        });
+      }
     }
 
     set((s) => ({

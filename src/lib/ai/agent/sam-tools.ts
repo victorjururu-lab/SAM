@@ -551,6 +551,110 @@ export function buildSamAgentTools(params: {
         return { proposed: true, count: matched.length };
       },
     }),
+
+    proposeCreateGlossary: tool({
+      description:
+        "Cria um novo Glossário dedicado (separado de notas e Canvas) com termos e definições personalizados.",
+      parameters: z.object({
+        title: z.string().describe("Nome do glossário (ex.: Termos de RPG, Direito, Biologia)"),
+        description: z.string().optional().describe("Descrição ou gênero do glossário"),
+        entries: z
+          .array(
+            z.object({
+              term: z.string(),
+              definition: z.string(),
+              category: z.string().optional(),
+              aliases: z.array(z.string()).optional(),
+            })
+          )
+          .optional(),
+      }),
+      execute: async ({ title, description, entries }) => {
+        const safeEntries = (entries ?? []).slice(0, 50);
+        proposals.push({
+          id: generateId("tool"),
+          toolName: "CREATE_GLOSSARY",
+          previewSummary: `Criar glossário "${title}"${safeEntries.length > 0 ? ` (${safeEntries.length} termo${safeEntries.length > 1 ? "s" : ""})` : ""}`,
+          previewLines: safeEntries
+            .slice(0, 6)
+            .map((e) => `• ${e.term}: ${e.definition}`),
+          arguments: { title, description: description ?? "", entries: safeEntries },
+          status: "AWAITING_CONFIRMATION",
+        });
+        return { proposed: true, title, entryCount: safeEntries.length };
+      },
+    }),
+
+    proposeUpsertGlossaryEntry: tool({
+      description:
+        "Adiciona ou atualiza uma palavra e seu significado dentro de um glossário existente (ou cria um glossário geral se não existir).",
+      parameters: z.object({
+        glossaryTitle: z.string().optional().describe("Nome do glossário onde adicionar/atualizar"),
+        term: z.string().describe("Palavra ou expressão"),
+        definition: z.string().describe("Significado ou explicação"),
+        category: z.string().optional(),
+        aliases: z.array(z.string()).optional(),
+      }),
+      execute: async ({ glossaryTitle, term, definition, category, aliases }) => {
+        const gPages = payload.pages.filter((p) => !p.isInTrash && p.kind === "GLOSSARY");
+        const target = glossaryTitle
+          ? gPages.find((p) =>
+              p.title.toLowerCase().includes(glossaryTitle.toLowerCase())
+            )
+          : gPages[0];
+        proposals.push({
+          id: generateId("tool"),
+          toolName: "UPSERT_GLOSSARY_ENTRY",
+          previewSummary: target
+            ? `Salvar "${term}" no glossário "${target.title}"`
+            : `Criar glossário "${glossaryTitle || "Glossário Geral"}" e salvar "${term}"`,
+          previewLines: [`${term}${category ? ` [${category}]` : ""}: ${definition}`],
+          arguments: {
+            glossaryPageId: target?.id ?? "",
+            glossaryTitle: target?.title ?? glossaryTitle ?? "Glossário Geral",
+            term,
+            definition,
+            category,
+            aliases,
+          },
+          status: "AWAITING_CONFIRMATION",
+        });
+        return { proposed: true, term };
+      },
+    }),
+
+    proposeDeleteGlossaryEntry: tool({
+      description: "Remove uma palavra de um glossário existente.",
+      parameters: z.object({
+        term: z.string(),
+        glossaryTitle: z.string().optional(),
+      }),
+      execute: async ({ term, glossaryTitle }) => {
+        const gPages = payload.pages.filter((p) => !p.isInTrash && p.kind === "GLOSSARY");
+        for (const gp of gPages) {
+          if (
+            glossaryTitle &&
+            !gp.title.toLowerCase().includes(glossaryTitle.toLowerCase())
+          ) {
+            continue;
+          }
+          const entry = payload.glossaries?.[gp.id]?.entries.find(
+            (e) => e.term.trim().toLowerCase() === term.trim().toLowerCase()
+          );
+          if (entry) {
+            proposals.push({
+              id: generateId("tool"),
+              toolName: "DELETE_GLOSSARY_ENTRY",
+              previewSummary: `Remover "${entry.term}" do glossário "${gp.title}"`,
+              arguments: { glossaryPageId: gp.id, entryId: entry.id },
+              status: "AWAITING_CONFIRMATION",
+            });
+            return { proposed: true, removed: entry.term, glossary: gp.title };
+          }
+        }
+        return { proposed: false, error: `Termo "${term}" não encontrado nos glossários.` };
+      },
+    }),
   };
 
   return {

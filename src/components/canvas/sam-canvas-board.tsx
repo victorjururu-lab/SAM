@@ -43,6 +43,11 @@ import { useWorkspaceStore } from "@/stores/workspace-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { DEFAULT_APPEARANCE } from "@/types/appearance";
 import { applyAutocorrectInTextareaValue } from "@/lib/editor/pt-br-autocorrect";
+import {
+  buildGlossaryLookup,
+  type GlossaryLookupIndex,
+} from "@/lib/glossary/glossary-matcher";
+import { GlossaryHighlightedText } from "@/components/glossary/glossary-tooltip";
 import { samPrompt } from "@/stores/dialog-store";
 import { uploadSamFile } from "@/lib/upload/upload-media";
 import { useResolvedMediaUrl } from "@/lib/storage/local-media-store";
@@ -236,7 +241,10 @@ function closestSideToPoint(
 }
 
 /** Renderiza formatação simples (**negrito**, *itálico*, marcadores) nas caixas de texto fora do modo edição */
-function renderMinimalCardText(text: string): React.ReactNode {
+function renderMinimalCardText(
+  text: string,
+  glossaryLookup?: GlossaryLookupIndex
+): React.ReactNode {
   if (!text.trim()) {
     return (
       <span className="text-sam-ink-faint italic">
@@ -244,6 +252,12 @@ function renderMinimalCardText(text: string): React.ReactNode {
       </span>
     );
   }
+  const renderRun = (run: string) =>
+    glossaryLookup?.regex ? (
+      <GlossaryHighlightedText text={run} lookup={glossaryLookup} />
+    ) : (
+      run
+    );
   const lines = text.split("\n");
   return (
     <div className="space-y-1">
@@ -256,24 +270,36 @@ function renderMinimalCardText(text: string): React.ReactNode {
         let m: RegExpExecArray | null;
         let k = 0;
         while ((m = regex.exec(content))) {
-          if (m.index > last) parts.push(content.slice(last, m.index));
+          if (m.index > last) {
+            parts.push(
+              <React.Fragment key={k++}>
+                {renderRun(content.slice(last, m.index))}
+              </React.Fragment>
+            );
+          }
           const tok = m[0];
           if (tok.startsWith("**")) {
             parts.push(
               <strong key={k++} className="font-semibold text-sam-ink-primary">
-                {tok.slice(2, -2)}
+                {renderRun(tok.slice(2, -2))}
               </strong>
             );
           } else {
             parts.push(
               <em key={k++} className="italic">
-                {tok.slice(1, -1)}
+                {renderRun(tok.slice(1, -1))}
               </em>
             );
           }
           last = m.index + tok.length;
         }
-        if (last < content.length) parts.push(content.slice(last));
+        if (last < content.length) {
+          parts.push(
+            <React.Fragment key={k++}>
+              {renderRun(content.slice(last))}
+            </React.Fragment>
+          );
+        }
         return (
           <div
             key={i}
@@ -316,6 +342,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const {
     activeVaultId,
     canvases,
+    glossaries,
     pages,
     blocks,
     updatePage,
@@ -356,6 +383,10 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const spellcheckConfig = useAppearanceStore(
     (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
+  );
+  const glossaryLookup = useMemo(
+    () => buildGlossaryLookup(pages, glossaries),
+    [pages, glossaries]
   );
 
   const displayNodes = useMemo(
@@ -2855,13 +2886,20 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                     />
                   ) : (
                     <div className="w-full h-full text-sam-ink-primary">
-                      {renderMinimalCardText(node.text ?? "")}
+                      {renderMinimalCardText(node.text ?? "", glossaryLookup)}
                     </div>
                   ))}
 
                 {node.type === "NOTE_CARD" && (
                   <p className="text-[12px] text-sam-ink-secondary leading-relaxed line-clamp-6">
-                    {linkedPreview || "Nota vazia — dê duplo clique para abrir e escrever."}
+                    {linkedPreview ? (
+                      <GlossaryHighlightedText
+                        text={linkedPreview}
+                        lookup={glossaryLookup}
+                      />
+                    ) : (
+                      "Nota vazia — dê duplo clique para abrir e escrever."
+                    )}
                   </p>
                 )}
 

@@ -4,6 +4,7 @@ import React from "react";
 import {
   AlertTriangle,
   Archive,
+  BookA,
   BookOpen,
   Bookmark,
   Briefcase,
@@ -202,6 +203,7 @@ export function SamPageIcon({
 }) {
   const cls = cn("shrink-0", className);
   if (kind === "CANVAS") return <Palette className={cls} />;
+  if (kind === "GLOSSARY") return <BookA className={cls} />;
   if (kind === "COLLECTION") return <LayoutGrid className={cls} />;
   if (kind === "GRAPH_GLOBAL") return <Network className={cls} />;
   if (kind === "FOLDER") {

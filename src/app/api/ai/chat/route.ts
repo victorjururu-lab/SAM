@@ -19,6 +19,7 @@ import {
   activeFolders,
   activeNotes,
   buildSmartContextForLlm,
+  buildGlossaryPromptContext,
   getPageMarkdown,
   type SamAiPayload,
 } from "@/lib/ai/context/workspace-context";
@@ -96,8 +97,17 @@ function buildCacheKey(question: string, payload: SamAiPayload, provider: string
     .map((r) => `${r.id}:${r.label}:${r.remindAt}:${r.triggered ? 1 : 0}`)
     .sort()
     .join("|");
+  const glossaryStamp = simpleHash(
+    Object.entries(payload.glossaries ?? {})
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(
+        ([gid, g]) =>
+          `${gid}:${g.updatedAt ?? ""}:${(g.entries ?? []).map((e) => `${e.id}=${e.term}:${e.definition}`).join(",")}`
+      )
+      .join(";")
+  );
   return simpleHash(
-    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.scopeDatabaseId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}:${canvasStamp}:${cellsStamp}:${simpleHash(remStamp)}`
+    `${provider}:${answerLength}:${payload.vaultId}:${payload.scopeType}:${payload.scopePageId ?? ""}:${payload.scopeDatabaseId ?? ""}:${payload.mode ?? "CHAT"}:${question.trim().toLowerCase()}:${vaultStamp}:${canvasStamp}:${cellsStamp}:${simpleHash(remStamp)}:${glossaryStamp}`
   );
 }
 
@@ -283,6 +293,7 @@ export async function POST(request: Request) {
             maxTotalChars,
             maxPerPageChars,
           });
+          const glossaryContext = buildGlossaryPromptContext(payload, question);
 
           return `Você é o SAM, um assistente pessoal amigável, acolhedor, direto e extremamente confiável integrado ao Sistema de Anotações e Mapeamento do usuário.
 DATA E HORA ATUAL: ${payload.nowIso}
@@ -295,12 +306,13 @@ REGRAS DE OURO DE PRECISÃO E CLAREZA:
 2. NUNCA invente informações sobre as anotações pessoais do usuário. Se a informação não estiver nas fontes abaixo (nem após usar searchNotes/readFullNote), diga com clareza e simpatia: "Não encontrei isso anotado no seu cofre" e ofereça registrar.
 3. Estilo de resposta: ${config.preferences.answerLength === "SHORT" ? "seja objetivo e curto por padrão (vá direto ao ponto em poucos parágrafos ou tópicos; o usuário pode pedir 'explique mais' se quiser)." : "dê explicações mais completas, bem estruturadas em tópicos."}
 4. Quando precisar de mais detalhes, comparar notas, checar contradições de histórias/RPG, traduzir mantendo links, montar fichas, cartões de estudo ou linha do tempo, USE as ferramentas de leitura (readFullNote, searchNotes, listAllTasks, analyzeVaultHealth, getTimelineForTopic, suggestOrganization) antes de responder.
-5. ${config.preferences.readOnly ? "MODO SÓ LER ATIVO: você NÃO tem permissão para alterar nada no cofre. Apenas responda, analise e oriente." : "Sempre que o usuário pedir para anotar, criar nota, tarefa, lembrete, organizar em pastas, aplicar tags, conectar notas, limpar o cofre ou criar um mapa mental (Canvas), USE as ferramentas propose* correspondentes — elas mostram uma prévia segura para o usuário confirmar com 1 clique."}
+5. ${config.preferences.readOnly ? "MODO SÓ LER ATIVO: você NÃO tem permissão para alterar nada no cofre. Apenas responda, analise e oriente." : "Sempre que o usuário pedir para anotar, criar nota, tarefa, lembrete, organizar em pastas, aplicar tags, conectar notas, limpar o cofre, criar um mapa mental (Canvas) ou criar/editar/remover termos em glossários, USE as ferramentas propose* correspondentes — elas mostram uma prévia segura para o usuário confirmar com 1 clique."}
 6. Se o usuário enviar uma foto (recibo, lousa, página de livro, anotação à mão) ou PDF, leia cuidadosamente todo o conteúdo visível, transcreva os pontos principais e ofereça salvar em uma nota organizada.
 7. Quando responder com base nas notas, cite naturalmente o nome da nota em negrito (ex: **Viagem para Lisboa**). Quando responder usando trechos de um PDF anexado, cite também o nome do arquivo e o número da página (ex: **Livro do Jogador.pdf, Pág. 195**).
 
 ${memoriesBlock}
 
+${glossaryContext ? `${glossaryContext}\n` : ""}
 ${modeInstruction}
 
 ${SAM_APP_HELP_GUIDE}

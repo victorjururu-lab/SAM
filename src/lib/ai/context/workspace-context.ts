@@ -4,6 +4,7 @@ import type {
   SamCellValue,
   SamDatabase,
   SamDatabaseProperty,
+  SamGlossaryData,
   SamPage,
   SamRagChunk,
   SamReminder,
@@ -62,6 +63,7 @@ export interface SamAiPayload {
   cellValues: Record<string, Record<string, SamCellValue>>;
   reminders: SamReminder[];
   canvases?: Record<string, SamCanvasBoardData>;
+  glossaries?: Record<string, SamGlossaryData>;
   ragChunks: Array<Omit<SamRagChunk, "embedding">>;
   history: SamAiHistoryTurn[];
   attachments?: SamAiAttachment[];
@@ -222,8 +224,71 @@ export function getPageMarkdown(
       }
     }
   }
+  // Glossário personalizado: lista todos os termos, variações, categorias e definições
+  const glossary = payload.glossaries?.[page.id];
+  if (glossary) {
+    if (glossary.description?.trim()) {
+      lines.push(`Descrição/Gênero: ${glossary.description.trim()}`);
+    }
+    if (glossary.entries.length > 0) {
+      lines.push("## Termos do Glossário");
+      for (const e of glossary.entries) {
+        const cat = e.category ? ` [${e.category}]` : "";
+        const aliases =
+          e.aliases && e.aliases.length > 0
+            ? ` (variações: ${e.aliases.join(", ")})`
+            : "";
+        lines.push(`- **${e.term}**${cat}${aliases}: ${e.definition}`);
+      }
+    } else {
+      lines.push("Glossário ainda sem termos cadastrados.");
+    }
+  }
   const text = lines.join("\n");
   return text.length > maxChars ? `${text.slice(0, maxChars)}\n…(continua)` : text;
+}
+
+/**
+ * Monta o contexto de glossários relevante para uma pergunta (resumo dos glossários
+ * existentes + definições completas dos termos citados na pergunta).
+ */
+export function buildGlossaryPromptContext(
+  payload: SamAiPayload,
+  question: string
+): string {
+  const activeGlossaries = payload.pages.filter(
+    (p) => !p.isInTrash && p.kind === "GLOSSARY"
+  );
+  if (activeGlossaries.length === 0 || !payload.glossaries) return "";
+
+  const qLower = normalizeText(question);
+  const matchedLines: string[] = [];
+  const summaryParts: string[] = [];
+
+  for (const gp of activeGlossaries) {
+    const gData = payload.glossaries[gp.id];
+    const entries = gData?.entries ?? [];
+    summaryParts.push(`"${gp.title}" (${entries.length} termo${entries.length !== 1 ? "s" : ""})`);
+    for (const e of entries) {
+      const candidates = [e.term, ...(e.aliases ?? [])]
+        .map((c) => normalizeText(c))
+        .filter((c) => c.length >= 2);
+      if (candidates.some((c) => qLower.includes(c))) {
+        const cat = e.category ? ` [${e.category}]` : "";
+        matchedLines.push(`- **${e.term}**${cat} (${gp.title}): ${e.definition}`);
+      }
+    }
+  }
+
+  const sections: string[] = [
+    `GLOSSÁRIOS EXISTENTES NO COFRE: ${summaryParts.join(", ")}`,
+  ];
+  if (matchedLines.length > 0) {
+    sections.push(
+      `DEFINIÇÕES DO GLOSSÁRIO RELEVANTES PARA ESTA PERGUNTA:\n${matchedLines.slice(0, 20).join("\n")}`
+    );
+  }
+  return sections.join("\n");
 }
 
 /**

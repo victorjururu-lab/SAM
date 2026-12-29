@@ -22,6 +22,7 @@ import {
 } from "@/components/database/database-container";
 import { PropertyCellEditor } from "@/components/database/properties/property-cell-editor";
 import { SamCanvasBoard } from "@/components/canvas/sam-canvas-board";
+import { SamGlossaryView } from "@/components/glossary/sam-glossary-view";
 import { SamGraphView } from "@/components/graph/sam-graph-view";
 import { SamTasksInboxView } from "@/components/tasks/sam-tasks-inbox";
 import { SamTemplatesModal } from "@/components/templates/sam-templates-modal";
@@ -63,6 +64,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     openPageInTab,
     createPage,
     createCanvasPage,
+    createGlossaryPage,
     isSearchOpen,
     setSearchOpen,
     isSidebarOpen,
@@ -404,6 +406,13 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
               </button>
               <button
                 type="button"
+                onClick={() => createGlossaryPage("Novo Glossário", null)}
+                className="px-3.5 py-2 rounded-sam-md bg-sam-surface border border-sam-border text-sam-ink-primary hover:border-violet-500/50 transition-colors"
+              >
+                + Novo Glossário
+              </button>
+              <button
+                type="button"
                 onClick={() => setSearchOpen(true)}
                 className="px-3.5 py-2 rounded-sam-md bg-sam-surface border border-sam-border text-sam-ink-secondary hover:text-sam-ink-primary transition-colors"
               >
@@ -437,6 +446,10 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
     if (tabPage.kind === "CANVAS") {
       return <SamCanvasBoard key={tabPage.id} page={tabPage} />;
+    }
+
+    if (tabPage.kind === "GLOSSARY") {
+      return <SamGlossaryView key={tabPage.id} page={tabPage} />;
     }
 
     const hostedFullPageDb = databases.find(

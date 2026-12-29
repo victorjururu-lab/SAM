@@ -45,6 +45,12 @@ import {
   applyAutocorrectInEditable,
   applyAutocorrectInTextareaValue,
 } from "@/lib/editor/pt-br-autocorrect";
+import {
+  buildGlossaryLookup,
+  findGlossaryEntriesInText,
+  type GlossaryLookupIndex,
+} from "@/lib/glossary/glossary-matcher";
+import { GlossaryHtmlViewer } from "@/components/glossary/glossary-tooltip";
 import { DEFAULT_APPEARANCE } from "@/types/appearance";
 import type { BlockType, SamBlock, SamPage } from "@/types/workspace";
 import type { SamColorToken } from "@/types/blocks";
@@ -258,6 +264,12 @@ export function SamBlockEditor({
   const appearanceLayout = useAppearanceStore((s) => s.config.layout);
   const spellcheckConfig = useAppearanceStore(
     (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
+  );
+  const glossaryPages = useWorkspaceStore((s) => s.pages);
+  const glossariesMap = useWorkspaceStore((s) => s.glossaries);
+  const glossaryLookup = React.useMemo(
+    () => buildGlossaryLookup(glossaryPages, glossariesMap),
+    [glossaryPages, glossariesMap]
   );
   const [showQuickToolbar, setShowQuickToolbar] = useState(false);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
@@ -589,6 +601,7 @@ export function SamBlockEditor({
         }
         readOnly={page.isLocked}
         isAnyBlockDragging={Boolean(activeDragBlockId)}
+        glossaryLookup={glossaryLookup}
         isHighlighted={highlightedBlockId === blk.id}
         isSelected={selectedBlockIds.includes(blk.id)}
         onToggleSelect={() => toggleBlockSelection(blk.id)}
@@ -1342,6 +1355,7 @@ interface SingleBlockRowProps {
   numberedIndex: number;
   readOnly: boolean;
   isAnyBlockDragging: boolean;
+  glossaryLookup: GlossaryLookupIndex;
   isHighlighted: boolean;
   isSelected: boolean;
   onToggleSelect: () => void;
@@ -1368,6 +1382,7 @@ function SingleBlockRow({
   numberedIndex,
   readOnly,
   isAnyBlockDragging,
+  glossaryLookup,
   isHighlighted,
   isSelected,
   onToggleSelect,
@@ -1394,6 +1409,7 @@ function SingleBlockRow({
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [menuUpward, setMenuUpward] = useState(false);
+  const [isBlockFocused, setIsBlockFocused] = useState(false);
   const editableRef = useRef<HTMLDivElement>(null);
   const lastUndoRevRef = useRef(undoRevision);
   const inputFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1980,27 +1996,77 @@ function SingleBlockRow({
           ? "Item da lista... (Enter = próximo item · Shift+Enter = nova linha)"
           : "Escreva aqui... (Enter = nova linha · + = novo bloco · / = inserir)";
 
+    const hasGlossaryMatch = Boolean(
+      glossaryLookup.regex &&
+        block.plainText &&
+        findGlossaryEntriesInText(block.plainText, glossaryLookup, 1).length > 0
+    );
+
     const editableNode = (
-      <div
-        ref={editableRef}
-        data-sam-editable={block.id}
-        contentEditable={!readOnly}
-        suppressContentEditableWarning
-        lang="pt-BR"
-        spellCheck={spellcheckConfig.nativeSpellCheck}
-        autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
-        onInput={handleInput}
-        onBlur={flushPendingInput}
-        onKeyDown={handleKeyDown}
-        onMouseDown={handleLinkMouseDown}
-        onAuxClick={(e) => e.preventDefault()}
-        onClick={handleEditorClick}
-        data-placeholder={placeholderText}
-        className={cn(
-          "flex-1 min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
-          typographyClass
+      <div className="relative flex-1 min-w-0">
+        {!isBlockFocused && hasGlossaryMatch && (
+          <GlossaryHtmlViewer
+            html={sanitizeInlineHtml(block.html)}
+            lookup={glossaryLookup}
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.closest(linkSelector)) {
+                handleLinkMouseDown(e);
+              }
+            }}
+            onClick={(e) => {
+              const target = e.target as HTMLElement;
+              if (target.closest(linkSelector)) {
+                handleEditorClick(e);
+                return;
+              }
+              if (target.closest("[data-glossary-term]")) {
+                const isCoarse =
+                  typeof window !== "undefined" &&
+                  window.matchMedia?.("(pointer: coarse)").matches;
+                if (isCoarse) return;
+              }
+              if (!readOnly) {
+                setIsBlockFocused(true);
+                requestAnimationFrame(() => {
+                  editableRef.current?.focus();
+                });
+              }
+            }}
+            className={cn(
+              "w-full min-w-0 whitespace-pre-wrap cursor-text",
+              typographyClass
+            )}
+          />
         )}
-      />
+        <div
+          ref={editableRef}
+          data-sam-editable={block.id}
+          contentEditable={!readOnly}
+          suppressContentEditableWarning
+          lang="pt-BR"
+          spellCheck={spellcheckConfig.nativeSpellCheck}
+          autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
+          onInput={handleInput}
+          onFocus={() => setIsBlockFocused(true)}
+          onBlur={() => {
+            flushPendingInput();
+            setIsBlockFocused(false);
+          }}
+          onKeyDown={handleKeyDown}
+          onMouseDown={handleLinkMouseDown}
+          onAuxClick={(e) => e.preventDefault()}
+          onClick={handleEditorClick}
+          data-placeholder={placeholderText}
+          className={cn(
+            "w-full min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
+            typographyClass,
+            !isBlockFocused &&
+              hasGlossaryMatch &&
+              "absolute inset-0 opacity-0 pointer-events-none"
+          )}
+        />
+      </div>
     );
 
     if (block.type === "CALLOUT") {
