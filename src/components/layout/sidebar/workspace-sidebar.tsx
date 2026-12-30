@@ -361,11 +361,11 @@ export function WorkspaceSidebar() {
       {/* Fundo escuro no celular para fechar a gaveta ao tocar fora */}
       <div
         onClick={() => setSidebarOpen(false)}
-        className="md:hidden fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px]"
+        className="md:hidden fixed inset-0 z-40 bg-black/45 backdrop-blur-[1px]"
       />
       <aside
         className={cn(
-          "fixed inset-y-0 z-40 w-[84vw] max-w-[300px] shadow-2xl md:static md:z-auto md:w-[var(--sam-sidebar-w,244px)] md:max-w-none md:shadow-none shrink-0 h-dvh md:h-full bg-sam-surface flex flex-col overflow-hidden",
+          "fixed inset-y-0 z-50 w-[84vw] max-w-[300px] shadow-2xl md:static md:z-auto md:w-[var(--sam-sidebar-w,244px)] md:max-w-none md:shadow-none shrink-0 h-dvh md:h-full bg-sam-surface flex flex-col overflow-hidden",
           sidebarSide === "right"
             ? "right-0 border-l border-sam-border"
             : "left-0 border-r border-sam-border"

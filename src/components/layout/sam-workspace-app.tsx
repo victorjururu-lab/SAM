@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import type { SamWorkspacePane } from "@/types/workspace";
 import { WorkspaceIconRibbon } from "@/components/layout/ribbon/workspace-ribbon";
@@ -58,6 +58,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     databases,
     properties,
     panes,
+    focusedPaneId,
     splitDirection,
     splitRatio,
     setSplitRatio,
@@ -112,14 +113,19 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
   }, [hydrateAppearance]);
 
   // No celular, inicia com os painéis laterais recolhidos para abrir direto na nota em tela cheia
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
+
   useEffect(() => {
     if (typeof window === "undefined") return;
-    if (window.innerWidth < 768) {
+    const initialMobile = window.innerWidth < 768;
+    setIsMobileViewport(initialMobile);
+    if (initialMobile) {
       setSidebarOpen(false);
       setAiPanelOpen(false);
     }
     const mq = window.matchMedia("(max-width: 767px)");
     const onChange = (ev: MediaQueryListEvent) => {
+      setIsMobileViewport(ev.matches);
       if (ev.matches) {
         setSidebarOpen(false);
       }
@@ -586,8 +592,11 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     );
   }
 
-  const visiblePanes =
-    splitDirection === "NONE" ? panes.slice(0, 1) : panes.slice(0, 2);
+  const visiblePanes = isMobileViewport
+    ? [panes.find((p) => p.id === focusedPaneId) ?? panes[0]].filter(Boolean)
+    : splitDirection === "NONE"
+      ? panes.slice(0, 1)
+      : panes.slice(0, 2);
 
   const { layout, background } = appearance;
   const zen = layout.zenMode;

@@ -220,7 +220,8 @@ export function WorkspaceTopbar() {
   return (
     <header
       className={cn(
-        "h-12 md:h-11 px-3 bg-sam-canvas flex items-center justify-between gap-2 shrink-0 relative z-40",
+        "h-12 md:h-11 px-3 bg-sam-canvas flex items-center justify-between gap-2 shrink-0 relative",
+        settingsOpen || layoutsOpen ? "z-40" : "z-20",
         isBottom
           ? "border-t border-sam-border/80"
           : "border-b border-sam-border/80"
