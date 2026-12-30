@@ -404,14 +404,17 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     [board.nodes, liveNodeOverrides]
   );
 
-  // Persiste pan e zoom do quadro com debounce (sem poluir o Ctrl+Z)
+  // Persiste pan e zoom do quadro com debounce (sem poluir o Ctrl+Z) e garante flush ao trocar de aba
   const viewportInitRef = useRef(true);
+  const viewportDirtyRef = useRef(false);
   useEffect(() => {
     if (viewportInitRef.current) {
       viewportInitRef.current = false;
       return;
     }
+    viewportDirtyRef.current = true;
     const timer = window.setTimeout(() => {
+      viewportDirtyRef.current = false;
       setCanvasViewport(page.id, {
         x: Math.round(pan.x),
         y: Math.round(pan.y),
@@ -420,6 +423,19 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     }, 450);
     return () => window.clearTimeout(timer);
   }, [page.id, pan.x, pan.y, setCanvasViewport, zoom]);
+
+  useEffect(() => {
+    return () => {
+      if (viewportDirtyRef.current) {
+        viewportDirtyRef.current = false;
+        setCanvasViewport(page.id, {
+          x: Math.round(panRef.current.x),
+          y: Math.round(panRef.current.y),
+          zoom: zoomRef.current,
+        });
+      }
+    };
+  }, [page.id, setCanvasViewport]);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
@@ -696,6 +712,17 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       }
 
       if (inInput) return;
+      if (document.querySelector('[role="dialog"]')) return;
+
+      const activeEl = document.activeElement as HTMLElement | null;
+      const focusInsideOtherPane = Boolean(
+        activeEl &&
+          activeEl !== document.body &&
+          boardRef.current &&
+          !boardRef.current.contains(activeEl) &&
+          activeEl.closest("main")
+      );
+      if (focusInsideOtherPane) return;
 
       const mod = e.ctrlKey || e.metaKey;
       const lower = e.key.toLowerCase();
@@ -712,14 +739,13 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
         e.preventDefault();
         handleSelectAllNodes();
       } else if (mod && lower === "c" && selectedIds.length > 0) {
+        const textSel = window.getSelection()?.toString() ?? "";
+        if (textSel.trim().length > 0) return;
         e.preventDefault();
         handleCopySelected();
       } else if (mod && lower === "d" && selectedIds.length > 0) {
         e.preventDefault();
         handleDuplicateByIds();
-      } else if (mod && lower === "v" && canvasClipboardCache?.nodes.length) {
-        e.preventDefault();
-        handlePasteClipboard();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1017,7 +1043,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           Math.hypot(act.startClientX - prev.x, act.startClientY - prev.y) < 42
         ) {
           lastEmptyTapRef.current = null;
-          createTextCardAt(false, act.startWorld.x - 130, act.startWorld.y - 75);
+          createTextCardAt(false, act.startWorld.x - 110, act.startWorld.y - 38);
         } else {
           lastEmptyTapRef.current = {
             time: now,
@@ -1152,13 +1178,19 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       setLiveNodeOverrides({});
       setSnapGuides({});
       if (hasMoved) {
-        updateCanvasNodesBatch(
-          page.id,
-          latestPositions.map((p) => ({
-            id: p.id,
-            patch: { x: p.x, y: p.y },
-          }))
-        );
+        const changed = latestPositions.some((pos) => {
+          const init = initialPositions.find((p) => p.id === pos.id);
+          return init && (init.x !== pos.x || init.y !== pos.y);
+        });
+        if (changed) {
+          updateCanvasNodesBatch(
+            page.id,
+            latestPositions.map((p) => ({
+              id: p.id,
+              patch: { x: p.x, y: p.y },
+            }))
+          );
+        }
       }
     };
     activeDragCleanupRef.current = onUp;
@@ -1216,11 +1248,18 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           setEditingFocusTarget(clickedNode.type === "GROUP_CARD" ? "title" : "body");
           return;
         }
+        if (clickedNode.linkedPageId) {
+          openPageInTab(clickedNode.linkedPageId, { inNewTab: true });
+          return;
+        }
       } else {
         lastTapRef.current = { nodeId: clickedNode.id, time: now };
       }
     }
 
+    setEditingNodeId(null);
+    setTextMenuOpen(false);
+    setNotePickerOpen(false);
     setColorPickerOpen(false);
     setAlignMenuOpen(false);
     setMobileMoreOpen(false);
@@ -1712,7 +1751,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
     if ((e.target as HTMLElement).closest("[data-canvas-ui]")) return;
     if ((e.target as HTMLElement).closest("[data-canvas-edge]")) return;
     const pt = screenToWorld(e.clientX, e.clientY);
-    createTextCardAt(false, pt.x - 130, pt.y - 75);
+    createTextCardAt(false, pt.x - 110, pt.y - 38);
   };
 
   const uploadFilesAsCanvasCards = async (
@@ -1833,6 +1872,9 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
   const uploadFilesAsCanvasCardsRef = useRef(uploadFilesAsCanvasCards);
   uploadFilesAsCanvasCardsRef.current = uploadFilesAsCanvasCards;
 
+  const handlePasteClipboardRef = useRef(handlePasteClipboard);
+  handlePasteClipboardRef.current = handlePasteClipboard;
+
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -1842,10 +1884,17 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           target.tagName === "TEXTAREA" ||
           target.isContentEditable);
       if (inInput) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const files = Array.from(e.clipboardData?.files ?? []);
-      if (files.length === 0) return;
-      e.preventDefault();
-      void uploadFilesAsCanvasCardsRef.current(files);
+      if (files.length > 0) {
+        e.preventDefault();
+        void uploadFilesAsCanvasCardsRef.current(files);
+        return;
+      }
+      if (canvasClipboardCache?.nodes.length) {
+        e.preventDefault();
+        handlePasteClipboardRef.current();
+      }
     };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
@@ -1936,7 +1985,10 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
       {/* Controles de Zoom + Alternador Mobile (Mover vs Selecionar Área) */}
       <div
         data-canvas-ui
-        className="absolute top-3 right-3 z-20 flex items-center gap-1 px-2 py-1 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs text-xs"
+        className={cn(
+          "absolute top-3 right-3 flex items-center gap-1 px-2 py-1 rounded-sam-lg bg-sam-elevated/90 backdrop-blur-md border border-sam-border shadow-xs text-xs",
+          mobileBoardMenuOpen ? "z-40" : "z-20"
+        )}
       >
         {/* Alternador de toque com 1 dedo para celular/tablet (Mover quadro vs Selecionar área) */}
         <div className="flex md:hidden items-center bg-sam-surface border border-sam-border rounded-sam-sm p-0.5 mr-1">
@@ -2267,6 +2319,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                   className="cursor-pointer"
                   onClick={(e) => {
                     e.stopPropagation();
+                    setEditingNodeId(null);
                     setSelectedIds([]);
                     setSelectedEdgeId(isEdgeSelected ? null : edge.id);
                   }}

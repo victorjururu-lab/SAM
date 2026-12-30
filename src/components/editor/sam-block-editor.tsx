@@ -88,7 +88,13 @@ import {
   exportPageToMarkdown,
   parseMarkdownToBlocks,
 } from "@/lib/import-export/converters";
-import { cn, copyTextSafely, sanitizeInlineHtml, stripHtmlToText } from "@/lib/utils/cn";
+import {
+  cn,
+  copyTextSafely,
+  escapeHtml,
+  sanitizeInlineHtml,
+  stripHtmlToText,
+} from "@/lib/utils/cn";
 import {
   inferBlockTypeForFile,
   uploadSamFile,
@@ -434,6 +440,19 @@ export function SamBlockEditor({
     "LIVE_PREVIEW"
   );
   const [rawMdDraft, setRawMdDraft] = useState("");
+  const rawMdInitialRef = useRef("");
+  const [rawMdDirty, setRawMdDirty] = useState(false);
+
+  useEffect(() => {
+    setEditorMode("LIVE_PREVIEW");
+    setRawMdDraft("");
+    rawMdInitialRef.current = "";
+    setRawMdDirty(false);
+    setActiveSlash(null);
+    setActiveMention(null);
+    setInlineAiState(null);
+    setSelectionToolbar(null);
+  }, [page.id]);
   const appearanceLayout = useAppearanceStore((s) => s.config.layout);
   const spellcheckConfig = useAppearanceStore(
     (s) => s.config.spellcheck ?? DEFAULT_APPEARANCE.spellcheck
@@ -785,10 +804,30 @@ export function SamBlockEditor({
 
   const handleSelectSlashItem = (block: SamBlock, item: SlashMenuItem) => {
     setActiveSlash(null);
-    const cleanText = block.plainText.replace(/\/[^\s]*$/, "").trim();
+    const scopeRoot = editorRootRef.current ?? document;
+    const domEl = scopeRoot.querySelector<HTMLElement>(
+      `[data-sam-editable="${block.id}"]`
+    );
+    const liveHtml = domEl ? domEl.innerHTML : block.html;
+    const cleanedHtml = sanitizeInlineHtml(
+      liveHtml
+        .replace(/(?:<br\s*\/?>)+$/i, "")
+        .replace(/(?:^|\s|&nbsp;|>)\/[a-zA-Z0-9À-ÿ_-]*$/, (m) => {
+          const lead = m.startsWith(">") ? ">" : "";
+          return lead;
+        })
+        .trim()
+    );
+    const cleanText = stripHtmlToText(cleanedHtml).trim();
+    const syncDom = (nextHtml: string) => {
+      if (domEl) {
+        domEl.innerHTML = nextHtml;
+      }
+    };
 
     if (item.type === "AI_INLINE") {
-      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      syncDom(cleanedHtml);
+      updateBlock(block.id, { html: cleanedHtml, plainText: cleanText });
       setInlineAiState({ blockId: block.id });
       return;
     }
@@ -798,7 +837,8 @@ export function SamBlockEditor({
     }
 
     if (item.type === "INLINE_DATABASE") {
-      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      syncDom(cleanedHtml);
+      updateBlock(block.id, { html: cleanedHtml, plainText: cleanText });
       createDatabase({
         hostPageId: page.id,
         displayMode: "INLINE",
@@ -815,11 +855,15 @@ export function SamBlockEditor({
     ) {
       addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
       if (!cleanText) deleteBlocks([block.id]);
-      else updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      else {
+        syncDom(cleanedHtml);
+        updateBlock(block.id, { html: cleanedHtml, plainText: cleanText });
+      }
       return;
     }
 
     if (!cleanText) {
+      syncDom("");
       updateBlock(block.id, {
         type: item.type,
         html: "",
@@ -840,7 +884,8 @@ export function SamBlockEditor({
                 : {},
       });
     } else {
-      updateBlock(block.id, { html: cleanText, plainText: cleanText });
+      syncDom(cleanedHtml);
+      updateBlock(block.id, { html: cleanedHtml, plainText: cleanText });
       addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
     }
   };
@@ -955,6 +1000,57 @@ export function SamBlockEditor({
                 const domEl = scopeRoot.querySelector(
                   `[data-sam-editable="${blk.id}"]`
                 ) as HTMLElement | null;
+                // Substitui apenas o gatilho [[... ou @... antes do cursor, preservando o texto seguinte!
+                const sel = window.getSelection();
+                if (
+                  domEl &&
+                  sel &&
+                  sel.rangeCount > 0 &&
+                  domEl.contains(sel.anchorNode) &&
+                  sel.anchorNode?.nodeType === Node.TEXT_NODE
+                ) {
+                  const textNode = sel.anchorNode as Text;
+                  const caretOff = sel.anchorOffset;
+                  const val = textNode.nodeValue ?? "";
+                  const before = val.slice(0, caretOff);
+                  const after = val.slice(caretOff);
+                  const match =
+                    activeMention.mode === "WIKI_LINK"
+                      ? before.match(/\[\[[^\]]*$/)
+                      : before.match(/(?:^|\s)@[^\s@<>]*$/);
+                  if (match) {
+                    const keepSpace =
+                      activeMention.mode === "AT_MENTION" &&
+                      match[0].startsWith(" ")
+                        ? " "
+                        : "";
+                    const startOff = match.index! + keepSpace.length;
+                    const range = document.createRange();
+                    range.setStart(textNode, startOff);
+                    range.setEnd(textNode, caretOff);
+                    range.deleteContents();
+                    const tpl = document.createElement("template");
+                    tpl.innerHTML = sanitizeInlineHtml(`${chipHtml}&nbsp;`);
+                    const frag = tpl.content;
+                    const lastInserted = frag.lastChild;
+                    range.insertNode(frag);
+                    if (lastInserted) {
+                      const nextRange = document.createRange();
+                      nextRange.setStartAfter(lastInserted);
+                      nextRange.collapse(true);
+                      sel.removeAllRanges();
+                      sel.addRange(nextRange);
+                    } else if (after.length === 0) {
+                      placeCaretAtEnd(domEl);
+                    }
+                    updateBlock(blk.id, {
+                      html: sanitizeInlineHtml(domEl.innerHTML),
+                      plainText: domEl.innerText,
+                    });
+                    setActiveMention(null);
+                    return;
+                  }
+                }
                 const sourceHtml = domEl?.innerHTML ?? blk.html;
                 const cleanedHtml = sourceHtml
                   .replace(/(?:<br\s*\/?>)+$/i, "")
@@ -985,11 +1081,14 @@ export function SamBlockEditor({
                 const lines = output.split("\n").filter((l) => l.trim());
                 let cursorId = blk.id;
                 lines.forEach((line, i) => {
-                  const cleanLine = line.replace(/^- \[[ x]\]\s*/i, "");
+                  const cleanLine = line
+                    .replace(/^- \[[ x]\]\s*/i, "")
+                    .replace(/^[-*]\s+/, "");
+                  const safeLineHtml = escapeHtml(cleanLine);
                   if (i === 0 && !blk.plainText.trim()) {
                     updateBlock(blk.id, {
                       type: asTodos ? "TASK_ITEM" : "PARAGRAPH",
-                      html: cleanLine,
+                      html: safeLineHtml,
                       plainText: cleanLine,
                     });
                   } else {
@@ -999,7 +1098,7 @@ export function SamBlockEditor({
                       asTodos ? "TASK_ITEM" : "PARAGRAPH",
                       asTodos ? { checked: false } : {},
                       blk.parentBlockId,
-                      cleanLine
+                      safeLineHtml
                     );
                     cursorId = created.id;
                   }
@@ -1208,7 +1307,11 @@ export function SamBlockEditor({
                 <button
                   type="button"
                   onClick={() => {
-                    if (editorMode === "RAW_MARKDOWN") {
+                    if (
+                      editorMode === "RAW_MARKDOWN" &&
+                      !page.isLocked &&
+                      rawMdDirty
+                    ) {
                       const parsed = parseMarkdownToBlocks(
                         `# ${page.title}\n${rawMdDraft}`,
                         page.id,
@@ -1224,6 +1327,7 @@ export function SamBlockEditor({
                       });
                       replacePageBlocksWithParsed(page.id, linkedBlocks);
                     }
+                    setRawMdDirty(false);
                     setEditorMode("LIVE_PREVIEW");
                   }}
                   className={cn(
@@ -1243,6 +1347,8 @@ export function SamBlockEditor({
                       .replace(/^\*Apelidos:[^\n]+\n?/m, "")
                       .replace(/^\*Tags:[^\n]+\n?/m, "")
                       .trim();
+                    rawMdInitialRef.current = md;
+                    setRawMdDirty(false);
                     setRawMdDraft(md);
                     setEditorMode("RAW_MARKDOWN");
                   }}
@@ -1553,6 +1659,7 @@ export function SamBlockEditor({
                 const nativeEvt = e.nativeEvent as InputEvent;
                 if (nativeEvt?.isComposing) {
                   setRawMdDraft(el.value);
+                  setRawMdDirty(el.value !== rawMdInitialRef.current);
                   return;
                 }
                 const corrected = applyAutocorrectInTextareaValue(
@@ -1563,11 +1670,13 @@ export function SamBlockEditor({
                 );
                 if (corrected.changed) {
                   setRawMdDraft(corrected.value);
+                  setRawMdDirty(corrected.value !== rawMdInitialRef.current);
                   requestAnimationFrame(() => {
                     el.setSelectionRange(corrected.caret, corrected.caret);
                   });
                 } else {
                   setRawMdDraft(el.value);
+                  setRawMdDirty(el.value !== rawMdInitialRef.current);
                 }
               }}
               rows={Math.max(16, rawMdDraft.split("\n").length + 3)}
@@ -1683,6 +1792,9 @@ function MultiColumnRow({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const colResizeCleanupRef = useRef<(() => void) | null>(null);
+  const [draftRatios, setDraftRatios] = useState<Record<string, number> | null>(
+    null
+  );
 
   useEffect(() => {
     return () => {
@@ -1691,7 +1803,7 @@ function MultiColumnRow({
     };
   }, []);
 
-  const startResize = (idx: number, e: React.MouseEvent) => {
+  const startResize = (idx: number, e: React.PointerEvent) => {
     if (readOnly) return;
     e.preventDefault();
     colResizeCleanupRef.current?.();
@@ -1704,28 +1816,37 @@ function MultiColumnRow({
     const startLeft = leftCol.props.widthRatio ?? 1 / columns.length;
     const startRight = rightCol.props.widthRatio ?? 1 / columns.length;
     const combined = startLeft + startRight;
+    let latestLeft = startLeft;
+    let latestRight = startRight;
+    let moved = false;
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const deltaRatio = (ev.clientX - startX) / Math.max(200, totalWidth);
-      const nextLeft = Math.max(
-        0.15,
-        Math.min(combined - 0.15, startLeft + deltaRatio)
+      latestLeft = Number(
+        Math.max(0.15, Math.min(combined - 0.15, startLeft + deltaRatio)).toFixed(4)
       );
-      const nextRight = Number((combined - nextLeft).toFixed(4));
-      onResize(leftCol.id, rightCol.id, Number(nextLeft.toFixed(4)), nextRight);
+      latestRight = Number((combined - latestLeft).toFixed(4));
+      moved = true;
+      setDraftRatios({ [leftCol.id]: latestLeft, [rightCol.id]: latestRight });
     };
 
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (colResizeCleanupRef.current === onUp) {
         colResizeCleanupRef.current = null;
+      }
+      setDraftRatios(null);
+      if (moved) {
+        onResize(leftCol.id, rightCol.id, latestLeft, latestRight);
       }
     };
 
     colResizeCleanupRef.current = onUp;
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   return (
@@ -1734,7 +1855,8 @@ function MultiColumnRow({
       className="my-2 flex flex-col md:flex-row items-stretch gap-2 w-full"
     >
       {columns.map((col, idx) => {
-        const ratio = col.props.widthRatio ?? 1 / columns.length;
+        const ratio =
+          draftRatios?.[col.id] ?? col.props.widthRatio ?? 1 / columns.length;
         return (
           <React.Fragment key={col.id}>
             <div
@@ -1745,8 +1867,8 @@ function MultiColumnRow({
             </div>
             {idx < columns.length - 1 && !readOnly && (
               <div
-                onMouseDown={(e) => startResize(idx, e)}
-                className="hidden md:flex w-2 cursor-col-resize items-center justify-center group shrink-0"
+                onPointerDown={(e) => startResize(idx, e)}
+                className="hidden md:flex w-2 cursor-col-resize items-center justify-center group shrink-0 touch-none"
               >
                 <div className="w-0.5 h-full min-h-[36px] rounded-full bg-sam-border/50 group-hover:bg-sam-accent" />
               </div>
@@ -2253,39 +2375,66 @@ function SingleBlockRow({
           scopeRoot.querySelectorAll<HTMLElement>("[data-sam-editable]")
         );
         const idx = editables.indexOf(el);
-        if (idx > 0) {
-          const prevEl = editables[idx - 1];
-          const prevBlockId = prevEl.getAttribute("data-sam-editable");
-          if (prevBlockId) {
+        const storeNow = useWorkspaceStore.getState();
+        const prevCandidate = idx > 0 ? editables[idx - 1] : null;
+        const prevBlockId = prevCandidate?.getAttribute("data-sam-editable") ?? null;
+        const prevBlockObj = prevBlockId
+          ? storeNow.blocks.find((b) => b.id === prevBlockId)
+          : null;
+        // Só mescla com o bloco anterior se pertencerem ao mesmo container (não cruza colunas nem apaga filhos!)
+        if (
+          prevCandidate &&
+          prevBlockId &&
+          prevBlockObj &&
+          prevBlockObj.parentBlockId === block.parentBlockId
+        ) {
+          const hasChildBlocks = storeNow.blocks.some(
+            (b) => b.pageId === block.pageId && b.parentBlockId === block.id
+          );
+          if (hasChildBlocks) {
+            // Protege blocos filhos contra deleção acidental ao dar Backspace no bloco pai
             e.preventDefault();
-            clearPendingInputTimer();
-            const joinOffset = prevEl.innerText.length;
-            const currentHtml = el.innerHTML;
-            const mergedHtml = sanitizeInlineHtml(
-              currentHtml ? `${prevEl.innerHTML}${currentHtml}` : prevEl.innerHTML
-            );
-            const mergedPlain = currentText
-              ? `${prevEl.innerText}${currentText}`
-              : prevEl.innerText;
-
-            prevEl.innerHTML = mergedHtml;
-            updateBlock(prevBlockId, {
-              html: mergedHtml,
-              plainText: mergedPlain,
-            });
-            deleteBlocks([block.id]);
-            requestAnimationFrame(() => {
-              placeCaretAtCharOffset(prevEl, joinOffset, {
-                ensureVisible: true,
-              });
-            });
             return;
           }
+          e.preventDefault();
+          clearPendingInputTimer();
+          const walker = document.createTreeWalker(
+            prevCandidate,
+            NodeFilter.SHOW_TEXT
+          );
+          let joinOffset = 0;
+          let tn: Node | null = walker.nextNode();
+          while (tn) {
+            joinOffset += tn.textContent?.length ?? 0;
+            tn = walker.nextNode();
+          }
+          const currentHtml = el.innerHTML;
+          const mergedHtml = sanitizeInlineHtml(
+            currentHtml
+              ? `${prevCandidate.innerHTML}${currentHtml}`
+              : prevCandidate.innerHTML
+          );
+          const mergedPlain = currentText
+            ? `${prevCandidate.innerText}${currentText}`
+            : prevCandidate.innerText;
+
+          prevCandidate.innerHTML = mergedHtml;
+          updateBlock(prevBlockId, {
+            html: mergedHtml,
+            plainText: mergedPlain,
+          });
+          deleteBlocks([block.id]);
+          requestAnimationFrame(() => {
+            placeCaretAtCharOffset(prevCandidate, joinOffset, {
+              ensureVisible: true,
+            });
+          });
+          return;
         } else if (currentText === "") {
           // Único bloco vazio não precisa apagar se for o único da página
-          const pageBlocksCount = useWorkspaceStore
-            .getState()
-            .blocks.filter((b) => b.pageId === block.pageId).length;
+          const pageBlocksCount = storeNow.blocks.filter(
+            (b) => b.pageId === block.pageId
+          ).length;
           if (pageBlocksCount > 1) {
             e.preventDefault();
             deleteBlocks([block.id]);
@@ -2340,7 +2489,15 @@ function SingleBlockRow({
       const newNode = tmp.firstElementChild;
       const host = editableRef.current;
       if (newNode && host) {
-        linkEl.replaceWith(newNode);
+        // Se o clique veio do GlossaryHtmlViewer (overlay), atualiza o nó equivalente no editableRef real
+        if (host.contains(linkEl)) {
+          linkEl.replaceWith(newNode);
+        } else {
+          const matching = Array.from(
+            host.querySelectorAll<HTMLElement>("[data-wiki-create]")
+          ).find((n) => n.getAttribute("data-wiki-create") === createTitle);
+          if (matching) matching.replaceWith(newNode);
+        }
         updateBlock(block.id, {
           html: host.innerHTML,
           plainText: host.innerText,

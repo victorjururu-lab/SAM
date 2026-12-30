@@ -2582,7 +2582,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       navigationHistory: nextNavHistory,
       ...(tab.kind === "PAGE" && tab.pageId
         ? { activePageId: tab.pageId }
-        : {}),
+        : { activePageId: "" }),
     });
     get().persistToServer();
   },
@@ -5288,6 +5288,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const state = get();
     const btnBlock = state.blocks.find((b) => b.id === blockId);
     if (!btnBlock || !btnBlock.props.automationSteps) return;
+    const hostPage = state.pages.find((p) => p.id === btnBlock.pageId);
+    if (hostPage?.isLocked) return;
 
     let cursorBlockId: string | null = btnBlock.id;
     for (const step of btnBlock.props.automationSteps) {

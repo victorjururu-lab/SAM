@@ -140,13 +140,14 @@ export function applyAppearanceToDocument(config: SamAppearanceConfig) {
   }
 }
 
-function saveToStorage(config: SamAppearanceConfig) {
-  if (typeof window === "undefined") return;
+function saveToStorage(config: SamAppearanceConfig): boolean {
+  if (typeof window === "undefined") return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
     window.localStorage.setItem("sam_theme", config.isDark ? "dark" : "light");
+    return true;
   } catch {
-    // Ignora quota excedida (ex: imagem muito grande)
+    return false;
   }
 }
 

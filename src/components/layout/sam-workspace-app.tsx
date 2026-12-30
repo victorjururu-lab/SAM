@@ -75,9 +75,12 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     isConnectionsPanelOpen,
     activePageId,
     isVaultSwitcherOpen,
+    isTemplatesModalOpen,
     isVersionHistoryOpen,
     isCommentsOpen,
     sidePeekPageId,
+    restorePageFromTrash,
+    closeTab,
     toastMessage,
   } = useWorkspaceStore();
 
@@ -165,11 +168,17 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
       if (isUndo || isRedo) {
         const target = e.target as HTMLElement | null;
+        const storeNow = useWorkspaceStore.getState();
         const isNativeLocalInput = Boolean(
           target?.tagName === "INPUT" ||
             target?.tagName === "TEXTAREA" ||
             target?.closest('[data-sam-native-undo="true"]') ||
-            useWorkspaceStore.getState().isSearchOpen
+            storeNow.isSearchOpen ||
+            storeNow.isVaultSwitcherOpen ||
+            storeNow.isTemplatesModalOpen ||
+            storeNow.isVersionHistoryOpen ||
+            storeNow.isCommentsOpen ||
+            Boolean(document.querySelector('[role="dialog"]'))
         );
         if (isNativeLocalInput) return;
 
@@ -305,6 +314,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     const overlayOpen = Boolean(
       isCustomizerOpen ||
         isSearchOpen ||
+        isTemplatesModalOpen ||
         isVaultSwitcherOpen ||
         isVersionHistoryOpen ||
         isCommentsOpen ||
@@ -338,6 +348,7 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     activePageId,
     isCustomizerOpen,
     isSearchOpen,
+    isTemplatesModalOpen,
     isVaultSwitcherOpen,
     isVersionHistoryOpen,
     isCommentsOpen,
@@ -347,14 +358,14 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
     isSidebarOpen,
   ]);
 
-  const startSplitResize = (e: React.MouseEvent) => {
+  const startSplitResize = (e: React.PointerEvent) => {
     e.preventDefault();
     splitResizeCleanupRef.current?.();
     const container = splitContainerRef.current;
     if (!container) return;
     const rect = container.getBoundingClientRect();
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       if (splitDirection === "VERTICAL") {
         setSplitRatio((ev.clientX - rect.left) / Math.max(200, rect.width));
       } else if (splitDirection === "HORIZONTAL") {
@@ -362,15 +373,17 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       }
     };
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (splitResizeCleanupRef.current === onUp) {
         splitResizeCleanupRef.current = null;
       }
     };
     splitResizeCleanupRef.current = onUp;
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   const renderPaneViewport = (pane: SamWorkspacePane) => {
@@ -437,14 +450,39 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
       return <SamTasksInboxView />;
     }
 
-    const tabPage =
-      pages.find((p) => p.id === activeTab.pageId && !p.isInTrash) ??
-      pages.find((p) => !p.isInTrash && p.kind !== "FOLDER");
+    const tabPage = pages.find(
+      (p) => p.id === activeTab.pageId && !p.isInTrash
+    );
 
     if (!tabPage) {
+      const trashedTarget = activeTab.pageId
+        ? pages.find((p) => p.id === activeTab.pageId && p.isInTrash)
+        : undefined;
       return (
-        <div className="p-12 text-center text-sm text-sam-ink-muted">
-          Crie uma nova nota para começar.
+        <div className="h-full flex flex-col items-center justify-center p-10 text-center gap-3 text-sm text-sam-ink-muted">
+          <p>
+            {trashedTarget
+              ? `"${trashedTarget.title || "Esta nota"}" está na Lixeira.`
+              : "Esta nota não está mais disponível."}
+          </p>
+          <div className="flex items-center gap-2">
+            {trashedTarget && (
+              <button
+                type="button"
+                onClick={() => restorePageFromTrash(trashedTarget.id)}
+                className="px-3 py-1.5 rounded-sam-md bg-sam-accent text-sam-accent-fg text-xs font-medium hover:opacity-90"
+              >
+                Restaurar nota
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => closeTab(pane.id, activeTab.id)}
+              className="px-3 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border text-xs text-sam-ink-primary hover:bg-sam-subtle"
+            >
+              Fechar aba
+            </button>
+          </div>
         </div>
       );
     }
@@ -675,10 +713,10 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
                     {idx === 0 && visiblePanes.length === 2 && (
                       <div
-                        onMouseDown={startSplitResize}
+                        onPointerDown={startSplitResize}
                         title="Arraste para redimensionar os painéis"
                         className={cn(
-                          "bg-sam-border hover:bg-sam-accent transition-colors shrink-0 z-20",
+                          "bg-sam-border hover:bg-sam-accent transition-colors shrink-0 z-20 touch-none",
                           splitDirection === "VERTICAL"
                             ? "w-1.5 cursor-col-resize"
                             : "h-1.5 cursor-row-resize"

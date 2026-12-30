@@ -55,7 +55,9 @@ export function SamTemplatesModal() {
       : SAM_BUILT_IN_TEMPLATES.filter((t) => t.category === category);
 
   const handleUseBuiltIn = (tpl: SamBuiltInTemplate) => {
-    const parsed = parseMarkdownToBlocks(tpl.markdown, "temp", currentUserId);
+    const today = new Date().toLocaleDateString("pt-BR");
+    const resolvedMd = tpl.markdown.replaceAll("{{TODAY}}", today);
+    const parsed = parseMarkdownToBlocks(resolvedMd, "temp", currentUserId);
     const created = importBlocksIntoNewPage(tpl.name, parsed.blocks, null, {
       navigate: true,
     });

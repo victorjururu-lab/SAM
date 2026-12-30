@@ -243,7 +243,7 @@ export function SamGlossaryView({ page }: { page: SamPage }) {
     a.href = url;
     a.download = `${(page.title || "glossario").replace(/[^\wÀ-ÿ-]+/g, "_")}.txt`;
     a.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast("Glossário exportado em .txt!");
   };
 

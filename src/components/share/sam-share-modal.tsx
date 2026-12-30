@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { isFirebaseClientEnabled, samFetch } from "@/lib/firebase/client";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { copyTextSafely } from "@/lib/utils/cn";
 import type { SamPage } from "@/types/workspace";
 
 interface ShareMeta {
@@ -166,15 +167,27 @@ export function SamShareModal({
 
   const handleCopy = async () => {
     if (!shareUrl) return;
-    try {
-      await navigator.clipboard.writeText(shareUrl);
+    const ok = await copyTextSafely(shareUrl);
+    if (ok) {
       setCopied(true);
       showToast("Link copiado!");
       setTimeout(() => setCopied(false), 1800);
-    } catch {
+    } else {
       showToast("Não foi possível copiar automaticamente.");
     }
   };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
 
   if (typeof document === "undefined") return null;
 

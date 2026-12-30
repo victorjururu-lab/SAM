@@ -100,18 +100,22 @@ export function PageSettingsPopover({ page, onClose }: Props) {
     onClose();
   };
 
+  const csvTargetDb =
+    hostedDb ??
+    (page.parentDatabaseId
+      ? databases.find((d) => d.id === page.parentDatabaseId)
+      : undefined);
+
   const handleExportCsv = () => {
-    const targetDb =
-      hostedDb ??
-      (page.parentDatabaseId
-        ? databases.find((d) => d.id === page.parentDatabaseId)
-        : databases[0]);
-    if (!targetDb) return;
+    if (!csvTargetDb) {
+      showToast("Esta nota não está vinculada a nenhuma coleção.");
+      return;
+    }
     const dbItems = pages.filter(
-      (p) => p.parentDatabaseId === targetDb.id && !p.isInTrash
+      (p) => p.parentDatabaseId === csvTargetDb.id && !p.isInTrash
     );
-    const dbProps = properties.filter((p) => p.databaseId === targetDb.id);
-    const csv = exportDatabaseToCsv(targetDb, dbItems, dbProps, cellValues);
+    const dbProps = properties.filter((p) => p.databaseId === csvTargetDb.id);
+    const csv = exportDatabaseToCsv(csvTargetDb, dbItems, dbProps, cellValues);
     triggerDownload(csv, `${safeSlug}.csv`, "text/csv");
     onClose();
   };
@@ -156,8 +160,14 @@ export function PageSettingsPopover({ page, onClose }: Props) {
         "temp",
         currentUserId
       );
+      const resolvedTitle =
+        (lower.endsWith(".md") || lower.endsWith(".markdown")) &&
+        title &&
+        title !== "Nota Importada"
+          ? title
+          : baseTitle;
       importBlocksIntoNewPage(
-        lower.endsWith(".md") || lower.endsWith(".markdown") ? title : baseTitle,
+        resolvedTitle,
         parsedBlocks,
         page.id,
         { navigate: i === fileList.length - 1 }
@@ -196,6 +206,7 @@ export function PageSettingsPopover({ page, onClose }: Props) {
       coverType: "IMAGE",
       coverValue: uploaded.url,
       coverPositionY: 50,
+      coverSizeMode: "CROPPED",
     });
     showToast("Capa aplicada! Use 'Reposicionar' na capa para arrastar e enquadrar.");
     onClose();
@@ -440,8 +451,14 @@ export function PageSettingsPopover({ page, onClose }: Props) {
             </button>
             <button
               type="button"
+              disabled={!csvTargetDb}
               onClick={handleExportCsv}
-              className="flex items-center gap-1.5 px-2 py-1.5 rounded bg-sam-surface hover:bg-sam-subtle text-sam-ink-secondary"
+              className="flex items-center gap-1.5 px-2 py-1.5 rounded bg-sam-surface hover:bg-sam-subtle text-sam-ink-secondary disabled:opacity-40 disabled:cursor-not-allowed"
+              title={
+                csvTargetDb
+                  ? "Exportar dados da coleção em CSV"
+                  : "Disponível em notas vinculadas a uma coleção"
+              }
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-sam-ai" />
               Dados (.csv)

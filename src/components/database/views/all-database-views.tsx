@@ -26,6 +26,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samConfirm } from "@/stores/dialog-store";
 import type {
   SamCellValue,
   SamDatabase,
@@ -100,7 +101,10 @@ export function DatabaseTableView({
     return titleProp ? [titleProp, ...others] : others;
   }, [properties, view.visibleProperties]);
 
+  const [draftWidths, setDraftWidths] = useState<Record<string, number>>({});
+
   const getColWidth = (propId: string, isTitle: boolean) => {
+    if (draftWidths[propId] !== undefined) return draftWidths[propId];
     const found = view.visibleProperties.find((vp) => vp.propertyId === propId);
     return found?.widthPx ?? (isTitle ? 280 : 165);
   };
@@ -117,40 +121,54 @@ export function DatabaseTableView({
   const startColumnResize = (
     propId: string,
     isTitle: boolean,
-    e: React.MouseEvent
+    e: React.PointerEvent
   ) => {
     e.preventDefault();
     activeResizeCleanupRef.current?.();
     const startX = e.clientX;
     const startW = getColWidth(propId, isTitle);
+    let latestW = startW;
+    let moved = false;
 
-    const onMove = (ev: MouseEvent) => {
-      const nextW = Math.max(110, Math.min(540, startW + (ev.clientX - startX)));
-      const exists = view.visibleProperties.some(
-        (vp) => vp.propertyId === propId
-      );
-      const nextVis = exists
-        ? view.visibleProperties.map((vp) =>
-            vp.propertyId === propId ? { ...vp, widthPx: nextW } : vp
-          )
-        : [
-            ...view.visibleProperties,
-            { propertyId: propId, visible: true, widthPx: nextW },
-          ];
-      updateDatabaseView(view.id, { visibleProperties: nextVis });
+    const onMove = (ev: PointerEvent) => {
+      latestW = Math.max(110, Math.min(540, startW + (ev.clientX - startX)));
+      moved = true;
+      setDraftWidths((prev) => ({ ...prev, [propId]: latestW }));
     };
 
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (activeResizeCleanupRef.current === onUp) {
         activeResizeCleanupRef.current = null;
+      }
+      setDraftWidths((prev) => {
+        if (!(propId in prev)) return prev;
+        const next = { ...prev };
+        delete next[propId];
+        return next;
+      });
+      if (moved) {
+        const exists = view.visibleProperties.some(
+          (vp) => vp.propertyId === propId
+        );
+        const nextVis = exists
+          ? view.visibleProperties.map((vp) =>
+              vp.propertyId === propId ? { ...vp, widthPx: latestW } : vp
+            )
+          : [
+              ...view.visibleProperties,
+              { propertyId: propId, visible: true, widthPx: latestW },
+            ];
+        updateDatabaseView(view.id, { visibleProperties: nextVis });
       }
     };
 
     activeResizeCleanupRef.current = onUp;
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   // Organiza hierarquia de Sub-itens (com proteção contra ciclos de referência)
@@ -205,7 +223,15 @@ export function DatabaseTableView({
                     {prop.type !== "TITLE" && (
                       <button
                         type="button"
-                        onClick={() => deleteDatabaseProperty(prop.id)}
+                        onClick={async () => {
+                          const ok = await samConfirm({
+                            title: `Excluir coluna "${prop.name}"?`,
+                            message: "Os valores desta coluna serão removidos da tabela.",
+                            confirmLabel: "Excluir",
+                            danger: true,
+                          });
+                          if (ok) deleteDatabaseProperty(prop.id);
+                        }}
                         className="opacity-100 md:opacity-0 md:group-hover/th:opacity-100 p-0.5 rounded hover:bg-sam-subtle text-sam-ink-faint hover:text-sam-danger"
                         title="Excluir coluna"
                       >
@@ -215,10 +241,10 @@ export function DatabaseTableView({
                   </div>
                   {/* Alça de Redimensionamento de Coluna */}
                   <div
-                    onMouseDown={(e) =>
+                    onPointerDown={(e) =>
                       startColumnResize(prop.id, prop.type === "TITLE", e)
                     }
-                    className="absolute right-0 top-0 bottom-0 w-1.5 cursor-col-resize hover:bg-sam-accent transition-colors"
+                    className="absolute right-0 top-0 bottom-0 w-2 cursor-col-resize hover:bg-sam-accent transition-colors touch-none"
                   />
                 </th>
               );
@@ -446,14 +472,18 @@ export function DatabaseBoardView({
     if (!overKey || !overKey.startsWith("col::")) return;
 
     const [, targetColId, targetSubId] = overKey.split("::");
-    updateCellValue(itemId, groupProp.id, {
-      optionId: targetColId === "__UNASSIGNED__" ? null : targetColId,
-    });
+    const nextGroupOpt = targetColId === "__UNASSIGNED__" ? null : targetColId;
+    const currentGroupOpt = cellValues[itemId]?.[groupProp.id]?.optionId ?? null;
+    if (nextGroupOpt !== currentGroupOpt) {
+      updateCellValue(itemId, groupProp.id, { optionId: nextGroupOpt });
+    }
 
     if (subGroupProp && targetSubId && targetSubId !== "__ALL__") {
-      updateCellValue(itemId, subGroupProp.id, {
-        optionId: targetSubId === "__NO_SUB__" ? null : targetSubId,
-      });
+      const nextSubOpt = targetSubId === "__NO_SUB__" ? null : targetSubId;
+      const currentSubOpt = cellValues[itemId]?.[subGroupProp.id]?.optionId ?? null;
+      if (nextSubOpt !== currentSubOpt) {
+        updateCellValue(itemId, subGroupProp.id, { optionId: nextSubOpt });
+      }
     }
   };
 
@@ -530,15 +560,19 @@ export function DatabaseBoardView({
 
               <div className="flex items-start gap-3 overflow-x-auto pb-2">
                 {columns.map((col) => {
+                  const validGroupIds = new Set(groupProp.options.map((o) => o.id));
+                  const validSubIds = subGroupProp
+                    ? new Set(subGroupProp.options.map((o) => o.id))
+                    : null;
                   const colItems = items.filter((it) => {
+                    const rawG = cellValues[it.id]?.[groupProp.id]?.optionId;
                     const gVal =
-                      cellValues[it.id]?.[groupProp.id]?.optionId ??
-                      "__UNASSIGNED__";
+                      rawG && validGroupIds.has(rawG) ? rawG : "__UNASSIGNED__";
                     if (gVal !== col.id) return false;
-                    if (!subGroupProp) return true;
+                    if (!subGroupProp || !validSubIds) return true;
+                    const rawS = cellValues[it.id]?.[subGroupProp.id]?.optionId;
                     const sVal =
-                      cellValues[it.id]?.[subGroupProp.id]?.optionId ??
-                      "__NO_SUB__";
+                      rawS && validSubIds.has(rawS) ? rawS : "__NO_SUB__";
                     return sVal === sg.id;
                   });
 

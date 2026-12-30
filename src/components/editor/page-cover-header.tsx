@@ -225,6 +225,15 @@ export function PageCoverHeader({
   useEffect(() => {
     if (!isRepositioning) return;
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         setDraftPosY(page.coverPositionY ?? 50);
@@ -591,7 +600,7 @@ export function PageCoverHeader({
           />
           <div
             data-cover-ui
-            className="fixed right-4 top-28 sm:top-36 z-40 w-80 max-w-[calc(100vw-32px)] rounded-sam-xl bg-sam-elevated border border-sam-border shadow-sam-float overflow-hidden animate-sam-spring-in text-xs"
+            className="fixed right-4 top-28 sm:top-36 z-40 w-80 max-w-[calc(100vw-32px)] max-h-[calc(100dvh-140px)] overflow-y-auto rounded-sam-xl bg-sam-elevated border border-sam-border shadow-sam-float animate-sam-spring-in text-xs"
           >
             <div className="px-3 py-2 border-b border-sam-border bg-sam-surface flex items-center justify-between">
               <div className="flex items-center gap-1">
@@ -755,6 +764,8 @@ export function PageCoverHeader({
                           coverType: "GRADIENT",
                           coverValue: g.value,
                         });
+                        const scrollParent = findScrollParent(coverRef.current);
+                        if (scrollParent) scrollParent.scrollTop = 0;
                         setIsRepositioning(false);
                         setPickerOpen(false);
                       }}
@@ -783,6 +794,8 @@ export function PageCoverHeader({
                           coverType: "COLOR",
                           coverValue: hex,
                         });
+                        const scrollParent = findScrollParent(coverRef.current);
+                        if (scrollParent) scrollParent.scrollTop = 0;
                         setIsRepositioning(false);
                         setPickerOpen(false);
                       }}

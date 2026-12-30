@@ -70,6 +70,16 @@ function wrapTextLines(raw: string, maxCharsPerLine: number): string[] {
     const words = clean.split(/\s+/);
     let line = "";
     for (const w of words) {
+      if (w.length > maxCharsPerLine) {
+        if (line) {
+          out.push(line);
+          line = "";
+        }
+        for (let i = 0; i < w.length; i += maxCharsPerLine) {
+          out.push(w.slice(i, i + maxCharsPerLine));
+        }
+        continue;
+      }
       const candidate = line ? `${line} ${w}` : w;
       if (candidate.length > maxCharsPerLine && line) {
         out.push(line);
@@ -105,9 +115,10 @@ export function buildCanvasSvgString(params: {
     </svg>`;
   }
 
+  const hasGroupAbove = nodes.some((n) => n.type === "GROUP_CARD" && n.title?.trim());
   const pad = 64;
   const minX = Math.min(...nodes.map((n) => n.x)) - pad;
-  const minY = Math.min(...nodes.map((n) => n.y)) - pad - 24;
+  const minY = Math.min(...nodes.map((n) => n.y)) - pad - (hasGroupAbove ? 42 : 24);
   const maxX = Math.max(...nodes.map((n) => n.x + n.width)) + pad;
   const maxY = Math.max(...nodes.map((n) => n.y + n.height)) + pad;
   const width = Math.max(400, Math.round(maxX - minX));
@@ -148,10 +159,12 @@ export function buildCanvasSvgString(params: {
       };
       const pCfg = palette[e.color] ?? palette.default;
       const d = `M ${a.x} ${a.y} C ${cp1.x} ${cp1.y}, ${cp2.x} ${cp2.y}, ${b.x} ${b.y}`;
-      const label = e.label?.trim()
+      const rawEdgeLabel = e.label?.trim().slice(0, 28) ?? "";
+      const pillW = Math.max(44, Math.round(rawEdgeLabel.length * 6.8 + 18));
+      const label = rawEdgeLabel
         ? `<g transform="translate(${(a.x + b.x) / 2}, ${(a.y + b.y) / 2})">
-             <rect x="-46" y="-11" width="92" height="22" rx="11" fill="${bg}" stroke="${pCfg.border}" stroke-width="1"/>
-             <text text-anchor="middle" y="4" font-family="system-ui, sans-serif" font-size="11" fill="${textMuted}">${escapeXml(e.label.trim().slice(0, 22))}</text>
+             <rect x="${-pillW / 2}" y="-11" width="${pillW}" height="22" rx="11" fill="${bg}" stroke="${pCfg.border}" stroke-width="1"/>
+             <text text-anchor="middle" y="4" font-family="system-ui, sans-serif" font-size="11" fill="${textMuted}">${escapeXml(rawEdgeLabel)}</text>
            </g>`
         : "";
       return `<path d="${d}" fill="none" stroke="${pCfg.stroke}" stroke-width="2" marker-end="url(#arrow-${e.color in palette ? e.color : "default"})" />${label}`;
@@ -163,7 +176,7 @@ export function buildCanvasSvgString(params: {
       const c = palette[n.color] ?? palette.default;
       if (n.type === "GROUP_CARD") {
         const gTitle = n.title?.trim()
-          ? `<text x="${n.x + 14}" y="${n.y + 22}" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="${textMuted}">${escapeXml(n.title.trim())}</text>`
+          ? `<text x="${n.x + 8}" y="${n.y - 8}" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="${textMuted}">${escapeXml(n.title.trim())}</text>`
           : "";
         return `<rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="14" fill="${c.groupBg}" stroke="${c.border}" stroke-width="1.5" stroke-dasharray="6 4"/>${gTitle}`;
       }
@@ -201,10 +214,11 @@ export function buildCanvasSvgString(params: {
         )
         .join("");
 
+      const clipId = `clip-${escapeXml(n.id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
       return `<g>
+        <clipPath id="${clipId}"><rect x="${n.x + 1}" y="${n.y + 1}" width="${Math.max(1, n.width - 2)}" height="${Math.max(1, n.height - 2)}" rx="9" /></clipPath>
         <rect x="${n.x}" y="${n.y}" width="${n.width}" height="${n.height}" rx="10" fill="${c.bg}" stroke="${c.border}" stroke-width="1.5" />
-        ${headerSvg}
-        ${textSvg}
+        <g clip-path="url(#${clipId})">${headerSvg}${textSvg}</g>
       </g>`;
     })
     .join("");

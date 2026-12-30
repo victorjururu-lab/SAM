@@ -308,7 +308,7 @@ export function parseGlossaryBulkText(raw: string): Array<{
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
-    const sepMatch = trimmed.match(/^([^:=—–-]{1,80}?)\s*(?::|=|—|–| - )\s*(.+)$/);
+    const sepMatch = trimmed.match(/^(.{1,80}?)\s*(?::|=|—|–|\s-\s)\s*(.+)$/);
     if (!sepMatch) continue;
     let term = sepMatch[1].trim();
     const definition = sepMatch[2].trim();

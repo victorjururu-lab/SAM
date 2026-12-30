@@ -282,8 +282,18 @@ html[data-sam-density="SPACIOUS"] .sam-block-list {
     height: auto !important;
     overflow: visible !important;
   }
+  .h-dvh,
+  .h-full,
+  .overflow-hidden,
+  .overflow-y-auto,
+  main {
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+  }
   aside,
   nav,
+  header.sam-no-print,
   [data-canvas-ui],
   .sam-no-print {
     display: none !important;

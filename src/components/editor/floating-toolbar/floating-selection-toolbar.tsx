@@ -99,12 +99,32 @@ export function FloatingSelectionToolbar({
     return sel.getRangeAt(0).cloneRange();
   };
 
-  const restoreSelectionRange = (range: Range | null) => {
-    if (!range) return;
+  const restoreSelectionRange = (range: Range | null): boolean => {
+    if (!range) return false;
+    if (blockId && typeof document !== "undefined") {
+      const host = document.querySelector<HTMLElement>(
+        `[data-sam-editable="${blockId}"]`
+      );
+      if (host) {
+        if (host.getAttribute("contenteditable") !== "true") {
+          host.setAttribute("contenteditable", "true");
+        }
+        try {
+          host.focus({ preventScroll: true });
+        } catch {
+          host.focus();
+        }
+      }
+    }
     const sel = window.getSelection();
-    if (!sel) return;
-    sel.removeAllRanges();
-    sel.addRange(range);
+    if (!sel) return false;
+    try {
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   const handleInlineEquation = async () => {
@@ -116,7 +136,7 @@ export function FloatingSelectionToolbar({
       confirmLabel: "Inserir",
     });
     if (!latex?.trim()) return;
-    restoreSelectionRange(savedRange);
+    if (!restoreSelectionRange(savedRange)) return;
     let rendered = escapeHtml(latex);
     try {
       rendered = katex.renderToString(latex, {
@@ -143,7 +163,7 @@ export function FloatingSelectionToolbar({
     if (!url?.trim()) return;
     const safeUrl = sanitizeHrefUrl(url);
     if (safeUrl === "#") return;
-    restoreSelectionRange(savedRange);
+    if (!restoreSelectionRange(savedRange)) return;
     execFormat("createLink", safeUrl);
   };
 
@@ -156,11 +176,18 @@ export function FloatingSelectionToolbar({
       confirmLabel: "Comentar",
     });
     if (!commentText?.trim()) return;
-    restoreSelectionRange(savedRange);
+    if (!restoreSelectionRange(savedRange)) return;
     const anchorId = `anc_${Date.now()}`;
-    wrapSelectionWithHtml(
+    const inserted = document.execCommand(
+      "insertHTML",
+      false,
       `<mark class="bg-amber-400/25 border-b-2 border-amber-400 text-inherit px-0.5 rounded-xs" data-comment-anchor="${anchorId}">${escapeHtml(selectedText)}</mark>`
     );
+    onAfterFormat();
+    if (!inserted) {
+      showToast("Selecione o texto dentro do bloco editável para comentar.");
+      return;
+    }
     addCommentThread({
       pageId,
       blockId,

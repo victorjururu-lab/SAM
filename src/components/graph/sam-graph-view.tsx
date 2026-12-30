@@ -198,7 +198,23 @@ export function SamGraphView({
   const width = mode === "LOCAL" ? 320 : 820;
   const height = mode === "LOCAL" ? 360 : 540;
 
+  const clientToSvgPoint = (svg: SVGSVGElement, clientX: number, clientY: number) => {
+    const ctm = svg.getScreenCTM();
+    if (ctm) {
+      const pt = svg.createSVGPoint();
+      pt.x = clientX;
+      pt.y = clientY;
+      const transformed = pt.matrixTransform(ctm.inverse());
+      return { x: transformed.x, y: transformed.y };
+    }
+    const rect = svg.getBoundingClientRect();
+    const scaleX = width / Math.max(1, rect.width);
+    const scaleY = height / Math.max(1, rect.height);
+    return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+  };
+
   const startNodeDrag = (nodeId: string, e: React.PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.stopPropagation();
     draggingIdRef.current = nodeId;
     const svg = (e.currentTarget as SVGElement).ownerSVGElement;
@@ -213,14 +229,9 @@ export function SamGraphView({
         return;
       }
       moved = true;
-      const rect = svg.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const scaleX = width / rect.width;
-      const scaleY = height / rect.height;
-      const rawX = (ev.clientX - rect.left) * scaleX;
-      const rawY = (ev.clientY - rect.top) * scaleY;
-      const nx = (rawX - graphPan.x) / graphZoom;
-      const ny = (rawY - graphPan.y) / graphZoom;
+      const svgPt = clientToSvgPoint(svg, ev.clientX, ev.clientY);
+      const nx = (svgPt.x - graphPan.x) / graphZoom;
+      const ny = (svgPt.y - graphPan.y) / graphZoom;
       setSimNodes((prev) =>
         prev.map((n) => (n.id === nodeId ? { ...n, x: nx, y: ny } : n))
       );
@@ -235,6 +246,9 @@ export function SamGraphView({
       }
       if (!moved) {
         openPageInTab(nodeId, { inNewTab: false });
+        if (mode === "LOCAL" && typeof window !== "undefined" && window.innerWidth < 768) {
+          useWorkspaceStore.getState().setConnectionsPanelOpen(false);
+        }
       }
       draggingIdRef.current = null;
     };
@@ -256,23 +270,20 @@ export function SamGraphView({
   }, []);
 
   const startBgPan = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     if (draggingIdRef.current) return;
     const svg = svgRef.current;
     if (!svg) return;
     activeDragCleanupRef.current?.();
     setIsPanningBg(true);
-    const startX = e.clientX;
-    const startY = e.clientY;
+    const startPt = clientToSvgPoint(svg, e.clientX, e.clientY);
     const basePan = { ...graphPan };
 
     const onMove = (ev: PointerEvent) => {
-      const rect = svg.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      const scaleX = width / rect.width;
-      const scaleY = height / rect.height;
+      const curPt = clientToSvgPoint(svg, ev.clientX, ev.clientY);
       setGraphPan({
-        x: basePan.x + (ev.clientX - startX) * scaleX,
-        y: basePan.y + (ev.clientY - startY) * scaleY,
+        x: basePan.x + (curPt.x - startPt.x),
+        y: basePan.y + (curPt.y - startPt.y),
       });
     };
     const onUp = () => {
@@ -313,7 +324,7 @@ export function SamGraphView({
         "flex flex-col bg-sam-canvas overflow-hidden",
         mode === "LOCAL"
           ? "w-full h-full bg-sam-surface"
-          : "w-full h-full min-h-[calc(100dvh-5.5rem)] p-4 md:p-6"
+          : "w-full h-full p-4 md:p-6"
       )}
     >
       {/* Barra de Controles do Grafo */}
@@ -374,11 +385,17 @@ export function SamGraphView({
                   <select
                     value={tagFilter}
                     onChange={(e) => setTagFilter(e.target.value)}
-                    className="bg-transparent text-xs focus:outline-none"
+                    className="bg-transparent text-xs text-sam-ink-primary focus:outline-none"
                   >
-                    <option value="">Todas as tags</option>
+                    <option value="" className="bg-sam-elevated text-sam-ink-primary">
+                      Todas as tags
+                    </option>
                     {allTags.map((t) => (
-                      <option key={t} value={t}>
+                      <option
+                        key={t}
+                        value={t}
+                        className="bg-sam-elevated text-sam-ink-primary"
+                      >
                         #{t}
                       </option>
                     ))}

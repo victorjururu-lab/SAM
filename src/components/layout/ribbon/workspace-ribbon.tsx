@@ -733,6 +733,7 @@ export function WorkspaceIconRibbon({
                               cellValues: st.cellValues,
                               views: st.views,
                               canvases: st.canvases,
+                              glossaries: st.glossaries,
                               comments: st.comments,
                               versions: st.versions,
                               reminders: st.reminders,
@@ -741,9 +742,13 @@ export function WorkspaceIconRibbon({
                             };
                           const liveSnap = {
                             ...activeSnap,
+                            workspace: st.workspace,
+                            users: st.users,
+                            teamspaces: st.teamspaces,
                             pages: st.pages,
                             blocks: st.blocks,
                             canvases: st.canvases,
+                            glossaries: st.glossaries,
                             databases: st.databases,
                             properties: st.properties,
                             views: st.views,

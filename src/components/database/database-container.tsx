@@ -304,6 +304,7 @@ export function DatabaseItemSidePeekDrawer() {
 
           {/* Editor Completo de Blocos do Item */}
           <SamBlockEditor
+            key={itemPage.id}
             page={itemPage}
             renderDatabaseEmbed={({ databaseId, linkedViewId }) => (
               <DatabaseWorkspaceContainer

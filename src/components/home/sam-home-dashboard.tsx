@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { SamPageIcon } from "@/components/brand/sam-item-icon";
-import { cn } from "@/lib/utils/cn";
+import { cn, escapeHtml } from "@/lib/utils/cn";
 
 function formatRelativeTime(iso: string): string {
   const ms = Date.parse(iso);
@@ -115,31 +115,32 @@ export function SamHomeDashboard() {
       .map((b) => ({ block: b, page: pageById.get(b.pageId)! }));
   }, [activeItems, blocks]);
 
-  const upcomingReminders = useMemo(
-    () =>
-      reminders
-        .filter((r) => !r.triggered)
-        .sort((a, b) => (a.remindAt ?? "").localeCompare(b.remindAt ?? ""))
-        .slice(0, 5),
-    [reminders]
-  );
+  const upcomingReminders = useMemo(() => {
+    const activePageIds = new Set(activeItems.map((p) => p.id));
+    return reminders
+      .filter((r) => !r.triggered && (!r.pageId || activePageIds.has(r.pageId)))
+      .sort((a, b) => (a.remindAt ?? "").localeCompare(b.remindAt ?? ""))
+      .slice(0, 5);
+  }, [activeItems, reminders]);
 
   const handleQuickCapture = (e: React.FormEvent) => {
     e.preventDefault();
     const text = quickCapture.trim();
     if (!text) return;
+    const safeHtml = escapeHtml(text);
     openTodayDailyNote();
     const todayId = useWorkspaceStore.getState().activePageId;
     if (todayId) {
-      const existingBlocks = useWorkspaceStore
+      const rootBlocks = useWorkspaceStore
         .getState()
-        .blocks.filter((b) => b.pageId === todayId);
-      const lastId = existingBlocks[existingBlocks.length - 1]?.id ?? null;
-      addBlock(todayId, lastId, "PARAGRAPH", {}, null, text);
+        .blocks.filter((b) => b.pageId === todayId && !b.parentBlockId)
+        .sort((a, b) => (a.sortOrder < b.sortOrder ? -1 : a.sortOrder > b.sortOrder ? 1 : 0));
+      const lastId = rootBlocks[rootBlocks.length - 1]?.id ?? null;
+      addBlock(todayId, lastId, "PARAGRAPH", {}, null, safeHtml);
       showToast("Ideia salva na Nota de Hoje!");
     } else {
       const created = createPage({ title: text.slice(0, 60), navigate: true });
-      addBlock(created.id, null, "PARAGRAPH", {}, null, text);
+      addBlock(created.id, null, "PARAGRAPH", {}, null, safeHtml);
       showToast("Nova nota criada!");
     }
     setQuickCapture("");
@@ -424,20 +425,25 @@ export function SamHomeDashboard() {
                         })
                       : "";
                   return (
-                    <li
-                      key={r.id}
-                      className={cn(
-                        "flex items-center justify-between gap-2 px-2.5 py-2 rounded-sam-md bg-sam-surface text-xs"
-                      )}
-                    >
-                      <span className="truncate text-sam-ink-primary">
-                        {r.label}
-                      </span>
-                      {dtLabel && (
-                        <span className="text-[10px] font-mono text-sam-ink-muted shrink-0">
-                          {dtLabel}
+                    <li key={r.id}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          r.pageId && openPageInTab(r.pageId, { inNewTab: false })
+                        }
+                        className={cn(
+                          "w-full text-left flex items-center justify-between gap-2 px-2.5 py-2 rounded-sam-md bg-sam-surface hover:bg-sam-subtle transition-colors text-xs"
+                        )}
+                      >
+                        <span className="truncate text-sam-ink-primary">
+                          {r.label}
                         </span>
-                      )}
+                        {dtLabel && (
+                          <span className="text-[10px] font-mono text-sam-ink-muted shrink-0">
+                            {dtLabel}
+                          </span>
+                        )}
+                      </button>
                     </li>
                   );
                 })}

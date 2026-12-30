@@ -19,7 +19,7 @@ export const SAM_BUILT_IN_TEMPLATES: SamBuiltInTemplate[] = [
     markdown: `# Ata de Reunião
 
 ## Informações Gerais
-- **Data:** ${new Date().toLocaleDateString("pt-BR")}
+- **Data:** {{TODAY}}
 - **Participantes:** 
 - **Objetivo principal:** 
 
@@ -112,7 +112,7 @@ export const SAM_BUILT_IN_TEMPLATES: SamBuiltInTemplate[] = [
     description: "Intenções da manhã, prioridades, gratidão e balanço do dia.",
     icon: "calendar",
     tags: ["diario", "pessoal"],
-    markdown: `# Diário — ${new Date().toLocaleDateString("pt-BR")}
+    markdown: `# Diário — {{TODAY}}
 
 ## Prioridades de Hoje (Top 3)
 - [ ] 

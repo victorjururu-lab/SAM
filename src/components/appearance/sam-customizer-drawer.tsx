@@ -92,10 +92,48 @@ export function SamCustomizerDrawer() {
     if (!file || !file.type.startsWith("image/")) return;
     const reader = new FileReader();
     reader.onload = () => {
-      updateBackground({
-        type: "IMAGE",
-        imageUrl: String(reader.result ?? ""),
-      });
+      const rawUrl = String(reader.result ?? "");
+      const img = new window.Image();
+      img.onload = () => {
+        try {
+          const maxDim = 1600;
+          let w = img.naturalWidth || img.width;
+          let h = img.naturalHeight || img.height;
+          if (w > maxDim || h > maxDim) {
+            const scale = maxDim / Math.max(w, h);
+            w = Math.round(w * scale);
+            h = Math.round(h * scale);
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.max(1, w);
+          canvas.height = Math.max(1, h);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("no ctx");
+          ctx.drawImage(img, 0, 0, w, h);
+          const compressed = canvas.toDataURL("image/jpeg", 0.78);
+          const finalUrl = compressed.length < rawUrl.length ? compressed : rawUrl;
+          if (finalUrl.length > 1_800_000) {
+            setStatusMsg("Imagem muito grande para salvar no navegador. Escolha uma foto menor.");
+            setTimeout(() => setStatusMsg(null), 4000);
+            return;
+          }
+          updateBackground({ type: "IMAGE", imageUrl: finalUrl });
+          setStatusMsg("Imagem de fundo aplicada e otimizada!");
+          setTimeout(() => setStatusMsg(null), 2500);
+        } catch {
+          if (rawUrl.length > 1_800_000) {
+            setStatusMsg("Imagem muito grande para salvar no navegador. Escolha uma foto menor.");
+            setTimeout(() => setStatusMsg(null), 4000);
+            return;
+          }
+          updateBackground({ type: "IMAGE", imageUrl: rawUrl });
+        }
+      };
+      img.onerror = () => {
+        setStatusMsg("Não foi possível carregar essa imagem.");
+        setTimeout(() => setStatusMsg(null), 3000);
+      };
+      img.src = rawUrl;
     };
     reader.readAsDataURL(file);
   };
@@ -274,9 +312,6 @@ export function SamCustomizerDrawer() {
                     }}
                   />
                 </div>
-                {statusMsg && (
-                  <div className="text-[11px] text-sam-accent font-medium">{statusMsg}</div>
-                )}
               </div>
             </>
           )}

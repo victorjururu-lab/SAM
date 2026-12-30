@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   CheckSquare,
@@ -348,6 +348,7 @@ interface SlashMenuProps {
 
 export function SlashCommandMenu({ query, onSelect, onClose }: SlashMenuProps) {
   const [activeIndex, setActiveIndex] = useState(0);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
@@ -377,6 +378,7 @@ export function SlashCommandMenu({ query, onSelect, onClose }: SlashMenuProps) {
         setActiveIndex((i) => Math.max(0, i - 1));
       } else if (e.key === "Enter" && filtered[activeIndex]) {
         e.preventDefault();
+        e.stopPropagation();
         onSelect(filtered[activeIndex]);
       }
     };
@@ -384,8 +386,12 @@ export function SlashCommandMenu({ query, onSelect, onClose }: SlashMenuProps) {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [activeIndex, filtered, onClose, onSelect]);
 
+  useEffect(() => {
+    itemRefs.current[activeIndex]?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   return (
-    <div className="mt-1.5 w-80 max-h-80 overflow-y-auto rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 z-50 animate-sam-spring-in">
+    <div className="mt-1.5 w-80 max-w-[calc(100vw-32px)] max-h-80 overflow-y-auto rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 z-50 animate-sam-spring-in">
       <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted flex items-center justify-between">
         <span>O que deseja inserir?</span>
         <span>↑↓ Enter</span>
@@ -406,6 +412,9 @@ export function SlashCommandMenu({ query, onSelect, onClose }: SlashMenuProps) {
                 </div>
               )}
               <button
+                ref={(node) => {
+                  itemRefs.current[idx] = node;
+                }}
                 type="button"
                 onMouseDown={(e) => {
                   e.preventDefault();

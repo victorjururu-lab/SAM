@@ -47,6 +47,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samConfirm } from "@/stores/dialog-store";
 import { useAppearanceStore } from "@/stores/appearance-store";
 import { SamVaultIcon } from "@/components/brand/sam-item-icon";
 import { SamGuestSidebarBanner } from "@/components/auth/sam-auth-gate";
@@ -269,6 +270,15 @@ export function WorkspaceSidebar() {
             (p.kind === "FOLDER") === draggedIsFolder
         )
         .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+      const siblingIsFolder = sibling.kind === "FOLDER";
+      if (siblingIsFolder !== draggedIsFolder) {
+        // Cruzando a fronteira pasta ↔ nota: nota após pasta vai para o topo das notas; pasta após nota vai para o fim das pastas.
+        const targetBeforeId = !draggedIsFolder
+          ? sameGroupSiblings[0]?.id ?? null
+          : null;
+        moveSidebarItem(draggedId, sibling.parentPageId, targetBeforeId);
+        return;
+      }
       const idx = sameGroupSiblings.findIndex((s) => s.id === sibling.id);
       const nextSiblingId =
         idx >= 0 && idx < sameGroupSiblings.length - 1
@@ -419,7 +429,12 @@ export function WorkspaceSidebar() {
           )}
           <button
             type="button"
-            onClick={() => createPage({ navigate: true })}
+            onClick={() => {
+              createPage({ navigate: true });
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            }}
             className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
             title="Nova Nota (.md)"
           >
@@ -428,6 +443,7 @@ export function WorkspaceSidebar() {
           <button
             type="button"
             onClick={() => {
+              setExplorerTab("FILES");
               const created = createFolder("Nova Pasta", null);
               setEditingItemId(created.id);
             }}
@@ -438,7 +454,12 @@ export function WorkspaceSidebar() {
           </button>
           <button
             type="button"
-            onClick={() => createCanvasPage("Novo Quadro", null)}
+            onClick={() => {
+              createCanvasPage("Novo Quadro", null);
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            }}
             className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ai"
             title="Novo Quadro Branco (.canvas)"
           >
@@ -446,7 +467,12 @@ export function WorkspaceSidebar() {
           </button>
           <button
             type="button"
-            onClick={() => createGlossaryPage("Novo Glossário", null)}
+            onClick={() => {
+              createGlossaryPage("Novo Glossário", null);
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            }}
             className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-violet-500"
             title="Novo Glossário (palavras e significados)"
           >
@@ -562,7 +588,12 @@ export function WorkspaceSidebar() {
                 <button
                   key={fp.id}
                   type="button"
-                  onClick={() => openPageInTab(fp.id)}
+                  onClick={() => {
+                    openPageInTab(fp.id);
+                    if (typeof window !== "undefined" && window.innerWidth < 768) {
+                      setSidebarOpen(false);
+                    }
+                  }}
                   className="w-full text-left px-1.5 py-1 rounded text-xs hover:bg-sam-elevated text-sam-ink-primary truncate block"
                 >
                   {fp.title}
@@ -593,7 +624,27 @@ export function WorkspaceSidebar() {
                   favoritá-la.
                 </p>
               ) : (
-                favoritePages.map((fp) => renderTreeItem(fp, 0))
+                favoritePages.map((fp) => (
+                  <button
+                    key={fp.id}
+                    type="button"
+                    onClick={() => {
+                      openPageInTab(fp.id);
+                      if (typeof window !== "undefined" && window.innerWidth < 768) {
+                        setSidebarOpen(false);
+                      }
+                    }}
+                    className={cn(
+                      "w-full text-left flex items-center gap-2 px-2 py-1.5 rounded-sam-sm text-xs transition-colors",
+                      activePageId === fp.id
+                        ? "bg-sam-accent-soft text-sam-accent font-medium"
+                        : "hover:bg-sam-subtle text-sam-ink-primary"
+                    )}
+                  >
+                    <Star className="w-3.5 h-3.5 fill-sam-accent text-sam-accent shrink-0" />
+                    <span className="truncate">{fp.title || "Sem título"}</span>
+                  </button>
+                ))
               )}
             </div>
           )}
@@ -671,7 +722,15 @@ export function WorkspaceSidebar() {
                 <div className="flex justify-end">
                   <button
                     type="button"
-                    onClick={emptyTrash}
+                    onClick={async () => {
+                      const ok = await samConfirm({
+                        title: "Esvaziar Lixeira?",
+                        message: `Todos os ${trashedPages.length} item(ns) na Lixeira serão apagados permanentemente.`,
+                        confirmLabel: "Esvaziar",
+                        danger: true,
+                      });
+                      if (ok) emptyTrash();
+                    }}
                     className="text-[10px] text-sam-danger hover:underline"
                   >
                     Esvaziar
@@ -696,7 +755,15 @@ export function WorkspaceSidebar() {
                       </button>
                       <button
                         type="button"
-                        onClick={() => permanentlyDeletePage(tp.id)}
+                        onClick={async () => {
+                          const ok = await samConfirm({
+                            title: `Apagar "${tp.title || "Sem título"}"?`,
+                            message: "Esta ação é definitiva e não pode ser desfeita.",
+                            confirmLabel: "Apagar",
+                            danger: true,
+                          });
+                          if (ok) permanentlyDeletePage(tp.id);
+                        }}
                         className="text-sam-danger"
                         title="Excluir"
                       >
@@ -916,6 +983,7 @@ function DraggableExplorerNode({
           />
         )}
         <span
+          onMouseDown={(e) => e.stopPropagation()}
           onClick={(e) => {
             if (isFolder || hasChildren) {
               e.stopPropagation();
@@ -1181,6 +1249,7 @@ function DraggableExplorerNode({
           <div
             className="hidden md:group-hover:flex items-center gap-0.5 shrink-0"
             onClick={(e) => e.stopPropagation()}
+            onMouseDown={(e) => e.stopPropagation()}
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button

@@ -17,7 +17,7 @@ import {
   downloadCanvasAsPng,
   downloadCanvasAsSvg,
 } from "@/lib/canvas/canvas-export";
-import { sanitizeInlineHtml } from "@/lib/utils/cn";
+import { sanitizeHrefUrl, sanitizeInlineHtml } from "@/lib/utils/cn";
 import { compareSortOrder } from "@/lib/utils/fractional";
 import type { SamBlock, SamCanvasBoardData, SamGlossaryData } from "@/types/workspace";
 
@@ -40,9 +40,23 @@ export function SamSharedViewer({ item }: { item: PublicSharedItem }) {
   const [glossarySearch, setGlossarySearch] = useState("");
   const [exportingPng, setExportingPng] = useState(false);
 
-  const sortedBlocks = useMemo(() => {
+  const blockTreeByParent = useMemo(() => {
     const raw = item.blocks ?? [];
-    return [...raw].sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+    const existingIds = new Set(raw.map((b) => b.id));
+    const map = new Map<string | null, typeof raw>();
+    for (const blk of raw) {
+      const key =
+        blk.parentBlockId && existingIds.has(blk.parentBlockId)
+          ? blk.parentBlockId
+          : null;
+      const list = map.get(key);
+      if (list) list.push(blk);
+      else map.set(key, [blk]);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+    }
+    return map;
   }, [item.blocks]);
 
   const canvasSvg = useMemo(() => {
@@ -63,7 +77,8 @@ export function SamSharedViewer({ item }: { item: PublicSharedItem }) {
           ? true
           : e.term.toLowerCase().includes(q) ||
             e.definition.toLowerCase().includes(q) ||
-            (e.category ?? "").toLowerCase().includes(q)
+            (e.category ?? "").toLowerCase().includes(q) ||
+            (e.aliases ?? []).some((a) => a.toLowerCase().includes(q))
       )
       .sort((a, b) => a.term.localeCompare(b.term, "pt-BR"));
   }, [glossarySearch, item.glossary]);
@@ -158,104 +173,214 @@ export function SamSharedViewer({ item }: { item: PublicSharedItem }) {
               {item.title}
             </h1>
             <div className="space-y-2.5 text-[15px] leading-relaxed">
-              {sortedBlocks.map((b) => {
-                const safeHtml = sanitizeInlineHtml(b.html || "");
-                if (b.type === "DIVIDER") {
-                  return <hr key={b.id} className="my-5 border-[#DFD3C3]" />;
-                }
-                if (b.type === "HEADING_1" || b.type === "TOGGLE_HEADING_1") {
-                  return (
-                    <h2
-                      key={b.id}
-                      className="font-serif text-2xl font-bold mt-6 text-[#181513]"
-                      dangerouslySetInnerHTML={{ __html: safeHtml }}
-                    />
-                  );
-                }
-                if (b.type === "HEADING_2" || b.type === "TOGGLE_HEADING_2") {
-                  return (
-                    <h3
-                      key={b.id}
-                      className="font-serif text-xl font-bold mt-5 text-[#181513]"
-                      dangerouslySetInnerHTML={{ __html: safeHtml }}
-                    />
-                  );
-                }
-                if (
-                  b.type === "HEADING_3" ||
-                  b.type === "TOGGLE_HEADING_3" ||
-                  b.type === "HEADING_4" ||
-                  b.type === "HEADING_5" ||
-                  b.type === "HEADING_6"
-                ) {
-                  return (
-                    <h4
-                      key={b.id}
-                      className="font-serif text-lg font-semibold mt-4 text-[#181513]"
-                      dangerouslySetInnerHTML={{ __html: safeHtml }}
-                    />
-                  );
-                }
-                if (b.type === "QUOTE") {
-                  return (
-                    <blockquote
-                      key={b.id}
-                      className="pl-4 border-l-2 border-[#A82D26] italic text-[#4D453F]"
-                      dangerouslySetInnerHTML={{ __html: safeHtml }}
-                    />
-                  );
-                }
-                if (b.type === "CALLOUT") {
-                  return (
-                    <div
-                      key={b.id}
-                      className="p-3.5 rounded-lg bg-[#F2EAE0] border border-[#DFD3C3] text-sm"
-                      dangerouslySetInnerHTML={{ __html: safeHtml }}
-                    />
-                  );
-                }
-                if (b.type === "TASK_ITEM") {
-                  const checked = Boolean(b.props?.checked);
-                  return (
-                    <div key={b.id} className="flex items-start gap-2">
-                      {checked ? (
-                        <CheckSquare className="w-4 h-4 mt-1 text-[#A82D26] shrink-0" />
-                      ) : (
-                        <Square className="w-4 h-4 mt-1 text-[#7E746B] shrink-0" />
-                      )}
-                      <div
-                        className={checked ? "line-through opacity-65" : ""}
-                        dangerouslySetInnerHTML={{ __html: safeHtml }}
-                      />
-                    </div>
-                  );
-                }
-                if (b.type === "BULLETED_LIST_ITEM") {
-                  return (
-                    <div key={b.id} className="flex items-start gap-2 pl-2">
-                      <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#7E746B] shrink-0" />
-                      <div dangerouslySetInnerHTML={{ __html: safeHtml }} />
-                    </div>
-                  );
-                }
-                if (b.type === "CODE_BLOCK") {
-                  return (
-                    <pre
-                      key={b.id}
-                      className="p-3.5 rounded-lg bg-[#1D1917] text-[#F2EAE0] text-xs overflow-x-auto font-mono"
-                    >
-                      <code>{b.plainText}</code>
-                    </pre>
-                  );
-                }
-                return (
-                  <p
-                    key={b.id}
-                    className="whitespace-pre-wrap"
-                    dangerouslySetInnerHTML={{ __html: safeHtml || "&nbsp;" }}
-                  />
-                );
-              })}
+              {(() => {
+                const renderSharedBlocks = (
+                  parentId: string | null,
+                  visited: Set<string> = new Set()
+                ): React.ReactNode => {
+                  const siblings = blockTreeByParent.get(parentId) ?? [];
+                  let numIdx = 0;
+                  return siblings.map((b) => {
+                    if (visited.has(b.id)) return null;
+                    const nextVisited = new Set(visited);
+                    nextVisited.add(b.id);
+                    if (b.type === "NUMBERED_LIST_ITEM") numIdx += 1;
+                    else numIdx = 0;
+                    const safeHtml = sanitizeInlineHtml(b.html || "");
+                    const children = blockTreeByParent.get(b.id) ?? [];
+
+                    if (b.type === "COLUMN_LIST") {
+                      return (
+                        <div
+                          key={b.id}
+                          className="my-3 grid grid-cols-1 md:grid-cols-2 gap-4"
+                        >
+                          {children.map((col) => (
+                            <div key={col.id} className="space-y-2 min-w-0">
+                              {renderSharedBlocks(col.id, nextVisited)}
+                            </div>
+                          ))}
+                        </div>
+                      );
+                    }
+                    if (b.type === "DIVIDER") {
+                      return <hr key={b.id} className="my-5 border-[#DFD3C3]" />;
+                    }
+                    if (b.type === "IMAGE") {
+                      const url = sanitizeHrefUrl(String(b.props?.url || ""));
+                      if (url === "#") return null;
+                      return (
+                        <figure key={b.id} className="my-4 space-y-1">
+                          <img
+                            src={url}
+                            alt={String(b.props?.caption || b.props?.fileName || "")}
+                            className="max-w-full rounded-lg border border-[#DFD3C3]"
+                          />
+                          {b.props?.caption && (
+                            <figcaption className="text-xs text-[#7E746B]">
+                              {b.props.caption}
+                            </figcaption>
+                          )}
+                        </figure>
+                      );
+                    }
+                    if (b.type === "SIMPLE_TABLE" && Array.isArray(b.props?.tableRows)) {
+                      const rows = b.props.tableRows as string[][];
+                      return (
+                        <div key={b.id} className="my-3 overflow-x-auto">
+                          <table className="w-full border-collapse text-sm border border-[#DFD3C3]">
+                            <tbody>
+                              {rows.map((row, ri) => (
+                                <tr key={ri} className={ri === 0 && b.props?.hasHeaderRow ? "bg-[#F2EAE0] font-semibold" : ""}>
+                                  {row.map((cell, ci) => (
+                                    <td key={ci} className="border border-[#DFD3C3] px-2.5 py-1.5">
+                                      {cell}
+                                    </td>
+                                  ))}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      );
+                    }
+                    if (b.type === "EQUATION_BLOCK") {
+                      return (
+                        <div
+                          key={b.id}
+                          className="my-3 p-3 rounded-lg bg-[#F2EAE0] border border-[#DFD3C3] font-mono text-sm text-center"
+                        >
+                          {String(b.props?.latex ?? b.plainText ?? "")}
+                        </div>
+                      );
+                    }
+                    if (b.type === "PDF_EMBED" || b.type === "FILE_ATTACHMENT" || b.type === "WEB_BOOKMARK") {
+                      const url = sanitizeHrefUrl(String(b.props?.url || ""));
+                      const label = String(b.props?.bookmarkTitle || b.props?.fileName || b.plainText || url);
+                      return (
+                        <a
+                          key={b.id}
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block my-2 px-3 py-2 rounded-lg bg-[#F2EAE0] border border-[#DFD3C3] text-sm text-[#A82D26] underline break-all"
+                        >
+                          {label}
+                        </a>
+                      );
+                    }
+
+                    const body = (() => {
+                      if (b.type === "HEADING_1" || b.type === "TOGGLE_HEADING_1") {
+                        return (
+                          <h2
+                            className="font-serif text-2xl font-bold mt-6 text-[#181513]"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        );
+                      }
+                      if (b.type === "HEADING_2" || b.type === "TOGGLE_HEADING_2") {
+                        return (
+                          <h3
+                            className="font-serif text-xl font-bold mt-5 text-[#181513]"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        );
+                      }
+                      if (
+                        b.type === "HEADING_3" ||
+                        b.type === "TOGGLE_HEADING_3" ||
+                        b.type === "HEADING_4" ||
+                        b.type === "HEADING_5" ||
+                        b.type === "HEADING_6"
+                      ) {
+                        return (
+                          <h4
+                            className="font-serif text-lg font-semibold mt-4 text-[#181513]"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        );
+                      }
+                      if (b.type === "QUOTE") {
+                        return (
+                          <blockquote
+                            className="pl-4 border-l-2 border-[#A82D26] italic text-[#4D453F]"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        );
+                      }
+                      if (b.type === "CALLOUT") {
+                        return (
+                          <div
+                            className="p-3.5 rounded-lg bg-[#F2EAE0] border border-[#DFD3C3] text-sm"
+                            dangerouslySetInnerHTML={{ __html: safeHtml }}
+                          />
+                        );
+                      }
+                      if (b.type === "TASK_ITEM") {
+                        const checked = Boolean(b.props?.checked);
+                        return (
+                          <div className="flex items-start gap-2">
+                            {checked ? (
+                              <CheckSquare className="w-4 h-4 mt-1 text-[#A82D26] shrink-0" />
+                            ) : (
+                              <Square className="w-4 h-4 mt-1 text-[#7E746B] shrink-0" />
+                            )}
+                            <div
+                              className={checked ? "line-through opacity-65" : ""}
+                              dangerouslySetInnerHTML={{ __html: safeHtml }}
+                            />
+                          </div>
+                        );
+                      }
+                      if (b.type === "BULLETED_LIST_ITEM") {
+                        return (
+                          <div className="flex items-start gap-2 pl-2">
+                            <span className="mt-2 w-1.5 h-1.5 rounded-full bg-[#7E746B] shrink-0" />
+                            <div dangerouslySetInnerHTML={{ __html: safeHtml }} />
+                          </div>
+                        );
+                      }
+                      if (b.type === "NUMBERED_LIST_ITEM") {
+                        return (
+                          <div className="flex items-start gap-2 pl-2">
+                            <span className="text-sm font-medium text-[#7E746B] min-w-[20px]">
+                              {numIdx}.
+                            </span>
+                            <div dangerouslySetInnerHTML={{ __html: safeHtml }} />
+                          </div>
+                        );
+                      }
+                      if (b.type === "CODE_BLOCK") {
+                        return (
+                          <pre className="p-3.5 rounded-lg bg-[#1D1917] text-[#F2EAE0] text-xs overflow-x-auto font-mono">
+                            <code>{b.plainText}</code>
+                          </pre>
+                        );
+                      }
+                      return (
+                        <p
+                          className="whitespace-pre-wrap"
+                          dangerouslySetInnerHTML={{ __html: safeHtml || "&nbsp;" }}
+                        />
+                      );
+                    })();
+
+                    if (children.length > 0) {
+                      return (
+                        <div key={b.id} className="space-y-2">
+                          {body}
+                          <div className="pl-5 border-l border-[#DFD3C3] space-y-2">
+                            {renderSharedBlocks(b.id, nextVisited)}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return <React.Fragment key={b.id}>{body}</React.Fragment>;
+                  });
+                };
+                return renderSharedBlocks(null);
+              })()}
             </div>
           </article>
         )}
@@ -302,7 +427,12 @@ export function SamSharedViewer({ item }: { item: PublicSharedItem }) {
             </div>
 
             <div className="space-y-2.5">
-              {filteredGlossary.map((e) => (
+              {filteredGlossary.length === 0 ? (
+                <p className="text-sm text-[#7E746B] text-center py-8">
+                  Nenhum termo encontrado para &ldquo;{glossarySearch}&rdquo;.
+                </p>
+              ) : (
+              filteredGlossary.map((e) => (
                 <div
                   key={e.id}
                   className="rounded-xl bg-[#FFFDF9] border border-[#DFD3C3] p-4 space-y-1.5 break-inside-avoid"
@@ -326,7 +456,7 @@ export function SamSharedViewer({ item }: { item: PublicSharedItem }) {
                     </div>
                   )}
                 </div>
-              ))}
+              )))}
             </div>
           </div>
         )}

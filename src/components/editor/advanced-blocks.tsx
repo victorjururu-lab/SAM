@@ -148,12 +148,62 @@ function SyncedEditableLine({
   readOnly: boolean;
   onChange: (val: string) => void;
 }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dirtyRef = useRef(false);
+  const lastSavedRef = useRef(sanitizeInlineHtml(html));
+
+  const flush = () => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (!dirtyRef.current || !ref.current) return;
+    dirtyRef.current = false;
+    const next = sanitizeInlineHtml(ref.current.innerHTML);
+    if (next !== lastSavedRef.current) {
+      lastSavedRef.current = next;
+      onChange(next);
+    }
+  };
+
+  useEffect(() => {
+    const safe = sanitizeInlineHtml(html);
+    lastSavedRef.current = safe;
+    const el = ref.current;
+    if (el && document.activeElement !== el && el.innerHTML !== safe) {
+      el.innerHTML = safe;
+    }
+  }, [html]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      if (dirtyRef.current && ref.current) {
+        dirtyRef.current = false;
+        const next = sanitizeInlineHtml(ref.current.innerHTML);
+        if (next !== lastSavedRef.current) {
+          lastSavedRef.current = next;
+          onChange(next);
+        }
+      }
+    };
+  }, [onChange]);
+
   return (
     <div
+      ref={ref}
       contentEditable={!readOnly}
       suppressContentEditableWarning
-      onBlur={(e) => onChange(sanitizeInlineHtml(e.currentTarget.innerHTML))}
-      dangerouslySetInnerHTML={{ __html: sanitizeInlineHtml(html) }}
+      onInput={() => {
+        dirtyRef.current = true;
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(flush, 180);
+      }}
+      onBlur={flush}
       className="px-2.5 py-1.5 rounded bg-sam-elevated/80 border border-sam-border/60 text-sm text-sam-ink-primary focus:outline-none focus:border-sam-ai"
     />
   );
@@ -169,7 +219,7 @@ export function EquationBlockRenderer({
 }) {
   const { updateBlock } = useWorkspaceStore();
   const [editing, setEditing] = useState(false);
-  const latex = block.props.latex || "a^2 + b^2 = c^2";
+  const latex = block.props.latex ?? "a^2 + b^2 = c^2";
 
   let renderedHtml = "";
   try {
@@ -305,6 +355,7 @@ export function CodeBlockRenderer({
           {!readOnly && (
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => setEditing((v) => !v)}
               className="px-1.5 py-0.5 rounded text-[11px] text-sam-ink-muted hover:text-sam-ink-primary hover:bg-sam-subtle"
             >
@@ -346,7 +397,6 @@ export function CodeBlockRenderer({
 
       {editing && !readOnly ? (
         <textarea
-          autoFocus
           value={block.plainText}
           onBlur={() => {
             if (block.plainText.trim()) setEditing(false);
@@ -566,12 +616,14 @@ export function AutomationButtonRenderer({
       <div className="flex items-center gap-2">
         <button
           type="button"
+          disabled={readOnly}
           onClick={() => {
+            if (readOnly) return;
             runAutomationButton(block.id);
             setJustRan(true);
             setTimeout(() => setJustRan(false), 1400);
           }}
-          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sam-md bg-sam-accent text-white text-xs font-semibold shadow-xs hover:bg-sam-accent-hover transition-all"
+          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sam-md bg-sam-accent text-white text-xs font-semibold shadow-xs hover:bg-sam-accent-hover transition-all disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Play className="w-3.5 h-3.5 fill-current" />
           <span>{block.props.buttonLabel || "Inserir modelo rápido"}</span>
@@ -861,34 +913,46 @@ export function MediaAndEmbedBlockRenderer({
           )}
           <input
             type="url"
+            disabled={readOnly}
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
             placeholder="Ou cole um link da internet (https://...)..."
-            className="flex-1 min-w-[200px] bg-sam-elevated border border-sam-border rounded-sam-sm px-2.5 py-1.5 text-sam-ink-primary focus:outline-none focus:border-sam-accent"
+            className="flex-1 min-w-[200px] bg-sam-elevated border border-sam-border rounded-sam-sm px-2.5 py-1.5 text-sam-ink-primary focus:outline-none focus:border-sam-accent disabled:opacity-50"
           />
           <button
             type="button"
+            disabled={readOnly}
             onClick={() => {
-              if (!urlInput.trim()) return;
-              let host = urlInput;
+              if (readOnly) return;
+              const raw = urlInput.trim();
+              if (!raw) return;
+              const normalized = /^https?:\/\//i.test(raw) || raw.startsWith("/")
+                ? raw
+                : `https://${raw}`;
+              const safe = sanitizeHrefUrl(normalized);
+              if (safe === "#") {
+                useWorkspaceStore.getState().showToast("Endereço de link inválido.");
+                return;
+              }
+              let host = safe;
               try {
-                host = new URL(urlInput).hostname;
+                host = new URL(safe).hostname;
               } catch {
-                host = urlInput;
+                host = safe;
               }
               updateBlock(block.id, {
-                plainText: urlInput.trim(),
+                plainText: safe,
                 props: {
-                  url: urlInput.trim(),
-                  fileName: urlInput.split("/").pop() || "Documento",
+                  url: safe,
+                  fileName: safe.split("/").pop() || "Documento",
                   bookmarkTitle: host,
-                  bookmarkDescription: urlInput.trim(),
+                  bookmarkDescription: safe,
                   bookmarkSiteName: host,
                   widthPercent: 85,
                 },
               });
             }}
-            className="px-3 py-1.5 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent font-medium text-sam-ink-primary"
+            className="px-3 py-1.5 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent font-medium text-sam-ink-primary disabled:opacity-50"
           >
             Inserir
           </button>

@@ -36,34 +36,70 @@ function useGlossaryPopupController() {
     };
   }, []);
 
-  const clearHideTimer = () => {
+  useEffect(() => {
+    if (!hovered) return;
+    const hideNow = () => {
+      if (hideTimerRef.current) {
+        clearTimeout(hideTimerRef.current);
+        hideTimerRef.current = null;
+      }
+      setHovered(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") hideNow();
+    };
+    window.addEventListener("scroll", hideNow, { capture: true, passive: true });
+    window.addEventListener("resize", hideNow);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("scroll", hideNow, { capture: true });
+      window.removeEventListener("resize", hideNow);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [hovered]);
+
+  useEffect(() => {
+    if (!mobileModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileModal(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileModal]);
+
+  const clearHideTimer = React.useCallback(() => {
     if (hideTimerRef.current) {
       clearTimeout(hideTimerRef.current);
       hideTimerRef.current = null;
     }
-  };
+  }, []);
 
-  const scheduleHide = () => {
+  const scheduleHide = React.useCallback(() => {
     clearHideTimer();
     hideTimerRef.current = setTimeout(() => {
       setHovered(null);
     }, 160);
-  };
+  }, [clearHideTimer]);
 
-  const showHover = (entry: ResolvedGlossaryEntry, el: HTMLElement) => {
+  const showHover = React.useCallback((entry: ResolvedGlossaryEntry, el: HTMLElement) => {
     if (isTouchLike()) return;
     clearHideTimer();
     setHovered({ entry, rect: el.getBoundingClientRect() });
-  };
+  }, [clearHideTimer]);
 
-  const hideHoverSoon = () => {
+  const hideHoverSoon = React.useCallback(() => {
     if (isTouchLike()) return;
     scheduleHide();
-  };
+  }, [scheduleHide]);
 
-  const openMobile = (entry: ResolvedGlossaryEntry) => {
+  const openMobile = React.useCallback((entry: ResolvedGlossaryEntry) => {
     setMobileModal(entry);
-  };
+  }, []);
+
+  const actions = useMemo(
+    () => ({ showHover, hideHoverSoon, openMobile }),
+    [showHover, hideHoverSoon, openMobile]
+  );
 
   return {
     hovered,
@@ -75,17 +111,24 @@ function useGlossaryPopupController() {
     showHover,
     hideHoverSoon,
     openMobile,
+    actions,
   };
 }
+
+type GlossarySpanActions = {
+  showHover: (entry: ResolvedGlossaryEntry, el: HTMLElement) => void;
+  hideHoverSoon: () => void;
+  openMobile: (entry: ResolvedGlossaryEntry) => void;
+};
 
 function GlossaryTermSpan({
   label,
   matched,
-  popup,
+  actions,
 }: {
   label: string;
   matched: ResolvedGlossaryEntry;
-  popup: ReturnType<typeof useGlossaryPopupController>;
+  actions: GlossarySpanActions;
 }) {
   const colors =
     GLOSSARY_COLOR_STYLES[matched.effectiveColor] ??
@@ -94,8 +137,8 @@ function GlossaryTermSpan({
   return (
     <span
       data-glossary-term={matched.entry.term}
-      onMouseEnter={(e) => popup.showHover(matched, e.currentTarget)}
-      onMouseLeave={popup.hideHoverSoon}
+      onMouseEnter={(e) => actions.showHover(matched, e.currentTarget)}
+      onMouseLeave={actions.hideHoverSoon}
       onPointerDown={(e) => {
         if (isTouchLike()) {
           e.stopPropagation();
@@ -105,7 +148,7 @@ function GlossaryTermSpan({
         if (isTouchLike()) {
           e.preventDefault();
           e.stopPropagation();
-          popup.openMobile(matched);
+          actions.openMobile(matched);
         }
       }}
       className={cn(
@@ -136,10 +179,15 @@ function GlossaryPopupPortal({
       12,
       Math.min(hovered.rect.left, window.innerWidth - width - 12)
     );
-    const showAbove = hovered.rect.bottom + 180 > window.innerHeight;
+    const spaceBelow = window.innerHeight - hovered.rect.bottom - 16;
+    const spaceAbove = hovered.rect.top - 16;
+    const showAbove = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const maxHeight = Math.max(110, Math.min(320, showAbove ? spaceAbove : spaceBelow));
     return {
       position: "fixed" as const,
       width: `${width}px`,
+      maxHeight: `${maxHeight}px`,
+      overflowY: "auto" as const,
       left: `${left}px`,
       ...(showAbove
         ? { bottom: `${Math.max(12, window.innerHeight - hovered.rect.top + 8)}px` }
@@ -353,7 +401,7 @@ export function GlossaryHighlightedText({
               key={`${seg.match.entry.id}-${i}`}
               label={seg.text}
               matched={seg.match}
-              popup={popup}
+              actions={popup.actions}
             />
           ) : (
             <React.Fragment key={i}>{seg.text}</React.Fragment>
@@ -365,12 +413,44 @@ export function GlossaryHighlightedText({
   );
 }
 
+function parseSafeInlineStyle(styleAttr: string | null): React.CSSProperties | undefined {
+  if (!styleAttr) return undefined;
+  const allowed = new Map<string, keyof React.CSSProperties>([
+    ["color", "color"],
+    ["background-color", "backgroundColor"],
+    ["font-weight", "fontWeight"],
+    ["font-style", "fontStyle"],
+    ["text-decoration", "textDecoration"],
+    ["vertical-align", "verticalAlign"],
+    ["top", "top"],
+    ["left", "left"],
+    ["right", "right"],
+    ["height", "height"],
+    ["width", "width"],
+    ["margin-right", "marginRight"],
+    ["margin-left", "marginLeft"],
+    ["border-bottom-width", "borderBottomWidth"],
+  ]);
+  const out: Record<string, string> = {};
+  for (const part of styleAttr.split(";")) {
+    const colonIdx = part.indexOf(":");
+    if (colonIdx <= 0) continue;
+    const key = part.slice(0, colonIdx).trim().toLowerCase();
+    const value = part.slice(colonIdx + 1).trim();
+    const mapped = allowed.get(key);
+    if (!mapped || !value || /url\s*\(|expression\s*\(/i.test(value)) continue;
+    out[mapped] = value;
+  }
+  return Object.keys(out).length > 0 ? (out as React.CSSProperties) : undefined;
+}
+
 function renderDomNodeWithGlossary(
   node: ChildNode,
   lookup: GlossaryLookupIndex,
-  popup: ReturnType<typeof useGlossaryPopupController>,
+  actions: GlossarySpanActions,
   keyPrefix: string,
-  skipHighlight = false
+  skipHighlight = false,
+  isLastSibling = false
 ): React.ReactNode {
   if (node.nodeType === Node.TEXT_NODE) {
     const text = node.nodeValue ?? "";
@@ -383,7 +463,7 @@ function renderDomNodeWithGlossary(
           key={`${keyPrefix}-${idx}`}
           label={seg.text}
           matched={seg.match}
-          popup={popup}
+          actions={actions}
         />
       ) : (
         <React.Fragment key={`${keyPrefix}-${idx}`}>{seg.text}</React.Fragment>
@@ -401,29 +481,61 @@ function renderDomNodeWithGlossary(
     skipHighlight ||
     tag === "code" ||
     tag === "a" ||
+    el.classList.contains("sam-inline-math") ||
     el.hasAttribute("data-wiki-page") ||
     el.hasAttribute("data-mention-page") ||
     el.hasAttribute("data-wiki-create");
 
-  const children = Array.from(el.childNodes).map((child, idx) =>
-    renderDomNodeWithGlossary(child, lookup, popup, `${keyPrefix}-${idx}`, nextSkip)
+  const childNodes = Array.from(el.childNodes);
+  const children = childNodes.map((child, idx) =>
+    renderDomNodeWithGlossary(
+      child,
+      lookup,
+      actions,
+      `${keyPrefix}-${idx}`,
+      nextSkip,
+      idx === childNodes.length - 1
+    )
   );
+  const inlineStyle = parseSafeInlineStyle(el.getAttribute("style"));
 
-  if (tag === "b" || tag === "strong") return <strong key={keyPrefix}>{children}</strong>;
-  if (tag === "i" || tag === "em") return <em key={keyPrefix}>{children}</em>;
-  if (tag === "u") return <u key={keyPrefix}>{children}</u>;
+  if (tag === "b" || tag === "strong") return <strong key={keyPrefix} style={inlineStyle}>{children}</strong>;
+  if (tag === "i" || tag === "em") return <em key={keyPrefix} style={inlineStyle}>{children}</em>;
+  if (tag === "u") return <u key={keyPrefix} style={inlineStyle}>{children}</u>;
   if (tag === "s" || tag === "del" || tag === "strike")
-    return <s key={keyPrefix}>{children}</s>;
-  if (tag === "mark") return <mark key={keyPrefix}>{children}</mark>;
+    return <s key={keyPrefix} style={inlineStyle}>{children}</s>;
+  if (tag === "mark")
+    return (
+      <mark
+        key={keyPrefix}
+        className={el.className || undefined}
+        style={inlineStyle}
+        data-comment-anchor={el.getAttribute("data-comment-anchor") ?? undefined}
+      >
+        {children}
+      </mark>
+    );
   if (tag === "code")
     return (
       <code
         key={keyPrefix}
-        className="px-1 py-0.5 rounded bg-sam-subtle font-mono text-[0.9em]"
+        className={el.className || "px-1 py-0.5 rounded bg-sam-subtle font-mono text-[0.9em]"}
+        style={inlineStyle}
       >
         {children}
       </code>
     );
+  if (tag === "font") {
+    const color = el.getAttribute("color") ?? undefined;
+    return (
+      <span
+        key={keyPrefix}
+        style={{ ...inlineStyle, ...(color ? { color } : {}) }}
+      >
+        {children}
+      </span>
+    );
+  }
 
   if (tag === "a") {
     const href = el.getAttribute("href");
@@ -435,11 +547,14 @@ function renderDomNodeWithGlossary(
       <a
         key={keyPrefix}
         href={href ? sanitizeHrefUrl(href) : "#"}
+        target={el.getAttribute("target") ?? undefined}
+        rel={el.getAttribute("rel") ?? undefined}
         data-wiki-page={wikiPage ?? undefined}
         data-mention-page={mentionPage ?? undefined}
         data-wiki-create={wikiCreate ?? undefined}
         data-wiki-title={wikiTitle ?? undefined}
         className={el.className || undefined}
+        style={inlineStyle}
       >
         {children}
       </a>
@@ -451,10 +566,15 @@ function renderDomNodeWithGlossary(
       <span
         key={keyPrefix}
         className={el.className || undefined}
+        style={inlineStyle}
         data-wiki-page={el.getAttribute("data-wiki-page") ?? undefined}
         data-mention-page={el.getAttribute("data-mention-page") ?? undefined}
         data-wiki-create={el.getAttribute("data-wiki-create") ?? undefined}
         data-wiki-title={el.getAttribute("data-wiki-title") ?? undefined}
+        data-mention-user={el.getAttribute("data-mention-user") ?? undefined}
+        data-mention-date={el.getAttribute("data-mention-date") ?? undefined}
+        data-math={el.getAttribute("data-math") ?? undefined}
+        data-comment-anchor={el.getAttribute("data-comment-anchor") ?? undefined}
       >
         {children}
       </span>
@@ -465,7 +585,7 @@ function renderDomNodeWithGlossary(
     return (
       <React.Fragment key={keyPrefix}>
         {children}
-        <br />
+        {!isLastSibling && <br />}
       </React.Fragment>
     );
   }
@@ -497,10 +617,18 @@ export function GlossaryHtmlViewer({
       return html.replace(/<[^>]+>/g, "");
     }
     const doc = new DOMParser().parseFromString(html, "text/html");
-    return Array.from(doc.body.childNodes).map((child, idx) =>
-      renderDomNodeWithGlossary(child, lookup, popup, `g${idx}`, false)
+    const topNodes = Array.from(doc.body.childNodes);
+    return topNodes.map((child, idx) =>
+      renderDomNodeWithGlossary(
+        child,
+        lookup,
+        popup.actions,
+        `g${idx}`,
+        false,
+        idx === topNodes.length - 1
+      )
     );
-  }, [html, lookup, popup]);
+  }, [html, lookup, popup.actions]);
 
   return (
     <>
