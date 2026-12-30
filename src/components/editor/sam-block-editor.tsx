@@ -1257,8 +1257,8 @@ export function SamBlockEditor({
         {/* Ícone + Título da Nota + Alternância Escrita Fluida / Markdown (.md) */}
         <div className="mb-4 space-y-2">
           {appearanceLayout.showPageHeaderExtras && (
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 disabled={page.isLocked}
@@ -1292,7 +1292,7 @@ export function SamBlockEditor({
                     });
                     setOpenCoverPickerNow(true);
                   }}
-                  className="text-[11px] text-sam-ink-faint hover:text-sam-ink-secondary px-2 py-0.5 rounded hover:bg-sam-subtle"
+                  className="text-[11px] text-sam-ink-faint hover:text-sam-ink-secondary px-2 py-0.5 rounded hover:bg-sam-subtle whitespace-nowrap shrink-0"
                 >
                   + Capa
                 </button>
@@ -1300,13 +1300,13 @@ export function SamBlockEditor({
             </div>
 
             {/* Alternador minimalista estilo Obsidian: Escrita Fluida vs Fonte Markdown (.md) */}
-            <div className="flex items-center gap-1.5 text-[11px]">
+            <div className="flex items-center gap-1.5 text-[11px] shrink-0">
               {!page.isLocked && editorMode === "LIVE_PREVIEW" && (
                 <button
                   type="button"
                   onClick={() => setShowQuickToolbar((v) => !v)}
                   className={cn(
-                    "px-2 py-1 rounded-sam-sm border transition-colors",
+                    "px-2 py-1 rounded-sam-sm border transition-colors whitespace-nowrap shrink-0",
                     showQuickToolbar
                       ? "border-sam-accent bg-sam-accent-soft text-sam-accent font-medium"
                       : "border-sam-border bg-sam-surface text-sam-ink-muted hover:text-sam-ink-primary"
@@ -1344,7 +1344,7 @@ export function SamBlockEditor({
                     setEditorMode("LIVE_PREVIEW");
                   }}
                   className={cn(
-                    "px-2 py-0.5 rounded-xs transition-colors",
+                    "px-2 py-0.5 rounded-xs transition-colors whitespace-nowrap",
                     editorMode === "LIVE_PREVIEW"
                       ? "bg-sam-elevated text-sam-ink-primary font-medium shadow-2xs"
                       : "text-sam-ink-muted hover:text-sam-ink-primary"
@@ -1366,7 +1366,7 @@ export function SamBlockEditor({
                     setEditorMode("RAW_MARKDOWN");
                   }}
                   className={cn(
-                    "px-2 py-0.5 rounded-xs font-mono transition-colors",
+                    "px-2 py-0.5 rounded-xs font-mono transition-colors whitespace-nowrap",
                     editorMode === "RAW_MARKDOWN"
                       ? "bg-sam-elevated text-sam-accent font-medium shadow-2xs"
                       : "text-sam-ink-muted hover:text-sam-ink-primary"
@@ -1724,7 +1724,9 @@ export function SamBlockEditor({
 
             {!page.isLocked &&
               (rootBlocks.length === 0 ||
-                (rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim())) && (
+                (rootBlocks.length === 1 &&
+                  rootBlocks[0]?.type === "PARAGRAPH" &&
+                  !rootBlocks[0]?.plainText?.trim())) && (
                 <div className="mt-4 flex items-center justify-end gap-2">
                   {rootBlocks.length === 0 && (
                     <button
@@ -1735,15 +1737,13 @@ export function SamBlockEditor({
                       + Adicionar primeiro bloco de texto
                     </button>
                   )}
-                  {rootBlocks.length <= 1 && !rootBlocks[0]?.plainText?.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setTemplatesModalOpen(true)}
-                      className="px-2.5 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
-                    >
-                      Usar um modelo pronto
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTemplatesModalOpen(true)}
+                    className="px-2.5 py-1.5 rounded-sam-md bg-sam-surface border border-sam-border hover:border-sam-accent text-[11px] font-medium text-sam-ink-secondary hover:text-sam-accent transition-colors shrink-0"
+                  >
+                    Usar um modelo pronto
+                  </button>
                 </div>
               )}
           </>
@@ -2826,7 +2826,7 @@ function SingleBlockRow({
                   ];
                 updateBlock(block.id, { props: { accentColor: nextColor } });
               }}
-              className="opacity-100 md:opacity-0 md:group-hover/callout:opacity-100 text-[10px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded bg-sam-canvas/60"
+              className="opacity-100 md:opacity-0 md:group-hover/callout:opacity-100 text-[10px] text-sam-ink-muted hover:text-sam-ink-primary px-1.5 py-0.5 rounded bg-sam-canvas/60 shrink-0 self-start ml-1"
               title="Trocar cor do destaque"
             >
               Cor

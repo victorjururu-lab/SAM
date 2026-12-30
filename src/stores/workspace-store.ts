@@ -2783,11 +2783,17 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       tabs: [secondTab],
     };
 
+    const nextPanes = [...state.panes, secondPane];
     set({
       splitDirection: dir,
       splitRatio: 0.5,
-      panes: [...state.panes, secondPane],
+      panes: nextPanes,
       focusedPaneId: "pane_secondary",
+      activePageId: deriveActivePageFromPanes(
+        nextPanes,
+        "pane_secondary",
+        state.pages
+      ),
     });
     get().persistToServer();
   },

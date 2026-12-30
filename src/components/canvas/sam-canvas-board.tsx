@@ -2465,8 +2465,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             onPointerDown={(e) => startMobileMoveHandle(selectedIds, e)}
             style={{
               left: `${selectionBounds.x + selectionBounds.width / 2}px`,
-              top: `${selectionBounds.y - 44}px`,
-              transform: `translateX(-50%) scale(${1 / zoom})`,
+              top: `${selectionBounds.y - 12 / zoom}px`,
+              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
               transformOrigin: "bottom center",
             }}
             className="flex md:hidden pointer-events-auto absolute z-40 items-center gap-1.5 px-3 py-1.5 rounded-full bg-sam-accent text-sam-accent-fg text-xs font-semibold shadow-sam-float touch-none active:scale-95"
@@ -2487,8 +2487,8 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
             data-canvas-ui
             style={{
               left: `${selectionBounds.x + selectionBounds.width / 2}px`,
-              top: `${selectionBounds.y - 52}px`,
-              transform: `translateX(-50%) scale(${1 / zoom})`,
+              top: `${selectionBounds.y - 12 / zoom}px`,
+              transform: `translate(-50%, -100%) scale(${1 / zoom})`,
               transformOrigin: "bottom center",
             }}
             onPointerDown={(e) => e.stopPropagation()}
@@ -2798,7 +2798,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           return (
             <div
               key={node.id}
-              data-canvas-card
+              data-canvas-card={node.id}
               onPointerDown={(e) => startDragNodes(node, e)}
               onDoubleClick={(e) => {
                 e.stopPropagation();
@@ -2893,6 +2893,16 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                         autoFocus={editingFocusTarget === "title"}
                         value={node.title ?? ""}
                         onPointerDown={(e) => e.stopPropagation()}
+                        onBlur={(e) => {
+                          const next = e.relatedTarget as HTMLElement | null;
+                          if (
+                            next?.closest(`[data-canvas-card="${node.id}"]`) ||
+                            next?.closest("[data-canvas-ui]")
+                          ) {
+                            return;
+                          }
+                          setEditingNodeId(null);
+                        }}
                         lang="pt-BR"
                         spellCheck={spellcheckConfig.nativeSpellCheck}
                         autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
@@ -2992,6 +3002,16 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                       spellCheck={spellcheckConfig.nativeSpellCheck}
                       autoCorrect={spellcheckConfig.nativeSpellCheck ? "on" : "off"}
                       onPointerDown={(e) => e.stopPropagation()}
+                      onBlur={(e) => {
+                        const next = e.relatedTarget as HTMLElement | null;
+                        if (
+                          next?.closest(`[data-canvas-card="${node.id}"]`) ||
+                          next?.closest("[data-canvas-ui]")
+                        ) {
+                          return;
+                        }
+                        setEditingNodeId(null);
+                      }}
                       onChange={(e) => {
                         const el = e.currentTarget;
                         const nativeEvt = e.nativeEvent as InputEvent;
