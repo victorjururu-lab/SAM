@@ -125,6 +125,18 @@ export function PageCoverHeader({
     };
   }, []);
 
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setPickerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pickerOpen]);
+
   const isImage = page.coverType === "IMAGE";
   const coverSizeMode: "CROPPED" | "FULL" =
     isImage && page.coverSizeMode === "FULL" ? "FULL" : "CROPPED";

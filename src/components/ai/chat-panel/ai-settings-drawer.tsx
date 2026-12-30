@@ -1259,7 +1259,7 @@ export function AiSettingsDrawer({
                   value={newMemory}
                   onChange={(e) => setNewMemory(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && addMemory()}
-                  placeholder='Ex: "Me chame de Victor"'
+                  placeholder='Ex: "Prefira respostas em tópicos curtos"'
                   className="flex-1 rounded-xl bg-sam-elevated border border-sam-border px-3 py-2 text-xs text-sam-ink-primary focus:outline-none focus:border-sam-accent"
                 />
                 <button

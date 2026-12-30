@@ -105,9 +105,12 @@ export function DatabaseChartView({
         id: key,
         label: b.label,
         value: val,
-        color: CHART_PALETTE[cIdx % CHART_PALETTE.length],
+        color:
+          key === "__NONE__"
+            ? "#94a3b8"
+            : CHART_PALETTE[cIdx % CHART_PALETTE.length],
       });
-      cIdx++;
+      if (key !== "__NONE__") cIdx++;
     }
 
     return result;
