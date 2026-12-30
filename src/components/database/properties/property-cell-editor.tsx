@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Bell,
   ExternalLink,
@@ -180,6 +181,67 @@ interface PropertyCellEditorProps {
   onOpenItemPage?: (pageId: string) => void;
 }
 
+function CellPopoverPortal({
+  anchorRef,
+  onClose,
+  className,
+  children,
+}: {
+  anchorRef: React.RefObject<HTMLElement | null>;
+  onClose: () => void;
+  className: string;
+  children: React.ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  if (typeof document === "undefined") return null;
+  const rect = anchorRef.current?.getBoundingClientRect();
+  const estWidth = 240;
+  const left = rect
+    ? Math.max(8, Math.min(rect.left, window.innerWidth - estWidth - 8))
+    : 16;
+  const spaceBelow = rect ? window.innerHeight - rect.bottom - 12 : 300;
+  const showAbove = rect ? spaceBelow < 220 && rect.top > spaceBelow : false;
+  const style: React.CSSProperties = rect
+    ? {
+        position: "fixed",
+        left: `${left}px`,
+        ...(showAbove
+          ? { bottom: `${Math.max(8, window.innerHeight - rect.top + 4)}px` }
+          : { top: `${Math.min(window.innerHeight - 16, rect.bottom + 4)}px` }),
+        maxHeight: `${Math.max(140, Math.min(320, showAbove ? rect.top - 16 : spaceBelow))}px`,
+        overflowY: "auto",
+        zIndex: 9990,
+      }
+    : { position: "fixed", top: "20%", left: "50%", transform: "translateX(-50%)", zIndex: 9990 };
+
+  return createPortal(
+    <>
+      <div
+        className="fixed inset-0 z-[9980]"
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+      />
+      <div style={style} onClick={(e) => e.stopPropagation()} className={className}>
+        {children}
+      </div>
+    </>,
+    document.body
+  );
+}
+
 export function PropertyCellEditor({
   database,
   page,
@@ -204,6 +266,7 @@ export function PropertyCellEditor({
   const [popoverOpen, setPopoverOpen] = useState(false);
   const [newOptionName, setNewOptionName] = useState("");
   const fileUploadRef = useRef<HTMLInputElement>(null);
+  const popoverAnchorRef = useRef<HTMLDivElement>(null);
 
   const cell = cellValues[page.id]?.[property.id];
 
@@ -384,7 +447,11 @@ export function PropertyCellEditor({
           placeholder={compact ? "0" : "Vazio"}
           className="w-full bg-transparent text-xs font-mono text-sam-ink-primary focus:outline-none"
         />
-        {num !== null && property.numberConfig?.format !== "PLAIN" && (
+        {num !== null &&
+          Boolean(
+            property.numberConfig?.format &&
+              property.numberConfig.format !== "PLAIN"
+          ) && (
           <span className="text-[10px] text-sam-ink-muted shrink-0">
             {formatNumberCell(num, property)}
           </span>
@@ -397,7 +464,7 @@ export function PropertyCellEditor({
   if (property.type === "SELECT" || property.type === "STATUS") {
     const selectedOpt = property.options.find((o) => o.id === cell?.optionId);
     return (
-      <div className="relative">
+      <div ref={popoverAnchorRef} className="relative">
         <button
           type="button"
           onClick={() => setPopoverOpen((v) => !v)}
@@ -421,12 +488,11 @@ export function PropertyCellEditor({
         </button>
 
         {popoverOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPopoverOpen(false)}
-            />
-            <div className="absolute left-0 top-7 z-50 w-52 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs">
+          <CellPopoverPortal
+            anchorRef={popoverAnchorRef}
+            onClose={() => setPopoverOpen(false)}
+            className="w-52 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs"
+          >
               {property.options.map((opt) => (
                 <button
                   key={opt.id}
@@ -490,8 +556,7 @@ export function PropertyCellEditor({
                   className="flex-1 bg-sam-surface rounded px-2 py-1 text-[11px] focus:outline-none"
                 />
               </form>
-            </div>
-          </>
+          </CellPopoverPortal>
         )}
       </div>
     );
@@ -501,7 +566,7 @@ export function PropertyCellEditor({
   if (property.type === "MULTI_SELECT") {
     const selectedIds = cell?.optionIds ?? [];
     return (
-      <div className="relative">
+      <div ref={popoverAnchorRef} className="relative">
         <div
           onClick={() => setPopoverOpen((v) => !v)}
           className="flex items-center gap-1 flex-wrap cursor-pointer min-h-[22px]"
@@ -528,12 +593,11 @@ export function PropertyCellEditor({
         </div>
 
         {popoverOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPopoverOpen(false)}
-            />
-            <div className="absolute left-0 top-7 z-50 w-52 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs">
+          <CellPopoverPortal
+            anchorRef={popoverAnchorRef}
+            onClose={() => setPopoverOpen(false)}
+            className="w-52 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs"
+          >
               {property.options.map((opt) => {
                 const active = selectedIds.includes(opt.id);
                 return (
@@ -598,8 +662,7 @@ export function PropertyCellEditor({
                   className="w-full bg-sam-surface rounded px-2 py-1 text-[11px] focus:outline-none"
                 />
               </form>
-            </div>
-          </>
+          </CellPopoverPortal>
         )}
       </div>
     );
@@ -608,7 +671,7 @@ export function PropertyCellEditor({
   // 8. DATA (Intervalo Início -> Fim + Lembrete)
   if (property.type === "DATE") {
     return (
-      <div className="relative">
+      <div ref={popoverAnchorRef} className="relative">
         <button
           type="button"
           onClick={() => setPopoverOpen((v) => !v)}
@@ -626,12 +689,11 @@ export function PropertyCellEditor({
         </button>
 
         {popoverOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPopoverOpen(false)}
-            />
-            <div className="absolute left-0 top-7 z-50 w-60 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-2.5 space-y-2 text-xs">
+          <CellPopoverPortal
+            anchorRef={popoverAnchorRef}
+            onClose={() => setPopoverOpen(false)}
+            className="w-60 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-2.5 space-y-2 text-xs"
+          >
               <div>
                 <label className="block text-[10px] text-sam-ink-muted mb-0.5">
                   Data de Início
@@ -719,8 +781,7 @@ export function PropertyCellEditor({
                 </span>
                 <span>{cell?.hasReminder ? "Ativo" : "Off"}</span>
               </button>
-            </div>
-          </>
+          </CellPopoverPortal>
         )}
       </div>
     );
@@ -760,12 +821,11 @@ export function PropertyCellEditor({
         </div>
 
         {popoverOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPopoverOpen(false)}
-            />
-            <div className="absolute left-0 top-7 z-50 w-48 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs">
+          <CellPopoverPortal
+            anchorRef={popoverAnchorRef}
+            onClose={() => setPopoverOpen(false)}
+            className="w-48 rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs"
+          >
               {users.map((u) => {
                 const active = uids.includes(u.id);
                 return (
@@ -785,8 +845,7 @@ export function PropertyCellEditor({
                   </button>
                 );
               })}
-            </div>
-          </>
+          </CellPopoverPortal>
         )}
       </div>
     );
@@ -804,7 +863,7 @@ export function PropertyCellEditor({
     );
 
     return (
-      <div className="relative">
+      <div ref={popoverAnchorRef} className="relative">
         <div
           onClick={() => setPopoverOpen((v) => !v)}
           className="flex items-center gap-1 flex-wrap cursor-pointer min-h-[22px]"
@@ -839,12 +898,11 @@ export function PropertyCellEditor({
         </div>
 
         {popoverOpen && (
-          <>
-            <div
-              className="fixed inset-0 z-40"
-              onClick={() => setPopoverOpen(false)}
-            />
-            <div className="absolute left-0 top-7 z-50 w-60 max-h-56 overflow-y-auto rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs">
+          <CellPopoverPortal
+            anchorRef={popoverAnchorRef}
+            onClose={() => setPopoverOpen(false)}
+            className="w-60 max-h-56 overflow-y-auto rounded-sam-md bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 space-y-1 text-xs"
+          >
               <div className="px-2 py-1 text-[10px] font-semibold uppercase text-sam-ink-muted">
                 Relacionar itens
               </div>
@@ -878,8 +936,7 @@ export function PropertyCellEditor({
                   </button>
                 );
               })}
-            </div>
-          </>
+          </CellPopoverPortal>
         )}
       </div>
     );

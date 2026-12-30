@@ -2084,6 +2084,38 @@ function SingleBlockRow({
     const text = el.innerText;
 
     // Atalhos Markdown Ao Vivo (H1–H6, Listas, Checklists, Citações e Divisores!)
+    const refocusBlockAfterTypeChange = () => {
+      const targetId = block.id;
+      const scopeRoot =
+        editableRef.current?.closest("[data-sam-editor-root]") ?? document;
+      requestAnimationFrame(() => {
+        const nextEl = scopeRoot.querySelector<HTMLElement>(
+          `[data-sam-editable="${targetId}"]`
+        );
+        if (nextEl) {
+          placeCaretAtEnd(nextEl);
+        }
+      });
+    };
+
+    if (block.type === "BULLETED_LIST_ITEM") {
+      const taskMatch = text.match(/^\[(\s?|x)\]\s([\s\S]*)$/i);
+      if (taskMatch) {
+        clearPendingInputTimer();
+        const checked = taskMatch[1].toLowerCase() === "x";
+        const rest = taskMatch[2] ?? "";
+        el.textContent = rest;
+        updateBlock(block.id, {
+          type: "TASK_ITEM",
+          html: sanitizeInlineHtml(el.innerHTML),
+          plainText: rest,
+          props: { checked },
+        });
+        refocusBlockAfterTypeChange();
+        return;
+      }
+    }
+
     if (block.type === "PARAGRAPH") {
       const mdRules: Array<{
         regex: RegExp;
@@ -2119,6 +2151,7 @@ function SingleBlockRow({
               ? { props: { checked: rule.checked } }
               : {}),
           });
+          refocusBlockAfterTypeChange();
           return;
         }
       }
