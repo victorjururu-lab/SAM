@@ -35,7 +35,7 @@ export const SAM_BUILT_IN_TEMPLATES: SamBuiltInTemplate[] = [
   },
   {
     id: "tpl_study",
-    name: "Ficha de Estudo (Cornell)",
+    name: "Ficha de Estudo",
     category: "Estudos",
     description: "Resumo estruturado com perguntas-chave, conceitos e revisão.",
     icon: "book",

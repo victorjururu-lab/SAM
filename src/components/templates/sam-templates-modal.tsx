@@ -210,9 +210,6 @@ export function SamTemplatesModal() {
                         {tpl.category}
                       </span>
                     </div>
-                    <p className="text-[11px] text-sam-ink-muted leading-relaxed">
-                      {tpl.description}
-                    </p>
                   </div>
                   <div className="flex items-center justify-between pt-1">
                     <div className="flex items-center gap-1 flex-wrap">
