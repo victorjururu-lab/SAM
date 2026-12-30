@@ -891,18 +891,19 @@ export function DatabaseTimelineView({
   const startDragBar = (
     item: SamPage,
     mode: "MOVE" | "RESIZE_END",
-    e: React.MouseEvent
+    e: React.PointerEvent
   ) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     activeBarDragCleanupRef.current?.();
     const startX = e.clientX;
     const curr = cellValues[item.id]?.[dateProp.id];
     const baseStart = parseSafeDateMs(curr?.dateStart) ?? anchorMs + 3 * 86400000;
-    const baseEnd = parseSafeDateMs(curr?.dateEnd) ?? baseStart + 2 * 86400000;
+    const baseEnd = parseSafeDateMs(curr?.dateEnd) ?? baseStart;
     let lastDiffDays = 0;
 
-    const onMove = (ev: MouseEvent) => {
+    const onMove = (ev: PointerEvent) => {
       const diffDays = Math.round((ev.clientX - startX) / dayWidth);
       if (diffDays === lastDiffDays) return;
       lastDiffDays = diffDays;
@@ -919,16 +920,18 @@ export function DatabaseTimelineView({
     };
 
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       if (activeBarDragCleanupRef.current === onUp) {
         activeBarDragCleanupRef.current = null;
       }
     };
 
     activeBarDragCleanupRef.current = onUp;
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
   };
 
   return (
@@ -1062,11 +1065,27 @@ export function DatabaseTimelineView({
                   ? Math.max(1, Math.round((eMs - sMs) / 86400000) + 1)
                   : 1;
 
+              const rawEndOffset =
+                offsetDays !== null ? offsetDays + durationDays : null;
+              const isVisibleInWindow =
+                offsetDays !== null &&
+                rawEndOffset !== null &&
+                rawEndOffset > 0 &&
+                offsetDays < totalDays;
+              const visStart = isVisibleInWindow ? Math.max(0, offsetDays!) : 0;
+              const visEnd = isVisibleInWindow
+                ? Math.min(totalDays, rawEndOffset!)
+                : 0;
+              const visWidthPx = Math.max(
+                20,
+                (visEnd - visStart) * dayWidth - 4
+              );
+
               return (
                 <div
                   key={item.id}
                   style={{ width: `${totalDays * dayWidth}px` }}
-                  className="relative h-11 border-b border-sam-border/60 flex items-center"
+                  className="relative h-11 border-b border-sam-border/60 flex items-center overflow-hidden"
                 >
                   {/* Linhas verticais de grade */}
                   <div className="absolute inset-0 flex pointer-events-none">
@@ -1080,34 +1099,46 @@ export function DatabaseTimelineView({
                   </div>
 
                   {offsetDays !== null ? (
-                    <div
-                      onMouseDown={(e) => startDragBar(item, "MOVE", e)}
-                      title={
-                        isBlockedByDeadline
-                          ? "Atenção: bloqueio de prazo! Começa antes de concluir a tarefa anterior."
-                          : item.title
-                      }
-                      style={{
-                        left: `${Math.max(0, offsetDays * dayWidth + 2)}px`,
-                        width: `${Math.max(dayWidth - 4, durationDays * dayWidth - 4)}px`,
-                      }}
-                      className={cn(
-                        "absolute h-7 rounded-sam-sm text-white px-2 flex items-center justify-between text-[11px] font-medium shadow-xs cursor-grab active:cursor-grabbing select-none z-10",
-                        isBlockedByDeadline ? "bg-rose-500" : "bg-sam-accent"
-                      )}
-                    >
-                      <span className="flex items-center gap-1 truncate">
-                        {isBlockedByDeadline && (
-                          <AlertTriangle className="w-3 h-3 shrink-0" />
-                        )}
-                        <span className="truncate">{item.title}</span>
-                      </span>
+                    isVisibleInWindow ? (
                       <div
-                        onMouseDown={(e) => startDragBar(item, "RESIZE_END", e)}
-                        title="Arraste para alterar a duração"
-                        className="w-2 h-4 rounded bg-white/40 hover:bg-white cursor-ew-resize shrink-0 ml-1"
-                      />
-                    </div>
+                        onPointerDown={(e) => startDragBar(item, "MOVE", e)}
+                        title={
+                          isBlockedByDeadline
+                            ? "Atenção: bloqueio de prazo! Começa antes de concluir a tarefa anterior."
+                            : item.title
+                        }
+                        style={{
+                          left: `${visStart * dayWidth + 2}px`,
+                          width: `${visWidthPx}px`,
+                        }}
+                        className={cn(
+                          "absolute h-7 rounded-sam-sm text-white px-2 flex items-center justify-between text-[11px] font-medium shadow-xs cursor-grab active:cursor-grabbing select-none touch-none z-10",
+                          isBlockedByDeadline ? "bg-rose-500" : "bg-sam-accent"
+                        )}
+                      >
+                        <span className="flex items-center gap-1 truncate">
+                          {isBlockedByDeadline && (
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                          )}
+                          <span className="truncate">{item.title}</span>
+                        </span>
+                        {rawEndOffset !== null && rawEndOffset <= totalDays && (
+                          <div
+                            onPointerDown={(e) =>
+                              startDragBar(item, "RESIZE_END", e)
+                            }
+                            title="Arraste para alterar a duração"
+                            className="w-2.5 h-4 rounded bg-white/40 hover:bg-white cursor-ew-resize shrink-0 ml-1 touch-none"
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <span className="ml-3 text-[10px] text-sam-ink-faint z-10">
+                        {offsetDays < 0
+                          ? `Concluída antes desta janela (${cell?.dateStart ?? ""})`
+                          : `Agendada depois desta janela (${cell?.dateStart ?? ""})`}
+                      </span>
+                    )
                   ) : (
                     <button
                       type="button"

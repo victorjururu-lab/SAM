@@ -51,7 +51,11 @@ class SamYjsCollabManager {
     if (!doc) {
       doc = new Y.Doc({ guid: `sam_doc_${docId}` });
       doc.on("update", (update: Uint8Array, origin: unknown) => {
-        if (origin !== "remote-peer" && this.channel) {
+        if (
+          origin !== "remote-peer" &&
+          origin !== "local-compaction" &&
+          this.channel
+        ) {
           this.channel.postMessage({
             type: "YJS_UPDATE",
             senderTabId: this.tabId,
@@ -88,7 +92,7 @@ class SamYjsCollabManager {
     const yBlocks = fresh.getArray<SamBlock>("blocks");
     fresh.transact(() => {
       yBlocks.insert(0, blocks);
-    }, "local-editor");
+    }, "local-compaction");
     return fresh;
   }
 

@@ -390,7 +390,8 @@ export async function compressImageInBrowser(
     bitmap.close();
 
     // Tenta WebP primeiro (menor tamanho com transparência), com fallback para JPEG
-    const outType = mime === "image/png" ? "image/webp" : "image/jpeg";
+    const outType =
+      mime === "image/png" || mime === "image/webp" ? "image/webp" : "image/jpeg";
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob((b) => resolve(b), outType, quality)
     );

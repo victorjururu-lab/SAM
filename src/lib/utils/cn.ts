@@ -78,9 +78,57 @@ export function sanitizeHrefUrl(raw?: string | null): string {
  * preservando negrito, itálico, código e links seguros.
  */
 export function sanitizeInlineHtml(raw?: string | null): string {
-  let clean = String(raw ?? "");
-  if (!clean) return "";
-  // Loop até ponto fixo (máx. 4 passadas) para neutralizar tags aninhadas como <scr<script>ipt>
+  const input = String(raw ?? "");
+  if (!input) return "";
+
+  const BLOCKED_TAGS = new Set([
+    "script",
+    "iframe",
+    "object",
+    "embed",
+    "style",
+    "svg",
+    "math",
+    "form",
+    "meta",
+    "link",
+    "base",
+  ]);
+
+  if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
+    const doc = new DOMParser().parseFromString(input, "text/html");
+    const walk = (node: Node) => {
+      const children = Array.from(node.childNodes);
+      for (const child of children) {
+        if (child.nodeType !== Node.ELEMENT_NODE) continue;
+        const el = child as HTMLElement;
+        const tag = el.tagName.toLowerCase();
+        if (BLOCKED_TAGS.has(tag)) {
+          el.remove();
+          continue;
+        }
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith("on") || name === "srcdoc") {
+            el.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === "href" || name === "src" || name === "formaction") {
+            const safe = sanitizeHrefUrl(attr.value);
+            if (safe !== attr.value) {
+              el.setAttribute(attr.name, safe);
+            }
+          }
+        }
+        walk(el);
+      }
+    };
+    walk(doc.body);
+    return doc.body.innerHTML;
+  }
+
+  // Fallback SSR sem DOMParser: remove apenas tags bloqueadas e atributos perigosos dentro de `<...>` (nunca altera texto comum)
+  let clean = input;
   for (let pass = 0; pass < 4; pass++) {
     const prev = clean;
     clean = clean
@@ -92,12 +140,27 @@ export function sanitizeInlineHtml(raw?: string | null): string {
         /<\/?(script|iframe|object|embed|style|svg|math|form|meta|link|base)\b[^>]*\/?>/gi,
         ""
       )
-      .replace(/(?:[\s/]+)on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
-      .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
-      .replace(
-        /(?:[\s/]+)(href|src)\s*=\s*(?:"[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^"]*"|'[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^']*'|[\s\x00-\x1f]*(?:javascript|vbscript|data\s*:\s*text\/html)[^\s>]*)/gi,
-        ' $1="#"'
-      );
+      .replace(/<([a-z][a-z0-9-]*)\b([^>]*)>/gi, (_full, tagName, attrs) => {
+        const cleanedAttrs = String(attrs)
+          .replace(/(?:^|[\s/"'])on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
+          .replace(/(?:^|[\s/"'])srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, " ")
+          .replace(
+            /\b(href|src|formaction)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+            (_m, aName, dq, sq, bare) => {
+              const rawVal = dq ?? sq ?? bare ?? "";
+              const decoded = rawVal
+                .replace(/&#x([0-9a-f]+);?/gi, (_e: string, h: string) =>
+                  String.fromCharCode(parseInt(h, 16))
+                )
+                .replace(/&#(\d+);?/g, (_e: string, d: string) =>
+                  String.fromCharCode(parseInt(d, 10))
+                );
+              const safe = sanitizeHrefUrl(decoded);
+              return `${aName}="${safe}"`;
+            }
+          );
+        return `<${tagName}${cleanedAttrs}>`;
+      });
     if (clean === prev) break;
   }
   return clean;

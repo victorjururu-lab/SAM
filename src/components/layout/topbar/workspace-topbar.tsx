@@ -206,6 +206,11 @@ export function WorkspaceTopbar() {
   const [layoutsOpen, setLayoutsOpen] = useState(false);
   const [newLayoutName, setNewLayoutName] = useState("");
 
+  React.useEffect(() => {
+    setSettingsOpen(false);
+    setLayoutsOpen(false);
+  }, [activePageId]);
+
   const currentPage = pages.find((p) => p.id === activePageId);
   const pageCommentsCount = currentPage
     ? comments.filter((c) => c.pageId === currentPage.id && !c.isResolved)

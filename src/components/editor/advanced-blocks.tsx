@@ -1080,17 +1080,41 @@ export function MediaAndEmbedBlockRenderer({
   }
 
   if (block.type === "VIDEO") {
+    const isDrivePreview = /drive\.google\.com\/file\/d\/[^/]+\/preview/i.test(
+      safeMediaUrl
+    );
     return (
       <div className="my-2 rounded-sam-md overflow-hidden border border-sam-border bg-black">
-        <video src={safeMediaUrl} controls className="w-full max-h-[420px]" />
+        {isDrivePreview ? (
+          <iframe
+            src={safeMediaUrl}
+            title={block.props.fileName || "Vídeo"}
+            allow="autoplay; fullscreen"
+            className="w-full h-[360px] border-0"
+          />
+        ) : (
+          <video src={safeMediaUrl} controls className="w-full max-h-[420px]" />
+        )}
       </div>
     );
   }
 
   if (block.type === "AUDIO") {
+    const isDrivePreview = /drive\.google\.com\/file\/d\/[^/]+\/preview/i.test(
+      safeMediaUrl
+    );
     return (
       <div className="my-2 p-3 rounded-sam-md bg-sam-surface border border-sam-border">
-        <audio src={safeMediaUrl} controls className="w-full" />
+        {isDrivePreview ? (
+          <iframe
+            src={safeMediaUrl}
+            title={block.props.fileName || "Áudio"}
+            allow="autoplay"
+            className="w-full h-[80px] border-0 rounded"
+          />
+        ) : (
+          <audio src={safeMediaUrl} controls className="w-full" />
+        )}
       </div>
     );
   }

@@ -94,7 +94,17 @@ function evaluateCondition(
     if (cond.operator === "date_is_today") {
       return dStr === todayStr;
     }
-    const diffDays = (d.getTime() - now.getTime()) / 86400000;
+    const todayMidnight = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate()
+    ).getTime();
+    const dMidnight = new Date(
+      d.getFullYear(),
+      d.getMonth(),
+      d.getDate()
+    ).getTime();
+    const diffDays = Math.round((dMidnight - todayMidnight) / 86400000);
     if (cond.operator === "date_is_past_week") {
       return diffDays >= -7 && diffDays <= 0;
     }
@@ -116,6 +126,7 @@ function evaluateCondition(
     (prop.type === "SELECT" || prop.type === "STATUS") &&
     (cond.operator === "eq" || cond.operator === "neq")
   ) {
+    if (!String(cond.value ?? "").trim()) return true;
     const optName = prop.options.find((o) => o.id === cell?.optionId)?.name ?? "";
     const target = String(cond.value ?? "").toLowerCase();
     const match =
@@ -140,11 +151,15 @@ function evaluateCondition(
     if (cond.operator === "not_contains") return !partialMatch;
   }
 
-  // Comparações numéricas / datas
+  // Comparações numéricas / datas (inclui CREATED_TIME e LAST_EDITED_TIME)
+  const isDateProp =
+    prop.type === "DATE" ||
+    prop.type === "CREATED_TIME" ||
+    prop.type === "LAST_EDITED_TIME";
   if (
     prop.type === "NUMBER" ||
     prop.type === "AUTO_ID" ||
-    prop.type === "DATE"
+    isDateProp
   ) {
     if (
       cond.value === undefined ||
@@ -153,18 +168,26 @@ function evaluateCondition(
     ) {
       return true;
     }
-    const valNum =
-      prop.type === "DATE"
-        ? rawScalar
-          ? new Date(String(rawScalar)).getTime()
-          : NaN
-        : rawScalar === null || rawScalar === ""
-          ? NaN
-          : Number(rawScalar);
-    const targetNum =
-      prop.type === "DATE"
-        ? new Date(String(cond.value)).getTime()
-        : Number(cond.value);
+    const toComparableDate = (raw: unknown): number => {
+      const s = String(raw ?? "").trim();
+      if (!s) return NaN;
+      const d = /^\d{4}-\d{2}-\d{2}$/.test(s)
+        ? new Date(`${s}T00:00:00`)
+        : new Date(s);
+      if (Number.isNaN(d.getTime())) return NaN;
+      if (/^\d{4}-\d{2}-\d{2}$/.test(String(cond.value ?? "").trim())) {
+        return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      }
+      return d.getTime();
+    };
+    const valNum = isDateProp
+      ? toComparableDate(rawScalar)
+      : rawScalar === null || rawScalar === ""
+        ? NaN
+        : Number(rawScalar);
+    const targetNum = isDateProp
+      ? toComparableDate(cond.value)
+      : Number(cond.value);
 
     if (Number.isNaN(valNum) || Number.isNaN(targetNum)) return false;
 
@@ -182,10 +205,9 @@ function evaluateCondition(
       case "lte":
         return valNum <= targetNum;
       case "between": {
-        const sec =
-          prop.type === "DATE"
-            ? new Date(String(cond.secondaryValue ?? "")).getTime()
-            : Number(cond.secondaryValue);
+        const sec = isDateProp
+          ? toComparableDate(cond.secondaryValue)
+          : Number(cond.secondaryValue);
         if (Number.isNaN(sec)) return valNum >= targetNum;
         return valNum >= Math.min(targetNum, sec) && valNum <= Math.max(targetNum, sec);
       }

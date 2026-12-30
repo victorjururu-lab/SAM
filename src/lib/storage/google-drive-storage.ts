@@ -272,9 +272,10 @@ async function uploadResumableToGoogleDrive(
       const rangeHeader = chunkRes.headers.get("Range");
       if (rangeHeader) {
         const match = rangeHeader.match(/bytes=0-(\d+)/);
-        offset = match ? Number(match[1]) + 1 : end;
+        offset = match ? Number(match[1]) + 1 : prevOffset;
       } else {
-        offset = end;
+        // Sem header Range, não pula o chunk inteiro: mantém offset para acionar retry/guarda de stall
+        offset = prevOffset;
       }
       if (offset <= prevOffset) {
         stalledCount++;
@@ -405,16 +406,19 @@ export async function uploadFileToGoogleDrive(
     // Mesmo que a organização bloqueie link público, ainda retornamos a URL do Drive
   });
 
+  const lowerMime = mimeType.toLowerCase();
+  const lowerName = file.name.toLowerCase();
   const isImage =
-    mimeType.toLowerCase().startsWith("image/") &&
-    !mimeType.toLowerCase().includes("svg");
-  const isPdf =
-    mimeType.toLowerCase() === "application/pdf" ||
-    file.name.toLowerCase().endsWith(".pdf");
+    lowerMime.startsWith("image/") && !lowerMime.includes("svg");
+  const isPdf = lowerMime === "application/pdf" || lowerName.endsWith(".pdf");
+  const isAudioOrVideo =
+    lowerMime.startsWith("audio/") ||
+    lowerMime.startsWith("video/") ||
+    /\.(mp3|wav|m4a|ogg|mp4|webm|mov)$/i.test(lowerName);
 
   const resolvedUrl = isImage
     ? `https://lh3.googleusercontent.com/d/${uploaded.id}=w2000`
-    : isPdf
+    : isPdf || isAudioOrVideo
       ? `https://drive.google.com/file/d/${uploaded.id}/preview`
       : `https://drive.google.com/file/d/${uploaded.id}/view`;
 

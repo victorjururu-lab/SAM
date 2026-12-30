@@ -826,19 +826,39 @@ function getEditCoalesceKey(
     const prevCounts = countCanvasItems(prev.canvases ?? {});
     const nextCounts = countCanvasItems(patch.canvases);
     if (prevCounts.nodes === nextCounts.nodes && prevCounts.edges === nextCounts.edges) {
-      // Mudanças discretas de cor ou tamanho de fonte ganham passo próprio de Ctrl+Z
+      let diffBoardId: string | null = null;
+      let diffNodeKey: string | null = null;
+      let changedNodes = 0;
       for (const [bid, nextBoard] of Object.entries(patch.canvases)) {
         const prevBoard = prev.canvases?.[bid];
         if (!prevBoard || prevBoard === nextBoard) continue;
+        diffBoardId = bid;
         for (let i = 0; i < nextBoard.nodes.length; i++) {
           const a = prevBoard.nodes[i];
           const b = nextBoard.nodes[i];
-          if (a && b && a !== b && (a.color !== b.color || a.fontSize !== b.fontSize)) {
-            return null;
+          if (a && b && a !== b) {
+            if (a.color !== b.color || a.fontSize !== b.fontSize) {
+              return null;
+            }
+            changedNodes++;
+            if (changedNodes === 1) {
+              const kind =
+                a.text !== b.text || a.title !== b.title
+                  ? "text"
+                  : a.width !== b.width || a.height !== b.height
+                    ? "resize"
+                    : "move";
+              diffNodeKey = `${b.id}:${kind}`;
+            } else {
+              return null;
+            }
           }
         }
       }
-      return "canvas-continuous";
+      if (diffBoardId && diffNodeKey) {
+        return `canvas:${diffBoardId}:${diffNodeKey}`;
+      }
+      return null;
     }
     return null;
   }
@@ -4836,11 +4856,17 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
   },
 
   applyRemoteYjsBlocks: (pageId, remoteBlocks) => {
+    const seen = new Set<string>();
+    const deduped = remoteBlocks.filter((b) => {
+      if (!b?.id || seen.has(b.id)) return false;
+      seen.add(b.id);
+      return true;
+    });
     withHistoryPaused(() => {
       rawSet((state) => ({
         blocks: [
           ...state.blocks.filter((b) => b.pageId !== pageId),
-          ...remoteBlocks,
+          ...deduped,
         ],
       }));
     });
@@ -5068,7 +5094,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         newSort = rankBetween(target.sortOrder, next);
       }
 
-      const nextBlocks = state.blocks.map((b) =>
+      let nextBlocks = state.blocks.map((b) =>
         b.id === dragged.id
           ? {
               ...b,
@@ -5078,7 +5104,37 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
             }
           : b
       );
-      set({ blocks: nextBlocks });
+      // Recolhe automaticamente colunas que ficaram vazias após arrastar o último bloco para fora
+    const colLists = nextBlocks.filter(
+      (b) => b.pageId === pageId && b.type === "COLUMN_LIST"
+    );
+    for (const cl of colLists) {
+      const cols = nextBlocks
+        .filter((c) => c.parentBlockId === cl.id && c.type === "COLUMN")
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+      const nonEmptyCols = cols.filter((col) =>
+        nextBlocks.some((child) => child.parentBlockId === col.id)
+      );
+      if (nonEmptyCols.length === 0) {
+        const dropIds = new Set([cl.id, ...cols.map((c) => c.id)]);
+        nextBlocks = nextBlocks.filter((b) => !dropIds.has(b.id));
+      } else if (nonEmptyCols.length === 1) {
+        const soleCol = nonEmptyCols[0];
+        nextBlocks = nextBlocks
+          .filter((b) => b.id !== cl.id && !cols.some((c) => c.id === b.id))
+          .map((b) =>
+            b.parentBlockId === soleCol.id
+              ? {
+                  ...b,
+                  parentBlockId: cl.parentBlockId,
+                  sortOrder: cl.sortOrder,
+                }
+              : b
+          );
+      }
+    }
+
+    set({ blocks: nextBlocks });
       samYjsCollab.syncBlocksToYjs(
         pageId,
         nextBlocks.filter((b) => b.pageId === pageId)
@@ -5227,6 +5283,36 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         leftCol,
         rightCol,
       ];
+    }
+
+    // Recolhe automaticamente colunas que ficaram vazias após arrastar o último bloco para fora
+    const colLists = nextBlocks.filter(
+      (b) => b.pageId === pageId && b.type === "COLUMN_LIST"
+    );
+    for (const cl of colLists) {
+      const cols = nextBlocks
+        .filter((c) => c.parentBlockId === cl.id && c.type === "COLUMN")
+        .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+      const nonEmptyCols = cols.filter((col) =>
+        nextBlocks.some((child) => child.parentBlockId === col.id)
+      );
+      if (nonEmptyCols.length === 0) {
+        const dropIds = new Set([cl.id, ...cols.map((c) => c.id)]);
+        nextBlocks = nextBlocks.filter((b) => !dropIds.has(b.id));
+      } else if (nonEmptyCols.length === 1) {
+        const soleCol = nonEmptyCols[0];
+        nextBlocks = nextBlocks
+          .filter((b) => b.id !== cl.id && !cols.some((c) => c.id === b.id))
+          .map((b) =>
+            b.parentBlockId === soleCol.id
+              ? {
+                  ...b,
+                  parentBlockId: cl.parentBlockId,
+                  sortOrder: cl.sortOrder,
+                }
+              : b
+          );
+      }
     }
 
     set({ blocks: nextBlocks });

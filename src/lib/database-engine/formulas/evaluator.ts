@@ -134,7 +134,7 @@ class FormulaParser {
     this.depth--;
   }
 
-  private peek(): Token {
+  peek(): Token {
     return this.tokens[this.pos] ?? { type: "EOF" };
   }
 
@@ -201,8 +201,18 @@ class FormulaParser {
     ) {
       const op = (this.consume() as { type: "OP"; value: string }).value;
       const right = this.parseAdditive();
-      const lNum = this.toNumber(left);
-      const rNum = this.toNumber(right);
+      const dateLike = (v: FormulaValue): number | null => {
+        if (typeof v !== "string") return null;
+        if (!/^\d{4}-\d{2}-\d{2}/.test(v.trim())) return null;
+        const ms = new Date(
+          /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? `${v.trim()}T00:00:00` : v.trim()
+        ).getTime();
+        return Number.isFinite(ms) ? ms : null;
+      };
+      const lDate = dateLike(left);
+      const rDate = dateLike(right);
+      const lNum = lDate !== null && rDate !== null ? lDate : this.toNumber(left);
+      const rNum = lDate !== null && rDate !== null ? rDate : this.toNumber(right);
       if (op === ">") left = lNum > rNum;
       else if (op === ">=") left = lNum >= rNum;
       else if (op === "<") left = lNum < rNum;
@@ -413,6 +423,9 @@ export function evaluateSamFormula(
     const tokens = tokenizeFormula(expression);
     const parser = new FormulaParser(tokens, ctx);
     const value = parser.parseExpression();
+    if (parser.peek().type !== "EOF") {
+      return { value: null, display: "#ERRO", error: "Expressão inválida" };
+    }
     if (value === null || value === undefined) {
       return { value: null, display: "" };
     }

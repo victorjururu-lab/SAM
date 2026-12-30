@@ -131,9 +131,7 @@ export function SamTasksInboxView() {
       setNewRemDate(chosenDay);
     }
     const targetPageId =
-      useWorkspaceStore.getState().activePageId ||
-      pages.find((p) => !p.isInTrash && p.kind !== "FOLDER")?.id ||
-      "";
+      useWorkspaceStore.getState().activePageId || "";
     addReminder({
       pageId: targetPageId,
       remindAt: safeIso,

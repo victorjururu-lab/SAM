@@ -57,8 +57,8 @@ export function convertBracketLinksToHyperlinks(
   const nextHtml = html.replace(
     /\[\[([^\]|\n]+)(?:\|([^\]\n]+))?\]\]/g,
     (_full, rawTarget, rawLabel) => {
-      const targetName = String(rawTarget).trim();
-      const label = String(rawLabel ?? rawTarget).trim();
+      const targetName = unescapeBasicHtmlEntities(String(rawTarget)).trim();
+      const label = unescapeBasicHtmlEntities(String(rawLabel ?? rawTarget)).trim();
       if (!targetName) return _full;
 
       changed = true;

@@ -121,19 +121,25 @@ export function WorkspaceRightPanel() {
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
         {connectionsPanelTab === "CONNECTIONS" ? (
           <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-            <div className="space-y-1">
-              <div className="font-semibold text-sm md:text-xs text-sam-ink-primary">
-                Conexões de &ldquo;{currentPage?.title ?? "Nota atual"}&rdquo;
-              </div>
-              <p className="text-[11px] text-sam-ink-muted leading-relaxed">
-                Veja abaixo todas as notas que apontam para esta página e menções
-                no texto que podem virar link com 1 clique.
+            {activePageId && currentPage ? (
+              <>
+                <div className="space-y-1">
+                  <div className="font-semibold text-sm md:text-xs text-sam-ink-primary">
+                    Conexões de &ldquo;{currentPage.title || "Sem título"}&rdquo;
+                  </div>
+                  <p className="text-[11px] text-sam-ink-muted leading-relaxed">
+                    Veja abaixo todas as notas que apontam para esta página e menções
+                    no texto que podem virar link com 1 clique.
+                  </p>
+                </div>
+                <div className="-mt-4">
+                  <AutomaticBacklinksPanel pageId={activePageId} />
+                </div>
+              </>
+            ) : (
+              <p className="text-[11px] text-sam-ink-muted py-6 text-center">
+                Abra uma nota para ver as conexões e menções relacionadas.
               </p>
-            </div>
-            {activePageId && (
-              <div className="-mt-4">
-                <AutomaticBacklinksPanel pageId={activePageId} />
-              </div>
             )}
           </div>
         ) : (

@@ -67,6 +67,7 @@ import type {
   SamPage,
 } from "@/types/workspace";
 import { cn, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { compareSortOrder } from "@/lib/utils/fractional";
 import { indexPdfFileForAi } from "@/lib/ai/rag/pdf-rag-indexer";
 
 const CARD_COLOR_STYLES: Record<
@@ -2721,6 +2722,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           const linkedPreview = linkedNote
             ? blocks
                 .filter((b) => b.pageId === linkedNote.id && b.plainText.trim())
+                .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder))
                 .map((b) => b.plainText)
                 .join(" ")
                 .slice(0, 220)
