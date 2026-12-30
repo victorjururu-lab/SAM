@@ -367,12 +367,12 @@ export function WorkspaceIconRibbon({
             </div>
 
             {/* Abas do Gerenciador de Cofres */}
-            <div className="px-4 pt-3 flex items-center gap-1 border-b border-sam-border overflow-x-auto no-scrollbar">
+            <div className="px-2.5 sm:px-4 pt-3 flex items-center gap-0.5 sm:gap-1 text-[11px] sm:text-xs border-b border-sam-border overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 onClick={() => setTabMode("LIST")}
                 className={cn(
-                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors whitespace-nowrap",
+                  "px-2 sm:px-2.5 py-1.5 border-b-2 font-medium transition-colors whitespace-nowrap shrink-0",
                   tabMode === "LIST"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
@@ -384,21 +384,22 @@ export function WorkspaceIconRibbon({
                 type="button"
                 onClick={() => setTabMode("IMPORT")}
                 className={cn(
-                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
+                  "px-2 sm:px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0",
                   tabMode === "IMPORT"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
                 )}
               >
                 <FileUp className="w-3.5 h-3.5" />
-                Obsidian / Notion
+                <span className="sm:hidden">Importar</span>
+                <span className="hidden sm:inline">Obsidian / Notion</span>
               </button>
               {!cloudEnabled && (
                 <button
                   type="button"
                   onClick={() => setTabMode("OPEN_FOLDER")}
                   className={cn(
-                    "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
+                    "px-2 sm:px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0",
                     tabMode === "OPEN_FOLDER"
                       ? "border-sam-accent text-sam-accent"
                       : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
@@ -412,7 +413,7 @@ export function WorkspaceIconRibbon({
                 type="button"
                 onClick={() => setTabMode("STORAGE")}
                 className={cn(
-                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
+                  "px-2 sm:px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0",
                   tabMode === "STORAGE"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
@@ -425,7 +426,7 @@ export function WorkspaceIconRibbon({
                 type="button"
                 onClick={() => setTabMode("NEW")}
                 className={cn(
-                  "px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap",
+                  "px-2 sm:px-2.5 py-1.5 border-b-2 font-medium transition-colors flex items-center gap-1 whitespace-nowrap shrink-0",
                   tabMode === "NEW"
                     ? "border-sam-accent text-sam-accent"
                     : "border-transparent text-sam-ink-muted hover:text-sam-ink-primary"
