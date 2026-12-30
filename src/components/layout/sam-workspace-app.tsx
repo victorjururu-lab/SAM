@@ -113,10 +113,19 @@ function SamWorkspaceAppInner({ initialPageId }: { initialPageId?: string }) {
 
   // No celular, inicia com os painéis laterais recolhidos para abrir direto na nota em tela cheia
   useEffect(() => {
-    if (typeof window !== "undefined" && window.innerWidth < 768) {
+    if (typeof window === "undefined") return;
+    if (window.innerWidth < 768) {
       setSidebarOpen(false);
       setAiPanelOpen(false);
     }
+    const mq = window.matchMedia("(max-width: 767px)");
+    const onChange = (ev: MediaQueryListEvent) => {
+      if (ev.matches) {
+        setSidebarOpen(false);
+      }
+    };
+    mq.addEventListener?.("change", onChange);
+    return () => mq.removeEventListener?.("change", onChange);
   }, [setSidebarOpen, setAiPanelOpen]);
 
   const { user, isGuest } = useSamAuth();

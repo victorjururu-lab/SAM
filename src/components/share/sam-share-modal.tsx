@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { isFirebaseClientEnabled, samFetch } from "@/lib/firebase/client";
+import { isGuestModeActive } from "@/lib/storage/guest-storage";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { copyTextSafely } from "@/lib/utils/cn";
 import type { SamPage } from "@/types/workspace";
@@ -53,8 +54,8 @@ export function SamShareModal({
   useEffect(() => {
     let alive = true;
     (async () => {
-      if (!isFirebaseClientEnabled()) {
-        setError("Entre com uma conta Google para gerar links públicos na nuvem.");
+      if (!isFirebaseClientEnabled() || isGuestModeActive()) {
+        setError("Entre com sua conta Google para criar links públicos na nuvem.");
         setLoading(false);
         return;
       }
@@ -295,7 +296,7 @@ export function SamShareModal({
         ) : (
           <button
             type="button"
-            disabled={busy || Boolean(error && !isFirebaseClientEnabled())}
+            disabled={busy || !isFirebaseClientEnabled() || isGuestModeActive()}
             onClick={handlePublish}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-sam-md bg-sam-accent text-sam-accent-fg text-xs font-semibold hover:bg-sam-accent-hover disabled:opacity-50"
           >

@@ -2278,11 +2278,17 @@ function SingleBlockRow({
           el.querySelectorAll("img,a").length === 0;
 
         if (isEmptyItem) {
+          const targetId = block.id;
+          const scopeRoot =
+            el.closest("[data-sam-editor-root]") ?? document;
           el.innerHTML = "";
           updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
-          requestAnimationFrame(() =>
-            placeCaretAtStart(el, { ensureVisible: true })
-          );
+          requestAnimationFrame(() => {
+            const nextEl = scopeRoot.querySelector<HTMLElement>(
+              `[data-sam-editable="${targetId}"]`
+            );
+            if (nextEl) placeCaretAtStart(nextEl, { ensureVisible: true });
+          });
           return;
         }
 

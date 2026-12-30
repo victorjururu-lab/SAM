@@ -480,16 +480,28 @@ export function WorkspaceSidebar() {
           </button>
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
               createDatabase({
                 displayMode: "FULL_PAGE",
                 name: "Nova Coleção",
-              })
-            }
+              });
+              if (typeof window !== "undefined" && window.innerWidth < 768) {
+                setSidebarOpen(false);
+              }
+            }}
             className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-accent"
             title="Nova Coleção (Tabela / Kanban / Gráficos)"
           >
             <LayoutGrid className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="md:hidden p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary"
+            title="Fechar menu"
+            aria-label="Fechar menu lateral"
+          >
+            <X className="w-4 h-4" />
           </button>
         </div>
       </div>
