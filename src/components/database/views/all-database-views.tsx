@@ -1613,7 +1613,7 @@ export function DatabaseGalleryView({
           type="button"
           onClick={() =>
             createPage({
-              title: "Novo Card",
+              title: "Novo Cartão",
               parentPageId: database.hostPageId,
               parentDatabaseId: database.id,
             })

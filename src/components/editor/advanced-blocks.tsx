@@ -234,16 +234,28 @@ export function EquationBlockRenderer({
 
   return (
     <div className="my-1.5 rounded-sam-md bg-sam-surface border border-sam-border p-3">
-      <div
+      <button
+        type="button"
+        disabled={readOnly}
         onClick={() => !readOnly && setEditing((v) => !v)}
-        className="py-2 px-3 text-center overflow-x-auto cursor-pointer hover:bg-sam-subtle/50 rounded"
-        dangerouslySetInnerHTML={{ __html: renderedHtml }}
-      />
+        title={readOnly ? undefined : "Clique para editar a fórmula"}
+        className="w-full py-2 px-3 text-center overflow-x-auto cursor-pointer hover:bg-sam-subtle/50 rounded disabled:cursor-default disabled:hover:bg-transparent focus:outline-none focus:ring-1 focus:ring-sam-accent/50"
+      >
+        <div
+          className="pointer-events-none"
+          dangerouslySetInnerHTML={{
+            __html:
+              renderedHtml ||
+              '<span class="text-xs text-sam-ink-faint italic">Equação vazia — digite a fórmula abaixo</span>',
+          }}
+        />
+      </button>
       {(editing || !latex.trim()) && !readOnly && (
         <div className="mt-2 pt-2 border-t border-sam-border flex items-center gap-2">
           <Sigma className="w-4 h-4 text-sam-accent shrink-0" />
           <input
             type="text"
+            autoFocus={editing}
             value={latex}
             onChange={(e) =>
               updateBlock(block.id, { props: { latex: e.target.value } })
