@@ -41,6 +41,7 @@ import {
   createInitialMultiVaultStorage,
 } from "@/lib/db/seed-snapshot";
 import { generateId, simpleHash, stripHtmlToText } from "@/lib/utils/cn";
+import { computeMergedBlocks } from "@/lib/editor/block-merge";
 import { rankBetween, rankSequence, compareSortOrder } from "@/lib/utils/fractional";
 import { createEmptyFilterGroup } from "@/lib/database-engine/filters/query-engine";
 import { buildSemanticChunksForPage } from "@/lib/ai/rag/indexer";
@@ -347,6 +348,7 @@ export interface SamWorkspaceStore extends SamWorkspaceSnapshot, WorkspaceUiStat
   ) => void;
   applyRemoteYjsBlocks: (pageId: string, remoteBlocks: SamBlock[]) => void;
   deleteBlocks: (blockIds: string[]) => void;
+  mergeBlocks: (blockIds: string[], orderedIds?: string[]) => SamBlock | null;
   duplicateBlock: (blockId: string) => void;
   moveOrColumnizeBlock: (
     draggedId: string,
@@ -4872,6 +4874,25 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       get().reindexPageForRag(pid);
     });
     get().persistToServer();
+  },
+
+  mergeBlocks: (blockIds, orderedIds) => {
+    const state = get();
+    const result = computeMergedBlocks(state.blocks, blockIds, {
+      now: new Date().toISOString(),
+      userId: state.currentUserId,
+      orderedIds,
+    });
+    if (!result) return null;
+
+    set({ blocks: result.nextBlocks, selectedBlockIds: [] });
+    samYjsCollab.syncBlocksToYjs(
+      result.pageId,
+      result.nextBlocks.filter((b) => b.pageId === result.pageId)
+    );
+    get().reindexPageForRag(result.pageId);
+    get().persistToServer();
+    return result.mergedBlock;
   },
 
   duplicateBlock: (blockId) => {

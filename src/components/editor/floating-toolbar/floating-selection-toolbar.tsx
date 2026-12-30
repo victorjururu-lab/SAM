@@ -5,6 +5,8 @@ import katex from "katex";
 import {
   Bold,
   Code,
+  Combine,
+  Copy,
   Highlighter,
   Italic,
   Link2,
@@ -13,19 +15,24 @@ import {
   Sigma,
   Sparkles,
   Strikethrough,
+  Trash2,
   Underline,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { samPrompt } from "@/stores/dialog-store";
-import { escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
+import { copyTextSafely, escapeHtml, sanitizeHrefUrl } from "@/lib/utils/cn";
 
 interface FloatingToolbarProps {
   position: { top: number; left: number } | null;
   blockId: string | null;
+  multiBlockIds?: string[];
+  mergeableBlockCount?: number;
   pageId: string;
   selectedText: string;
   onOpenInlineAi: () => void;
   onAfterFormat: () => void;
+  onMergeSelectedBlocks?: () => void;
+  onDeleteSelectedBlocks?: () => void;
 }
 
 const TEXT_COLORS = [
@@ -50,12 +57,16 @@ const BG_COLORS = [
 export function FloatingSelectionToolbar({
   position,
   blockId,
+  multiBlockIds = [],
+  mergeableBlockCount = 0,
   pageId,
   selectedText,
   onOpenInlineAi,
   onAfterFormat,
+  onMergeSelectedBlocks,
+  onDeleteSelectedBlocks,
 }: FloatingToolbarProps) {
-  const { addCommentThread } = useWorkspaceStore();
+  const { addCommentThread, showToast } = useWorkspaceStore();
   const [showColorMenu, setShowColorMenu] = useState(false);
 
   useEffect(() => {
@@ -63,6 +74,8 @@ export function FloatingSelectionToolbar({
   }, [selectedText, position?.top, position?.left]);
 
   if (!position || !selectedText.trim()) return null;
+
+  const isMultiBlock = multiBlockIds.length >= 2;
 
   const execFormat = (cmd: string, value?: string) => {
     document.execCommand(cmd, false, value);
@@ -179,6 +192,52 @@ export function FloatingSelectionToolbar({
         IA
       </button>
 
+      {isMultiBlock ? (
+        <>
+          <span className="px-1.5 text-[11px] font-medium text-sam-ink-muted whitespace-nowrap">
+            {multiBlockIds.length} blocos
+          </span>
+          {onMergeSelectedBlocks && mergeableBlockCount >= 2 && (
+            <button
+              type="button"
+              onClick={onMergeSelectedBlocks}
+              className="flex items-center gap-1 px-2 py-1 rounded-sam-sm bg-sam-accent text-sam-accent-fg text-xs font-medium hover:opacity-90 whitespace-nowrap"
+              title="Mesclar blocos selecionados em um único bloco"
+            >
+              <Combine className="w-3.5 h-3.5" />
+              Mesclar ({mergeableBlockCount})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={async () => {
+              const ok = await copyTextSafely(selectedText);
+              showToast(
+                ok
+                  ? "Texto selecionado copiado!"
+                  : "Não foi possível copiar o texto."
+              );
+            }}
+            className="flex items-center gap-1 px-2 py-1 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-secondary hover:text-sam-ink-primary text-xs whitespace-nowrap"
+            title="Copiar texto selecionado (Ctrl+C)"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            Copiar
+          </button>
+          {onDeleteSelectedBlocks && (
+            <button
+              type="button"
+              onClick={onDeleteSelectedBlocks}
+              className="p-1.5 rounded-sam-sm hover:bg-sam-danger/15 text-sam-danger transition-colors"
+              title="Apagar blocos selecionados"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+
       <ToolbarBtn
         icon={<Bold className="w-3.5 h-3.5" />}
         title="Negrito (Ctrl+B)"
@@ -272,6 +331,8 @@ export function FloatingSelectionToolbar({
         title="Comentário inline"
         onClick={handleInlineComment}
       />
+        </>
+      )}
     </div>
   );
 }

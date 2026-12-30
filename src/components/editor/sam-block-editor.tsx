@@ -21,6 +21,7 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronRightSquare,
+  Combine,
   Copy,
   FileText,
   GripVertical,
@@ -45,6 +46,7 @@ import {
   applyAutocorrectInEditable,
   applyAutocorrectInTextareaValue,
 } from "@/lib/editor/pt-br-autocorrect";
+import { isMergeableTextBlock } from "@/lib/editor/block-merge";
 import {
   buildGlossaryLookup,
   findGlossaryEntriesInText,
@@ -99,10 +101,18 @@ import {
 } from "@/lib/utils/wiki-links";
 import { compareSortOrder } from "@/lib/utils/fractional";
 
+/** Garante que um bloco possa receber foco e caret mesmo quando estava em modo seleção. */
+function ensureEditableAndFocus(el: HTMLElement) {
+  if (el.getAttribute("contenteditable") !== "true") {
+    el.setAttribute("contenteditable", "true");
+  }
+  el.focus();
+}
+
 /** Posiciona o cursor de texto no início ou no final de um elemento editável. */
 function placeCaretAtStart(el: HTMLElement) {
   try {
-    el.focus();
+    ensureEditableAndFocus(el);
     const range = document.createRange();
     range.selectNodeContents(el);
     range.collapse(true);
@@ -116,7 +126,7 @@ function placeCaretAtStart(el: HTMLElement) {
 
 function placeCaretAtEnd(el: HTMLElement) {
   try {
-    el.focus();
+    ensureEditableAndFocus(el);
     const range = document.createRange();
     range.selectNodeContents(el);
     range.collapse(false);
@@ -130,7 +140,7 @@ function placeCaretAtEnd(el: HTMLElement) {
 
 function placeCaretAtCharOffset(el: HTMLElement, targetOffset: number) {
   try {
-    el.focus();
+    ensureEditableAndFocus(el);
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let remaining = targetOffset;
     let node: Node | null = walker.nextNode();
@@ -152,6 +162,92 @@ function placeCaretAtCharOffset(el: HTMLElement, targetOffset: number) {
   } catch {
     placeCaretAtEnd(el);
   }
+}
+
+function placeCaretAtPoint(el: HTMLElement, clientX: number, clientY: number) {
+  try {
+    ensureEditableAndFocus(el);
+    const doc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (
+        x: number,
+        y: number
+      ) => { offsetNode: Node; offset: number } | null;
+    };
+    let range: Range | null = null;
+    if (typeof doc.caretRangeFromPoint === "function") {
+      range = doc.caretRangeFromPoint(clientX, clientY);
+    } else if (typeof doc.caretPositionFromPoint === "function") {
+      const pos = doc.caretPositionFromPoint(clientX, clientY);
+      if (pos) {
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+        range.collapse(true);
+      }
+    }
+    if (range && el.contains(range.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(range);
+      return;
+    }
+    placeCaretAtEnd(el);
+  } catch {
+    placeCaretAtEnd(el);
+  }
+}
+
+function getDomOrderedBlockIds(root: HTMLElement | null): string[] {
+  if (!root) return [];
+  const ids: string[] = [];
+  root
+    .querySelectorAll<HTMLElement>("[data-sam-block-id]")
+    .forEach((el) => {
+      const id = el.getAttribute("data-sam-block-id");
+      if (id && !ids.includes(id)) ids.push(id);
+    });
+  return ids;
+}
+
+function getSelectionMultiBlockIds(
+  root: HTMLElement | null,
+  sel: Selection
+): string[] {
+  if (!root || sel.rangeCount === 0 || sel.isCollapsed) return [];
+  const range = sel.getRangeAt(0);
+  const startEl =
+    range.startContainer instanceof HTMLElement
+      ? range.startContainer
+      : range.startContainer.parentElement;
+  const endEl =
+    range.endContainer instanceof HTMLElement
+      ? range.endContainer
+      : range.endContainer.parentElement;
+  const startBlockEl = startEl?.closest<HTMLElement>("[data-sam-block-id]");
+  const endBlockEl = endEl?.closest<HTMLElement>("[data-sam-block-id]");
+  if (!startBlockEl || !endBlockEl) return [];
+  if (!root.contains(startBlockEl) || !root.contains(endBlockEl)) return [];
+  if (startBlockEl === endBlockEl) {
+    const id = startBlockEl.getAttribute("data-sam-block-id");
+    return id ? [id] : [];
+  }
+  const allBlockEls = Array.from(
+    root.querySelectorAll<HTMLElement>("[data-sam-block-id]")
+  );
+  const startIdx = allBlockEls.indexOf(startBlockEl);
+  const endIdx = allBlockEls.indexOf(endBlockEl);
+  if (startIdx < 0 || endIdx < 0) return [];
+  const lo = Math.min(startIdx, endIdx);
+  const hi = Math.max(startIdx, endIdx);
+  const ids: string[] = [];
+  for (let i = lo; i <= hi; i++) {
+    const el = allBlockEls[i];
+    if (range.intersectsNode(el)) {
+      const id = el.getAttribute("data-sam-block-id");
+      if (id && !ids.includes(id)) ids.push(id);
+    }
+  }
+  return ids;
 }
 
 function getCaretCharOffset(el: HTMLElement): { offset: number; collapsed: boolean } | null {
@@ -246,6 +342,7 @@ export function SamBlockEditor({
     addBlock,
     updateBlock,
     deleteBlocks,
+    mergeBlocks,
     moveOrColumnizeBlock,
     resizeAdjacentColumns,
     createDatabase,
@@ -291,6 +388,7 @@ export function SamBlockEditor({
   const [selectionToolbar, setSelectionToolbar] = useState<{
     position: { top: number; left: number };
     blockId: string;
+    blockIds: string[];
     text: string;
   } | null>(null);
 
@@ -299,6 +397,11 @@ export function SamBlockEditor({
   const [showAliasInput, setShowAliasInput] = useState(false);
   const [activeDragBlockId, setActiveDragBlockId] = useState<string | null>(null);
   const editorRootRef = useRef<HTMLDivElement>(null);
+  const crossBlockDragRef = useRef<{
+    startBlockId: string;
+    wasFocused: boolean;
+    active: boolean;
+  } | null>(null);
 
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
@@ -319,23 +422,27 @@ export function SamBlockEditor({
         setSelectionToolbar(null);
         return;
       }
+      const root = editorRootRef.current;
       const anchorEl =
         sel.anchorNode instanceof HTMLElement
           ? sel.anchorNode
           : sel.anchorNode?.parentElement;
       const blockWrapper = anchorEl?.closest("[data-sam-block-id]");
-      if (!blockWrapper) {
+      if (!blockWrapper || (root && !root.contains(blockWrapper))) {
         setSelectionToolbar(null);
         return;
       }
       const bId = blockWrapper.getAttribute("data-sam-block-id");
       if (!bId) return;
+      const multiIds = getSelectionMultiBlockIds(root, sel);
+      const effectiveIds = multiIds.length > 0 ? multiIds : [bId];
       const range = sel.getRangeAt(0);
       const rect = range.getBoundingClientRect();
-      if (rect.width > 0) {
+      if (rect.width > 0 || rect.height > 0) {
         setSelectionToolbar({
           position: { top: rect.top, left: rect.left },
-          blockId: bId,
+          blockId: effectiveIds[0],
+          blockIds: effectiveIds,
           text: sel.toString(),
         });
       }
@@ -346,12 +453,125 @@ export function SamBlockEditor({
       document.removeEventListener("selectionchange", handleSelectionChange);
   }, []);
 
+  useEffect(() => {
+    const handleWindowPointerUp = () => {
+      if (crossBlockDragRef.current) {
+        const wasActive = crossBlockDragRef.current.active;
+        if (wasActive) {
+          // Mantém o sinal ativo por um tick para o click subsequente não focar e colapsar a seleção
+          setTimeout(() => {
+            crossBlockDragRef.current = null;
+          }, 0);
+        } else {
+          crossBlockDragRef.current = null;
+        }
+      }
+    };
+    window.addEventListener("pointerup", handleWindowPointerUp);
+    window.addEventListener("pointercancel", handleWindowPointerUp);
+    return () => {
+      window.removeEventListener("pointerup", handleWindowPointerUp);
+      window.removeEventListener("pointercancel", handleWindowPointerUp);
+    };
+  }, []);
+
   const pageBlocks = blocks
     .filter((b) => b.pageId === page.id)
     .sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
 
   const rootBlocks = pageBlocks.filter((b) => !b.parentBlockId);
   const lastRootId = rootBlocks[rootBlocks.length - 1]?.id ?? null;
+
+  const pageBlockById = React.useMemo(
+    () => new Map(pageBlocks.map((b) => [b.id, b])),
+    [pageBlocks]
+  );
+
+  const selectedMergeableIds = React.useMemo(
+    () =>
+      selectedBlockIds.filter((id) => {
+        const b = pageBlockById.get(id);
+        return Boolean(b && isMergeableTextBlock(b));
+      }),
+    [selectedBlockIds, pageBlockById]
+  );
+
+  const toolbarMergeableCount = React.useMemo(() => {
+    if (!selectionToolbar || selectionToolbar.blockIds.length < 2) return 0;
+    return selectionToolbar.blockIds.filter((id) => {
+      const b = pageBlockById.get(id);
+      return Boolean(b && isMergeableTextBlock(b));
+    }).length;
+  }, [selectionToolbar, pageBlockById]);
+
+  const handleMergeBlockIds = (targetIds: string[]) => {
+    if (page.isLocked) return;
+    const orderedIds = getDomOrderedBlockIds(editorRootRef.current);
+    const merged = mergeBlocks(targetIds, orderedIds);
+    if (!merged) {
+      showToast("Selecione pelo menos 2 blocos de texto para mesclar.");
+      return;
+    }
+    window.getSelection()?.removeAllRanges();
+    setSelectionToolbar(null);
+    showToast("Blocos mesclados em 1 só! (Ctrl+Z para desfazer)");
+  };
+
+  const handleCopySelectedBlocks = async () => {
+    const domOrder = getDomOrderedBlockIds(editorRootRef.current);
+    const selectedSet = new Set(selectedBlockIds);
+    const orderedSelected = domOrder.filter((id) => selectedSet.has(id));
+    const finalIds =
+      orderedSelected.length === selectedBlockIds.length
+        ? orderedSelected
+        : selectedBlockIds;
+    const joined = finalIds
+      .map((id) => pageBlockById.get(id)?.plainText ?? "")
+      .filter((t) => t.length > 0)
+      .join("\n");
+    const ok = await copyTextSafely(joined);
+    showToast(
+      ok
+        ? `Texto de ${finalIds.length} bloco(s) copiado!`
+        : "Não foi possível copiar o texto."
+    );
+  };
+
+  useEffect(() => {
+    if (selectedBlockIds.length === 0) return;
+    const onMultiKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inTextInput =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        Boolean(target?.isContentEditable);
+
+      if (e.key === "Escape") {
+        setSelectedBlockIds([]);
+        return;
+      }
+
+      if (selectedBlockIds.length < 2) return;
+
+      const sel = window.getSelection();
+      const hasNativeTextSel = Boolean(sel && !sel.isCollapsed && sel.toString().trim());
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !hasNativeTextSel) {
+        if (!inTextInput) {
+          e.preventDefault();
+          void handleCopySelectedBlocks();
+        }
+        return;
+      }
+
+      if ((e.key === "Delete" || e.key === "Backspace") && !inTextInput && !page.isLocked) {
+        e.preventDefault();
+        deleteBlocks(selectedBlockIds);
+      }
+    };
+    window.addEventListener("keydown", onMultiKeyDown);
+    return () => window.removeEventListener("keydown", onMultiKeyDown);
+  }, [selectedBlockIds, page.isLocked, pageBlockById, deleteBlocks, setSelectedBlockIds]);
 
   const insertUploadedFilesAsBlocks = async (
     files: File[],
@@ -605,6 +825,24 @@ export function SamBlockEditor({
         isHighlighted={highlightedBlockId === blk.id}
         isSelected={selectedBlockIds.includes(blk.id)}
         onToggleSelect={() => toggleBlockSelection(blk.id)}
+        onExtendSelectFromBlock={(direction) => {
+          const orderedIds = getDomOrderedBlockIds(editorRootRef.current);
+          const idx = orderedIds.indexOf(blk.id);
+          if (idx < 0) return;
+          const neighborIdx = direction === "up" ? idx - 1 : idx + 1;
+          if (neighborIdx < 0 || neighborIdx >= orderedIds.length) return;
+          const neighborId = orderedIds[neighborIdx];
+          const nextSelected = Array.from(
+            new Set([
+              ...selectedBlockIds,
+              blk.id,
+              neighborId,
+            ])
+          );
+          setSelectedBlockIds(nextSelected);
+          window.getSelection()?.removeAllRanges();
+        }}
+        isCrossBlockDragActive={() => Boolean(crossBlockDragRef.current?.active)}
         onTriggerSlash={(q) => setActiveSlash({ blockId: blk.id, query: q })}
         onCloseSlash={() =>
           activeSlash?.blockId === blk.id && setActiveSlash(null)
@@ -738,6 +976,63 @@ export function SamBlockEditor({
       onDragOver={handleEditorDragOver}
       onDragLeave={handleEditorDragLeave}
       onDrop={handleEditorDrop}
+      onPointerDown={(e) => {
+        if (page.isLocked || editorMode !== "LIVE_PREVIEW") return;
+        if (e.pointerType !== "mouse" || e.button !== 0 || activeDragBlockId) return;
+        const target = e.target as HTMLElement | null;
+        if (!target) return;
+        if (
+          target.closest(
+            "button, input, textarea, select, [data-wiki-page], [data-mention-page], [data-wiki-create], a[href]"
+          )
+        ) {
+          return;
+        }
+        const blkEl = target.closest<HTMLElement>("[data-sam-block-id]");
+        const blkId = blkEl?.getAttribute("data-sam-block-id");
+        if (!blkId) return;
+        const activeEl = document.activeElement as HTMLElement | null;
+        const wasFocused = Boolean(
+          activeEl &&
+            activeEl.isContentEditable &&
+            activeEl.getAttribute("data-sam-editable") === blkId
+        );
+        crossBlockDragRef.current = {
+          startBlockId: blkId,
+          wasFocused,
+          active: false,
+        };
+      }}
+      onPointerMove={(e) => {
+        const drag = crossBlockDragRef.current;
+        if (!drag || !drag.wasFocused || e.pointerType !== "mouse" || e.buttons !== 1) return;
+        if (activeDragBlockId) {
+          crossBlockDragRef.current = null;
+          return;
+        }
+        const hit = document.elementFromPoint(e.clientX, e.clientY);
+        const hoverBlkEl = hit?.closest<HTMLElement>("[data-sam-block-id]");
+        const hoverBlkId = hoverBlkEl?.getAttribute("data-sam-block-id");
+        if (!hoverBlkId || hoverBlkId === drag.startBlockId) return;
+
+        const root = editorRootRef.current;
+        const orderedIds = getDomOrderedBlockIds(root);
+        const idxA = orderedIds.indexOf(drag.startBlockId);
+        const idxB = orderedIds.indexOf(hoverBlkId);
+        if (idxA < 0 || idxB < 0) return;
+
+        if (!drag.active) {
+          drag.active = true;
+          const activeEl = document.activeElement as HTMLElement | null;
+          if (activeEl && activeEl.isContentEditable) {
+            activeEl.blur();
+          }
+          window.getSelection()?.removeAllRanges();
+        }
+        const lo = Math.min(idxA, idxB);
+        const hi = Math.max(idxA, idxB);
+        setSelectedBlockIds(orderedIds.slice(lo, hi + 1));
+      }}
       className={cn(
         "relative w-full pb-28 sam-note-body",
         page.fontFamily !== "SANS" && fontClass,
@@ -1075,23 +1370,45 @@ export function SamBlockEditor({
 
         {/* Barra de Seleção Múltipla */}
         {selectedBlockIds.length > 0 && (
-          <div className="mb-3 px-3 py-2 rounded-sam-md bg-sam-accent-soft border border-sam-accent/40 flex items-center justify-between text-xs">
+          <div className="sticky top-2 z-30 mb-3 px-3 py-2 rounded-sam-md bg-sam-elevated/95 backdrop-blur-sm border border-sam-accent/50 shadow-sam-float flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-medium text-sam-accent">
-              {selectedBlockIds.length} item(ns) selecionado(s)
+              {selectedBlockIds.length} bloco(s) selecionado(s)
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {!page.isLocked && selectedMergeableIds.length >= 2 && (
+                <button
+                  type="button"
+                  onClick={() => handleMergeBlockIds(selectedBlockIds)}
+                  className="px-2.5 py-1 rounded bg-sam-accent text-sam-accent-fg font-medium flex items-center gap-1 hover:opacity-90"
+                  title="Mesclar os blocos de texto selecionados em um único bloco"
+                >
+                  <Combine className="w-3.5 h-3.5" />
+                  Mesclar em 1 bloco
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => deleteBlocks(selectedBlockIds)}
-                className="px-2.5 py-1 rounded bg-sam-danger text-white font-medium flex items-center gap-1"
+                onClick={() => void handleCopySelectedBlocks()}
+                className="px-2 py-1 rounded bg-sam-subtle text-sam-ink-primary font-medium flex items-center gap-1 hover:opacity-90"
+                title="Copiar o texto dos blocos selecionados (Ctrl+C)"
               >
-                <Trash2 className="w-3.5 h-3.5" />
-                Apagar
+                <Copy className="w-3.5 h-3.5" />
+                Copiar
               </button>
+              {!page.isLocked && (
+                <button
+                  type="button"
+                  onClick={() => deleteBlocks(selectedBlockIds)}
+                  className="px-2.5 py-1 rounded bg-sam-danger text-white font-medium flex items-center gap-1 hover:opacity-90"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Apagar
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedBlockIds([])}
-                className="px-2 py-1 rounded bg-sam-elevated text-sam-ink-secondary"
+                className="px-2 py-1 rounded bg-sam-surface text-sam-ink-secondary hover:text-sam-ink-primary"
               >
                 Cancelar
               </button>
@@ -1103,6 +1420,8 @@ export function SamBlockEditor({
         <FloatingSelectionToolbar
           position={selectionToolbar?.position ?? null}
           blockId={selectionToolbar?.blockId ?? null}
+          multiBlockIds={selectionToolbar?.blockIds ?? []}
+          mergeableBlockCount={toolbarMergeableCount}
           pageId={page.id}
           selectedText={selectionToolbar?.text ?? ""}
           onOpenInlineAi={() => {
@@ -1114,6 +1433,21 @@ export function SamBlockEditor({
               setSelectionToolbar(null);
             }
           }}
+          onMergeSelectedBlocks={
+            !page.isLocked && selectionToolbar && toolbarMergeableCount >= 2
+              ? () => handleMergeBlockIds(selectionToolbar.blockIds)
+              : undefined
+          }
+          onDeleteSelectedBlocks={
+            !page.isLocked && selectionToolbar && selectionToolbar.blockIds.length >= 2
+              ? () => {
+                  const ids = selectionToolbar.blockIds;
+                  window.getSelection()?.removeAllRanges();
+                  setSelectionToolbar(null);
+                  deleteBlocks(ids);
+                }
+              : undefined
+          }
           onAfterFormat={() => {
             if (!selectionToolbar) return;
             const scopeRoot = editorRootRef.current ?? document;
@@ -1359,6 +1693,8 @@ interface SingleBlockRowProps {
   isHighlighted: boolean;
   isSelected: boolean;
   onToggleSelect: () => void;
+  onExtendSelectFromBlock: (direction: "up" | "down") => void;
+  isCrossBlockDragActive: () => boolean;
   onTriggerSlash: (q: string) => void;
   onCloseSlash: () => void;
   onTriggerMention: (mode: "AT_MENTION" | "WIKI_LINK", q: string) => void;
@@ -1386,6 +1722,8 @@ function SingleBlockRow({
   isHighlighted,
   isSelected,
   onToggleSelect,
+  onExtendSelectFromBlock,
+  isCrossBlockDragActive,
   onTriggerSlash,
   onCloseSlash,
   onTriggerMention,
@@ -1620,31 +1958,48 @@ function SingleBlockRow({
     const el = e.currentTarget;
     const currentText = el.innerText;
 
-    // 1. Navegação natural com Setas ↑ / ↓ entre blocos editáveis
+    // 1. Navegação natural com Setas ↑ / ↓ (e seleção entre blocos com Shift+↑ / Shift+↓)
     if (
       (e.key === "ArrowUp" || e.key === "ArrowDown") &&
       !slashPopup &&
       !mentionPopup
     ) {
-      const scopeRoot = el.closest("[data-sam-editor-root]") ?? document;
-      const editables = Array.from(
-        scopeRoot.querySelectorAll<HTMLElement>("[data-sam-editable]")
-      );
-      const idx = editables.indexOf(el);
-      if (e.key === "ArrowUp" && idx > 0 && isCaretOnFirstLine(el)) {
-        e.preventDefault();
-        placeCaretAtEnd(editables[idx - 1]);
-        return;
-      }
-      if (
-        e.key === "ArrowDown" &&
-        idx >= 0 &&
-        idx < editables.length - 1 &&
-        isCaretOnLastLine(el)
-      ) {
-        e.preventDefault();
-        placeCaretAtStart(editables[idx + 1]);
-        return;
+      if (e.shiftKey) {
+        if (e.key === "ArrowUp" && isCaretOnFirstLine(el)) {
+          e.preventDefault();
+          flushPendingInput();
+          el.blur();
+          onExtendSelectFromBlock("up");
+          return;
+        }
+        if (e.key === "ArrowDown" && isCaretOnLastLine(el)) {
+          e.preventDefault();
+          flushPendingInput();
+          el.blur();
+          onExtendSelectFromBlock("down");
+          return;
+        }
+      } else {
+        const scopeRoot = el.closest("[data-sam-editor-root]") ?? document;
+        const editables = Array.from(
+          scopeRoot.querySelectorAll<HTMLElement>("[data-sam-editable]")
+        );
+        const idx = editables.indexOf(el);
+        if (e.key === "ArrowUp" && idx > 0 && isCaretOnFirstLine(el)) {
+          e.preventDefault();
+          placeCaretAtEnd(editables[idx - 1]);
+          return;
+        }
+        if (
+          e.key === "ArrowDown" &&
+          idx >= 0 &&
+          idx < editables.length - 1 &&
+          isCaretOnLastLine(el)
+        ) {
+          e.preventDefault();
+          placeCaretAtStart(editables[idx + 1]);
+          return;
+        }
       }
     }
 
@@ -2015,9 +2370,14 @@ function SingleBlockRow({
               }
             }}
             onClick={(e) => {
+              if (isCrossBlockDragActive()) return;
               const target = e.target as HTMLElement;
               if (target.closest(linkSelector)) {
                 handleEditorClick(e);
+                return;
+              }
+              const sel = window.getSelection();
+              if (sel && !sel.isCollapsed && sel.toString().trim()) {
                 return;
               }
               if (target.closest("[data-glossary-term]")) {
@@ -2027,10 +2387,11 @@ function SingleBlockRow({
                 if (isCoarse) return;
               }
               if (!readOnly) {
+                const host = editableRef.current;
+                if (host) {
+                  placeCaretAtPoint(host, e.clientX, e.clientY);
+                }
                 setIsBlockFocused(true);
-                requestAnimationFrame(() => {
-                  editableRef.current?.focus();
-                });
               }
             }}
             className={cn(
@@ -2042,7 +2403,8 @@ function SingleBlockRow({
         <div
           ref={editableRef}
           data-sam-editable={block.id}
-          contentEditable={!readOnly}
+          contentEditable={isBlockFocused && !readOnly}
+          tabIndex={readOnly ? undefined : -1}
           suppressContentEditableWarning
           lang="pt-BR"
           spellCheck={spellcheckConfig.nativeSpellCheck}
@@ -2053,13 +2415,51 @@ function SingleBlockRow({
             flushPendingInput();
             setIsBlockFocused(false);
           }}
+          onMouseUp={(e) => {
+            if (readOnly || isBlockFocused || isCrossBlockDragActive()) return;
+            const target = e.target as HTMLElement;
+            if (target.closest(linkSelector)) return;
+            const sel = window.getSelection();
+            const host = e.currentTarget;
+            if (sel && !sel.isCollapsed && sel.toString().trim()) {
+              // Se a seleção está inteiramente dentro deste bloco, habilita edição mantendo o trecho selecionado
+              const anchorEl =
+                sel.anchorNode instanceof HTMLElement
+                  ? sel.anchorNode
+                  : sel.anchorNode?.parentElement;
+              const focusEl =
+                sel.focusNode instanceof HTMLElement
+                  ? sel.focusNode
+                  : sel.focusNode?.parentElement;
+              if (
+                anchorEl &&
+                focusEl &&
+                host.contains(anchorEl) &&
+                host.contains(focusEl)
+              ) {
+                const savedRange = sel.getRangeAt(0).cloneRange();
+                ensureEditableAndFocus(host);
+                setIsBlockFocused(true);
+                try {
+                  const curSel = window.getSelection();
+                  curSel?.removeAllRanges();
+                  curSel?.addRange(savedRange);
+                } catch {
+                  /* ignora */
+                }
+              }
+              return;
+            }
+            placeCaretAtPoint(host, e.clientX, e.clientY);
+            setIsBlockFocused(true);
+          }}
           onKeyDown={handleKeyDown}
           onMouseDown={handleLinkMouseDown}
           onAuxClick={(e) => e.preventDefault()}
           onClick={handleEditorClick}
           data-placeholder={placeholderText}
           className={cn(
-            "w-full min-w-0 whitespace-pre-wrap focus:outline-none empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
+            "w-full min-w-0 whitespace-pre-wrap focus:outline-none cursor-text empty:before:content-[attr(data-placeholder)] empty:before:text-sam-ink-faint/70 empty:before:pointer-events-none",
             typographyClass,
             !isBlockFocused &&
               hasGlossaryMatch &&
