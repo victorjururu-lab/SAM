@@ -302,9 +302,11 @@ export function MentionAndWikiPopup({
 export function AutomaticBacklinksPanel({
   pageId,
   onDismiss,
+  emptyMessage,
 }: {
   pageId: string;
   onDismiss?: () => void;
+  emptyMessage?: string;
 }) {
   const pages = useWorkspaceStore((s) => s.pages);
   const blocks = useWorkspaceStore((s) => s.blocks);
@@ -335,7 +337,14 @@ export function AutomaticBacklinksPanel({
     return () => clearTimeout(timer);
   }, [blocks, pageId, pages]);
 
-  if (backlinks.length === 0 && unlinkedMentions.length === 0) return null;
+  if (backlinks.length === 0 && unlinkedMentions.length === 0) {
+    if (!emptyMessage) return null;
+    return (
+      <div className="mt-6 rounded-sam-md border border-dashed border-sam-border bg-sam-surface/50 px-3 py-5 text-center text-[11px] text-sam-ink-muted leading-relaxed">
+        {emptyMessage}
+      </div>
+    );
+  }
 
   return (
     <div className="mt-10 pt-5 border-t border-sam-border space-y-3 text-xs">

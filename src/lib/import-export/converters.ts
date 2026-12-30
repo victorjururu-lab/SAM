@@ -8,6 +8,7 @@ import type {
 import {
   escapeHtml,
   generateId,
+  sanitizeHrefUrl,
   sanitizeInlineHtml,
   stripHtmlToText,
 } from "@/lib/utils/cn";
@@ -498,6 +499,35 @@ export function exportDatabaseToCsv(
   return [header, ...rows].join("\n");
 }
 
+function inlineMarkdownToHtml(raw: string): string {
+  const codeTokens: string[] = [];
+  let html = escapeHtml(raw);
+  // Protege código inline (`...`) antes de converter ênfase e links
+  html = html.replace(/`([^`\n]+)`/g, (_m, code: string) => {
+    const idx = codeTokens.push(`<code>${code}</code>`) - 1;
+    return `\u0000SAMCODE${idx}\u0000`;
+  });
+  // Links Markdown [texto](url)
+  html = html.replace(
+    /\[([^\]\n]+)\]\(([^)\s]+)\)/g,
+    (full, label: string, rawUrl: string) => {
+      const safe = sanitizeHrefUrl(rawUrl.replace(/&amp;/g, "&"));
+      if (!safe) return full;
+      return `<a href="${escapeHtml(safe)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  );
+  // Tachado, negrito e itálico
+  html = html.replace(/~~([^~\n]+)~~/g, "<s>$1</s>");
+  html = html.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  // Restaura spans de código inline
+  html = html.replace(
+    /\u0000SAMCODE(\d+)\u0000/g,
+    (_m, i: string) => codeTokens[Number(i)] ?? ""
+  );
+  return html;
+}
+
 export function parseMarkdownToBlocks(
   markdown: string,
   pageId: string,
@@ -575,20 +605,29 @@ export function parseMarkdownToBlocks(
   const ranks = rankSequence(parsed.length);
   const now = new Date().toISOString();
 
-  const blocks: SamBlock[] = parsed.map((item, idx) => ({
-    id: generateId("blk"),
-    pageId,
-    parentBlockId: null,
-    type: item.type,
-    sortOrder: ranks[idx],
-    html: escapeHtml(item.text),
-    plainText: item.text,
-    props: item.props,
-    createdById: userId,
-    lastEditedById: userId,
-    createdAt: now,
-    updatedAt: now,
-  }));
+  const blocks: SamBlock[] = parsed.map((item, idx) => {
+    const isCode = item.type === "CODE_BLOCK";
+    const html = isCode
+      ? escapeHtml(item.text)
+      : inlineMarkdownToHtml(item.text);
+    const plainText = isCode
+      ? item.text
+      : stripHtmlToText(html) || item.text;
+    return {
+      id: generateId("blk"),
+      pageId,
+      parentBlockId: null,
+      type: item.type,
+      sortOrder: ranks[idx],
+      html,
+      plainText,
+      props: item.props,
+      createdById: userId,
+      lastEditedById: userId,
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
 
   return { title, blocks };
 }

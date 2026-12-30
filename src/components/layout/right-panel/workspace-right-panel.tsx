@@ -133,7 +133,10 @@ export function WorkspaceRightPanel() {
                   </p>
                 </div>
                 <div className="-mt-4">
-                  <AutomaticBacklinksPanel pageId={activePageId} />
+                  <AutomaticBacklinksPanel
+                    pageId={activePageId}
+                    emptyMessage="Nenhuma conexão ou menção sem link encontrada ainda. Digite [[ em outra nota para conectar esta página."
+                  />
                 </div>
               </>
             ) : (

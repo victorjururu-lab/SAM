@@ -289,7 +289,7 @@ export function SamTasksInboxView() {
                       <ExternalLink className="w-3 h-3 opacity-60 shrink-0" />
                     </button>
                     <span className="text-[10px] text-sam-ink-muted shrink-0">
-                      {items.length} item(ns)
+                      {items.length === 1 ? "1 item" : `${items.length} itens`}
                     </span>
                   </div>
 

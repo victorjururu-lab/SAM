@@ -737,7 +737,10 @@ export function WorkspaceSidebar() {
                     onClick={async () => {
                       const ok = await samConfirm({
                         title: "Esvaziar Lixeira?",
-                        message: `Todos os ${trashedPages.length} item(ns) na Lixeira serão apagados permanentemente.`,
+                        message:
+                          trashedPages.length === 1
+                            ? "O item na Lixeira será apagado permanentemente."
+                            : `Todos os ${trashedPages.length} itens na Lixeira serão apagados permanentemente.`,
                         confirmLabel: "Esvaziar",
                         danger: true,
                       });
