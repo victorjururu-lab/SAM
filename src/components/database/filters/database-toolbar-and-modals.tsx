@@ -894,12 +894,21 @@ function AdvancedFilterBuilderPanel({
           type="button"
           onClick={() => {
             if (!properties[0]) return;
+            const firstProp = properties[0];
+            const kind = getPropertyFilterKind(firstProp);
+            const firstOp = OPERATORS_BY_KIND[kind][0]?.op ?? "contains";
+            const defaultVal =
+              kind === "CHECKBOX"
+                ? "true"
+                : kind === "SELECT"
+                  ? firstProp.options[0]?.id ?? ""
+                  : "";
             const cond: FilterCondition = {
               kind: "CONDITION",
               id: generateId("flt"),
-              propertyId: properties[0].id,
-              operator: "contains",
-              value: "",
+              propertyId: firstProp.id,
+              operator: firstOp,
+              value: defaultVal,
             };
             onUpdateGroup({ ...group, children: [...group.children, cond] });
           }}
@@ -1167,7 +1176,10 @@ export function NewPropertyModal({
               </label>
               <select
                 value={selectedRel?.id ?? ""}
-                onChange={(e) => setRollupRelId(e.target.value)}
+                onChange={(e) => {
+                  setRollupRelId(e.target.value);
+                  setRollupTargetPropId("");
+                }}
                 className="w-full bg-sam-elevated border border-sam-border rounded px-2 py-1"
               >
                 {dbRelations.map((r) => (

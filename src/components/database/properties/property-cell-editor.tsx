@@ -99,27 +99,34 @@ export function evaluateRowComputedProperty(params: {
     const dbProps = allProperties.filter(
       (p) => p.databaseId === property.databaseId
     );
+    const seen = new Set<string>([property.id]);
+    const evalRef = (refProp: SamDatabaseProperty): FormulaValue => {
+      if (seen.has(refProp.id)) return null;
+      if (refProp.type === "ROLLUP" || refProp.type === "FORMULA") {
+        seen.add(refProp.id);
+        const r = evaluateRowComputedProperty({
+          page,
+          property: refProp,
+          allProperties,
+          allPages,
+          cellValues,
+        });
+        seen.delete(refProp.id);
+        return r.scalar;
+      }
+      return extractComparableScalar(
+        page,
+        refProp,
+        cellValues[page.id]?.[refProp.id]
+      );
+    };
     const res = evaluateSamFormula(property.formulaConfig.expression, {
       resolveProp: (propName): FormulaValue => {
         const refProp = dbProps.find(
           (p) => p.name.toLowerCase() === propName.toLowerCase()
         );
         if (!refProp || refProp.id === property.id) return null;
-        if (refProp.type === "ROLLUP") {
-          const r = evaluateRowComputedProperty({
-            page,
-            property: refProp,
-            allProperties,
-            allPages,
-            cellValues,
-          });
-          return r.scalar;
-        }
-        return extractComparableScalar(
-          page,
-          refProp,
-          cellValues[page.id]?.[refProp.id]
-        );
+        return evalRef(refProp);
       },
     });
     return {
@@ -632,11 +639,19 @@ export function PropertyCellEditor({
                 <input
                   type="date"
                   value={cell?.dateStart ?? ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const nextStart = e.target.value || null;
+                    const curEnd = cell?.dateEnd ?? null;
                     updateCellValue(page.id, property.id, {
-                      dateStart: e.target.value || null,
-                    })
-                  }
+                      dateStart: nextStart,
+                      ...(nextStart && curEnd && curEnd < nextStart
+                        ? { dateEnd: nextStart }
+                        : {}),
+                      ...(!nextStart && cell?.hasReminder
+                        ? { hasReminder: false }
+                        : {}),
+                    });
+                  }}
                   className="w-full bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs"
                 />
               </div>
@@ -646,21 +661,44 @@ export function PropertyCellEditor({
                 </label>
                 <input
                   type="date"
+                  min={cell?.dateStart ?? undefined}
                   value={cell?.dateEnd ?? ""}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const rawEnd = e.target.value || null;
+                    const clampedEnd =
+                      rawEnd && cell?.dateStart && rawEnd < cell.dateStart
+                        ? cell.dateStart
+                        : rawEnd;
                     updateCellValue(page.id, property.id, {
-                      dateEnd: e.target.value || null,
-                    })
-                  }
+                      dateEnd: clampedEnd,
+                    });
+                  }}
                   className="w-full bg-sam-surface border border-sam-border rounded px-2 py-1 text-xs"
                 />
               </div>
+              {(cell?.dateStart || cell?.dateEnd) && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateCellValue(page.id, property.id, {
+                      dateStart: null,
+                      dateEnd: null,
+                      hasReminder: false,
+                    })
+                  }
+                  className="text-[10px] text-sam-danger hover:underline"
+                >
+                  Limpar data
+                </button>
+              )}
               <button
                 type="button"
+                disabled={!cell?.dateStart}
                 onClick={() => {
+                  if (!cell?.dateStart) return;
                   const nextRem = !cell?.hasReminder;
                   updateCellValue(page.id, property.id, { hasReminder: nextRem });
-                  if (nextRem && cell?.dateStart) {
+                  if (nextRem) {
                     addReminder({
                       pageId: page.id,
                       remindAt: `${cell.dateStart}T09:00:00`,

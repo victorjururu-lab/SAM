@@ -930,6 +930,9 @@ function deriveActivePageFromPanes(
   if (activeTab?.kind === "PAGE" && activeTab.pageId) {
     return activeTab.pageId;
   }
+  if (activeTab && activeTab.kind !== "PAGE") {
+    return "";
+  }
   return (
     pages.find((p) => !p.isInTrash && p.kind !== "FOLDER" && !p.parentDatabaseId)
       ?.id ??
@@ -1223,6 +1226,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
               ? { ...p, tabs: [...p.tabs, newTab], activeTabId: newTab.id }
               : p
           ),
+          activePageId: "",
+          highlightedBlockId: null,
+          selectedBlockIds: [],
+          sidePeekPageId: null,
         });
         return true;
       }
@@ -2470,6 +2477,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ? { ...p, tabs: nextTabs, activeTabId: newTab.id }
           : p
       ),
+      activePageId: "",
+      highlightedBlockId: null,
+      selectedBlockIds: [],
+      sidePeekPageId: null,
       navigationHistory: nextNavHistory,
     });
     get().persistToServer();
@@ -2487,6 +2498,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         panes: state.panes.map((p) =>
           p.id === pane.id ? { ...p, activeTabId: existing.id } : p
         ),
+        activePageId: "",
+        highlightedBlockId: null,
+        selectedBlockIds: [],
+        sidePeekPageId: null,
       });
       get().persistToServer();
       return;
@@ -2510,6 +2525,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       panes: state.panes.map((p) =>
         p.id === pane.id ? { ...p, tabs: nextTabs, activeTabId: newTab.id } : p
       ),
+      activePageId: "",
+      highlightedBlockId: null,
+      selectedBlockIds: [],
+      sidePeekPageId: null,
     });
     get().persistToServer();
   },
@@ -2526,6 +2545,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
         panes: state.panes.map((p) =>
           p.id === pane.id ? { ...p, activeTabId: existing.id } : p
         ),
+        activePageId: "",
+        highlightedBlockId: null,
+        selectedBlockIds: [],
+        sidePeekPageId: null,
       });
       get().persistToServer();
       return;
@@ -2551,6 +2574,10 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
           ? { ...p, tabs: nextTabs, activeTabId: newTab.id }
           : p
       ),
+      activePageId: "",
+      highlightedBlockId: null,
+      selectedBlockIds: [],
+      sidePeekPageId: null,
     });
     get().persistToServer();
   },
@@ -2681,10 +2708,17 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     const state = get();
     if (dir === "NONE") {
       const primary = state.panes[0];
+      const nextPanes = primary ? [primary] : state.panes;
+      const nextFocused = primary?.id ?? "pane_primary";
       set({
         splitDirection: "NONE",
-        panes: primary ? [primary] : state.panes,
-        focusedPaneId: primary?.id ?? "pane_primary",
+        panes: nextPanes,
+        focusedPaneId: nextFocused,
+        activePageId: deriveActivePageFromPanes(
+          nextPanes,
+          nextFocused,
+          state.pages
+        ),
       });
       get().persistToServer();
       return;
@@ -3286,7 +3320,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     if (!blk || !targetPage || !matchedTerm) return;
 
     const escaped = matchedTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const regex = new RegExp(escaped, "i");
+    const boundaryRe = new RegExp(`(^|[^\\wÀ-ÿ])(${escaped})($|[^\\wÀ-ÿ])`, "i");
     const chipHtml = buildWikiHyperlinkHtml({
       pageId: targetPage.id,
       targetTitle: targetPage.title,
@@ -3295,8 +3329,51 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
     });
 
     const baseHtml = blk.html || blk.plainText;
-    const nextHtml = baseHtml.replace(regex, chipHtml);
-    get().updateBlock(sourceBlockId, { html: nextHtml });
+    if (typeof window !== "undefined" && typeof DOMParser !== "undefined") {
+      const doc = new DOMParser().parseFromString(baseHtml, "text/html");
+      const walker = document.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+      let node: Node | null = walker.nextNode();
+      let replaced = false;
+      while (node && !replaced) {
+        const parent = node.parentElement;
+        if (
+          parent?.closest(
+            "a, code, pre, [data-wiki-page], [data-mention-page], [data-wiki-create]"
+          )
+        ) {
+          node = walker.nextNode();
+          continue;
+        }
+        const text = node.nodeValue ?? "";
+        const m = text.match(boundaryRe);
+        if (m && m.index !== undefined) {
+          const lead = m[1] ?? "";
+          const term = m[2] ?? matchedTerm;
+          const startIdx = m.index + lead.length;
+          const beforeText = text.slice(0, startIdx);
+          const afterText = text.slice(startIdx + term.length);
+          const frag = doc.createDocumentFragment();
+          if (beforeText) frag.appendChild(doc.createTextNode(beforeText));
+          const tpl = doc.createElement("template");
+          tpl.innerHTML = chipHtml;
+          frag.appendChild(tpl.content);
+          if (afterText) frag.appendChild(doc.createTextNode(afterText));
+          node.parentNode?.replaceChild(frag, node);
+          replaced = true;
+          break;
+        }
+        node = walker.nextNode();
+      }
+      if (replaced) {
+        get().updateBlock(sourceBlockId, { html: doc.body.innerHTML });
+      }
+      return;
+    }
+
+    const nextHtml = baseHtml.replace(boundaryRe, `$1${chipHtml}$3`);
+    if (nextHtml !== baseHtml) {
+      get().updateBlock(sourceBlockId, { html: nextHtml });
+    }
   },
 
   duplicatePage: (pageId) => {
@@ -3655,6 +3732,8 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
 
   restorePageVersion: (pageId, versionId) => {
     const state = get();
+    const hostPage = state.pages.find((p) => p.id === pageId);
+    if (!hostPage || hostPage.isLocked) return;
     const ver = state.versions.find(
       (v) => v.id === versionId && v.pageId === pageId
     );
@@ -6224,7 +6303,7 @@ export const useWorkspaceStore = create<SamWorkspaceStore>((rawSet, get) => {
       updatedAt: now,
       messages: [
         {
-          id: generateId("msg"),
+          id: generateId("msg_welcome"),
           role: "assistant",
           content:
             "Oi! Pode perguntar qualquer coisa sobre suas notas deste cofre ou tirar dúvidas sobre como usar o SAM.",

@@ -597,9 +597,19 @@ export function AiAgentSidePanel({
     };
     rec.onerror = () => setVoiceMode("IDLE");
     rec.onend = () => {
-      setVoiceMode((cur) => (cur === "DICTATE" ? "IDLE" : cur));
+      setVoiceMode((cur) => {
+        if (cur === "MEETING") {
+          showToast("Captação de voz encerrada pelo navegador. Clique em Finalizar para resumir o que foi capturado.");
+        }
+        return "IDLE";
+      });
     };
-    rec.start();
+    try {
+      rec.start();
+    } catch {
+      setVoiceMode("IDLE");
+      showToast("Não foi possível iniciar o microfone neste navegador.");
+    }
   };
 
   const finishMeetingAndSummarize = () => {

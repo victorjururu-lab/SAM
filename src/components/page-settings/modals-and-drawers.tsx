@@ -112,11 +112,18 @@ export function VersionHistoryModal() {
                   </div>
                   <button
                     type="button"
+                    disabled={Boolean(page?.isLocked)}
                     onClick={() => {
+                      if (page?.isLocked) return;
                       restorePageVersion(activePageId, ver.id);
                       setVersionHistoryOpen(false);
                     }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent text-xs font-medium text-sam-ink-primary shrink-0"
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-sam-sm bg-sam-elevated border border-sam-border hover:border-sam-accent text-xs font-medium text-sam-ink-primary shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                    title={
+                      page?.isLocked
+                        ? "Desbloqueie a nota antes de restaurar uma versão"
+                        : "Restaurar esta versão"
+                    }
                   >
                     <RotateCcw className="w-3.5 h-3.5 text-sam-accent" />
                     Restaurar

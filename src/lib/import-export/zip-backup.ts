@@ -247,10 +247,11 @@ export async function readZipEntries(
       }
       const entryLimit = Math.min(MAX_ENTRY_UNCOMPRESSED_BYTES, remainingTotal);
       const inflated = await inflateDeflateWithLimit(rawSlice, entryLimit);
-      if (inflated) {
-        totalInflated += inflated.byteLength;
-        result.set(name, inflated);
+      if (!inflated) {
+        throw new Error(`Falha ao descomprimir o arquivo "${name}" dentro do ZIP.`);
       }
+      totalInflated += inflated.byteLength;
+      result.set(name, inflated);
     }
   }
 
@@ -321,12 +322,20 @@ export function buildVaultBackupZip(snapshot: SamWorkspaceSnapshot): Blob {
     });
   }
 
-  // 3. Quadros Canvas individuais em JSON legível
+  // 3. Quadros Canvas individuais em JSON legível (com deduplicação de nomes)
+  const usedCanvasPaths = new Set<string>();
   for (const [canvasId, board] of Object.entries(snapshot.canvases ?? {})) {
     const canvasPage = pageById.get(canvasId);
-    const title = safeFileName(canvasPage?.title || canvasId);
+    const baseTitle = safeFileName(canvasPage?.title || canvasId);
+    let cPath = `quadros/${baseTitle}.canvas`;
+    let cSuffix = 2;
+    while (usedCanvasPaths.has(cPath.toLowerCase())) {
+      cPath = `quadros/${baseTitle}-${cSuffix}.canvas`;
+      cSuffix++;
+    }
+    usedCanvasPaths.add(cPath.toLowerCase());
     entries.push({
-      path: `quadros/${title}.canvas`,
+      path: cPath,
       data: enc.encode(JSON.stringify(board, null, 2)),
     });
   }

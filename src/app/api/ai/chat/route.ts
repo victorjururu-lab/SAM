@@ -178,6 +178,10 @@ export async function POST(request: Request) {
       reminders: Array.isArray(body.reminders) ? body.reminders : [],
       canvases:
         body.canvases && typeof body.canvases === "object" ? body.canvases : {},
+      glossaries:
+        body.glossaries && typeof body.glossaries === "object"
+          ? body.glossaries
+          : {},
       ragChunks: Array.isArray(body.ragChunks) ? body.ragChunks : [],
       history: Array.isArray(body.history) ? body.history.slice(-10) : [],
       attachments: Array.isArray(body.attachments) ? body.attachments : [],

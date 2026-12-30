@@ -198,7 +198,10 @@ export async function PUT(request: Request) {
       if (typeof body.embeddingModel === "string") {
         updated.embeddingModel = body.embeddingModel.trim() || undefined;
       }
-      if (typeof body.ollamaBaseUrl === "string") {
+      if (
+        typeof body.ollamaBaseUrl === "string" &&
+        (updated.provider === "ollama" || body.provider === "ollama")
+      ) {
         if (!isAllowedOllamaUrl(body.ollamaBaseUrl)) {
           throw new SamAuthError(
             "O provedor Ollama local só pode apontar para localhost quando o SAM está rodando no seu computador.",

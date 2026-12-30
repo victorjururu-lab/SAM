@@ -262,7 +262,7 @@ export function AiSettingsDrawer({
           provider: targetProvider,
           apiKey: apiKeyInput.trim() || undefined,
           chatModel,
-          ollamaBaseUrl: ollamaUrl,
+          ollamaBaseUrl: targetProvider === "ollama" ? ollamaUrl : undefined,
         }),
       });
       const data = (await res.json().catch(() => ({}))) as {
@@ -367,13 +367,21 @@ export function AiSettingsDrawer({
       saveGuestAiPreferences({ preferences: nextPrefs, memories: config.memories });
       return;
     }
-    const res = await samFetch("/api/ai/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ toggleBlockedVaultId: vaultId }),
-    });
-    const data = await res.json();
-    if (data.ok) onUpdated({ preferences: data.preferences });
+    try {
+      const res = await samFetch("/api/ai/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ toggleBlockedVaultId: vaultId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        onUpdated({ preferences: data.preferences });
+      } else {
+        setStatusMsg("Não foi possível atualizar a privacidade deste cofre.");
+      }
+    } catch {
+      setStatusMsg("Sem conexão para atualizar a privacidade deste cofre.");
+    }
   };
 
   const addMemory = async () => {
@@ -395,15 +403,21 @@ export function AiSettingsDrawer({
       });
       return;
     }
-    const res = await samFetch("/api/ai/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ addMemory: newMemory.trim() }),
-    });
-    const data = await res.json();
-    if (data.ok) {
-      setNewMemory("");
-      onUpdated({ memories: data.memories });
+    try {
+      const res = await samFetch("/api/ai/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ addMemory: newMemory.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        setNewMemory("");
+        onUpdated({ memories: data.memories });
+      } else {
+        setStatusMsg("Não foi possível salvar essa memória agora.");
+      }
+    } catch {
+      setStatusMsg("Sem conexão para salvar essa memória agora.");
     }
   };
 
@@ -417,13 +431,21 @@ export function AiSettingsDrawer({
       });
       return;
     }
-    const res = await samFetch("/api/ai/config", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ removeMemoryId: id }),
-    });
-    const data = await res.json();
-    if (data.ok) onUpdated({ memories: data.memories });
+    try {
+      const res = await samFetch("/api/ai/config", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ removeMemoryId: id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        onUpdated({ memories: data.memories });
+      } else {
+        setStatusMsg("Não foi possível remover essa memória agora.");
+      }
+    } catch {
+      setStatusMsg("Sem conexão para remover essa memória agora.");
+    }
   };
 
   const currentMasked =

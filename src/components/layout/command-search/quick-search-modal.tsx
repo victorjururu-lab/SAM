@@ -76,8 +76,10 @@ export function QuickSearchModal() {
       if (dateFilter !== "ALL") {
         const updatedMs = new Date(page.updatedAt).getTime();
         if (!Number.isFinite(updatedMs)) continue;
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
         const diffDays = (now - updatedMs) / 86400000;
-        if (dateFilter === "TODAY" && diffDays > 1) continue;
+        if (dateFilter === "TODAY" && updatedMs < startOfToday.getTime()) continue;
         if (dateFilter === "7D" && diffDays > 7) continue;
         if (dateFilter === "30D" && diffDays > 30) continue;
       }
@@ -110,9 +112,10 @@ export function QuickSearchModal() {
       const aliasMatch = aliases.some((a) =>
         normalizeSearchText(a).includes(q)
       );
-      const tagMatch = tags.some((t) =>
-        normalizeSearchText(t).includes(q.replace(/^#/, ""))
-      );
+      const tagQuery = q.replace(/^#/, "");
+      const tagMatch =
+        tagQuery.length > 0 &&
+        tags.some((t) => normalizeSearchText(t).includes(tagQuery));
 
       let matchedBlockId: string | null = null;
       let matchedSnippet = "";

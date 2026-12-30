@@ -734,13 +734,26 @@ export function SamBlockEditor({
   const handleEditorPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     if (page.isLocked || editorMode !== "LIVE_PREVIEW") return;
     const files = Array.from(e.clipboardData?.files ?? []);
-    if (files.length === 0) return;
-    e.preventDefault();
+    if (files.length > 0) {
+      e.preventDefault();
+      e.nativeEvent.stopPropagation();
+      const target = e.target as HTMLElement | null;
+      const activeBlockId =
+        target?.closest("[data-sam-block-id]")?.getAttribute("data-sam-block-id") ??
+        lastRootId;
+      void insertUploadedFilesAsBlocks(files, activeBlockId);
+      return;
+    }
     const target = e.target as HTMLElement | null;
-    const activeBlockId =
-      target?.closest("[data-sam-block-id]")?.getAttribute("data-sam-block-id") ??
-      lastRootId;
-    void insertUploadedFilesAsBlocks(files, activeBlockId);
+    if (target?.closest("[data-sam-editable]")) {
+      const htmlData = e.clipboardData?.getData("text/html") ?? "";
+      const plainData = e.clipboardData?.getData("text/plain") ?? "";
+      // Evita colar fundos brancos/estilos externos em blocos de nota (especialmente no modo escuro)
+      if (htmlData && plainData) {
+        e.preventDefault();
+        document.execCommand("insertText", false, plainData);
+      }
+    }
   };
 
   const handleEditorDragOver = (e: React.DragEvent<HTMLDivElement>) => {
@@ -1017,7 +1030,7 @@ export function SamBlockEditor({
                   const match =
                     activeMention.mode === "WIKI_LINK"
                       ? before.match(/\[\[[^\]]*$/)
-                      : before.match(/(?:^|\s)@[^\s@<>]*$/);
+                      : before.match(/(?:^|\s)@[a-zA-Z0-9À-ÿ_ -]*$/);
                   if (match) {
                     const keepSpace =
                       activeMention.mode === "AT_MENTION" &&
@@ -1055,7 +1068,7 @@ export function SamBlockEditor({
                 const cleanedHtml = sourceHtml
                   .replace(/(?:<br\s*\/?>)+$/i, "")
                   .replace(/\[\[[^\]]*$/, "")
-                  .replace(/@[^\s@<>]*$/, "");
+                  .replace(/@[a-zA-Z0-9À-ÿ_ -]*$/, "");
                 const nextHtml = sanitizeInlineHtml(`${cleanedHtml}${chipHtml}&nbsp;`);
                 if (domEl) {
                   domEl.innerHTML = nextHtml;
@@ -2587,7 +2600,7 @@ function SingleBlockRow({
                 : block.type === "HEADING_6"
                   ? "text-xs font-semibold uppercase tracking-wider mt-1.5 text-sam-ink-muted"
                   : block.type === "QUOTE"
-                    ? "pl-3.5 border-l-3 border-sam-accent italic text-sam-ink-secondary py-0.5"
+                    ? "pl-3.5 border-l-[3px] border-sam-accent italic text-sam-ink-secondary py-0.5"
                     : "sam-note-body text-sam-ink-primary";
 
     const placeholderText =

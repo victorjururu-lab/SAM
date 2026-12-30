@@ -367,6 +367,26 @@ export function exportPageToHtml(page: SamPage, blocks: SamBlock[]): string {
         return `<pre><code>${escapeHtml(b.plainText || "")}</code></pre>`;
       case "DIVIDER":
         return `<hr />`;
+      case "BULLETED_LIST_ITEM":
+        return `<ul><li>${safeBlockHtml(b)}${childrenHtml}</li></ul>`;
+      case "NUMBERED_LIST_ITEM":
+        return `<ol><li>${safeBlockHtml(b)}${childrenHtml}</li></ol>`;
+      case "CALLOUT":
+        return `<aside style="padding:10px 14px;border-radius:8px;background:#f4f4f6;margin:10px 0">${safeBlockHtml(b)}${childrenHtml}</aside>`;
+      case "IMAGE": {
+        const src = String(b.props.url ?? "").trim();
+        if (!src) return "";
+        return `<figure><img src="${escapeHtml(src)}" alt="${escapeHtml(String(b.props.caption || b.props.fileName || ""))}" style="max-width:100%;border-radius:8px" />${b.props.caption ? `<figcaption>${escapeHtml(String(b.props.caption))}</figcaption>` : ""}</figure>`;
+      }
+      case "PDF_EMBED":
+      case "FILE_ATTACHMENT":
+      case "WEB_BOOKMARK": {
+        const href = String(b.props.url ?? b.plainText ?? "").trim();
+        const label = String(b.props.bookmarkTitle || b.props.fileName || href || "Anexo");
+        return href
+          ? `<p><a href="${escapeHtml(href)}">${escapeHtml(label)}</a></p>`
+          : `<p>${escapeHtml(label)}</p>`;
+      }
       case "TASK_ITEM": {
         const checkbox = `<input type="checkbox" ${b.props.checked ? "checked" : ""} disabled /> ${safeBlockHtml(b)}`;
         if (childBlocks.length > 0) {
@@ -433,12 +453,32 @@ export function exportDatabaseToCsv(
         if (prop.type === "TITLE") return escapeCsv(item.title);
         if (prop.type === "AUTO_ID")
           return escapeCsv(`${db.autoIdPrefix}-${item.autoIdNumber ?? ""}`);
+        if (prop.type === "CREATED_TIME") return escapeCsv(item.createdAt ?? "");
+        if (prop.type === "LAST_EDITED_TIME") return escapeCsv(item.updatedAt ?? "");
+        if (prop.type === "CREATED_BY") return escapeCsv(item.createdById ?? "");
+        if (prop.type === "LAST_EDITED_BY") return escapeCsv(item.lastEditedById ?? "");
         const cell = cellValues[item.id]?.[prop.id];
-        if (!cell) return '""';
+        if (!cell) return prop.type === "CHECKBOX" ? escapeCsv("Não") : '""';
         if (prop.type === "NUMBER") return escapeCsv(String(cell.number ?? ""));
         if (prop.type === "CHECKBOX")
           return escapeCsv(cell.boolean ? "Sim" : "Não");
-        if (prop.type === "DATE") return escapeCsv(cell.dateStart ?? "");
+        if (prop.type === "DATE") {
+          const range = cell.dateStart
+            ? cell.dateEnd && cell.dateEnd !== cell.dateStart
+              ? `${cell.dateStart} → ${cell.dateEnd}`
+              : cell.dateStart
+            : "";
+          return escapeCsv(range);
+        }
+        if (prop.type === "PERSON") {
+          return escapeCsv((cell.userIds ?? []).join("; "));
+        }
+        if (prop.type === "FILES") {
+          return escapeCsv((cell.files ?? []).map((f) => f.name).filter(Boolean).join("; "));
+        }
+        if (prop.type === "RELATION") {
+          return escapeCsv((cell.relationPageIds ?? []).join("; "));
+        }
         if (prop.type === "SELECT" || prop.type === "STATUS") {
           const opt = prop.options.find((o) => o.id === cell.optionId);
           return escapeCsv(opt?.name ?? "");

@@ -1460,14 +1460,23 @@ export function DatabaseGalleryView({
     "PAGE_COVER";
 
   const snippetsByPageId = useMemo(() => {
-    const map = new Map<string, string>();
+    const grouped = new Map<string, typeof blocks>();
     for (const b of blocks) {
-      const txt = b.plainText.trim();
-      if (!txt) continue;
-      const cur = map.get(b.pageId) ?? "";
-      if (cur.length >= 165) continue;
-      map.set(b.pageId, (cur ? `${cur} ${txt}` : txt).slice(0, 165));
+      if (!b.plainText.trim()) continue;
+      const list = grouped.get(b.pageId);
+      if (list) list.push(b);
+      else grouped.set(b.pageId, [b]);
     }
+    const map = new Map<string, string>();
+    grouped.forEach((list, pageId) => {
+      list.sort((a, b) => compareSortOrder(a.sortOrder, b.sortOrder));
+      let acc = "";
+      for (const b of list) {
+        acc = acc ? `${acc} ${b.plainText.trim()}` : b.plainText.trim();
+        if (acc.length >= 165) break;
+      }
+      map.set(pageId, acc.slice(0, 165));
+    });
     return map;
   }, [blocks]);
 

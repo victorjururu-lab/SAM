@@ -356,7 +356,10 @@ export function WorkspaceTopbar() {
         <div className="relative hidden md:block">
           <button
             type="button"
-            onClick={() => setLayoutsOpen((v) => !v)}
+            onClick={() => {
+              setSettingsOpen(false);
+              setLayoutsOpen((v) => !v);
+            }}
             className="flex items-center gap-1 px-2 py-1 rounded-sam-sm hover:bg-sam-subtle text-xs text-sam-ink-secondary"
             title="Salvar ou restaurar organização de abas e telas"
           >
@@ -548,7 +551,10 @@ export function WorkspaceTopbar() {
 
             <button
               type="button"
-              onClick={() => setSettingsOpen((v) => !v)}
+              onClick={() => {
+                setLayoutsOpen(false);
+                setSettingsOpen((v) => !v);
+              }}
               className="p-1.5 rounded-sam-sm hover:bg-sam-subtle text-sam-ink-muted"
               title="Estilo da página e exportação"
             >

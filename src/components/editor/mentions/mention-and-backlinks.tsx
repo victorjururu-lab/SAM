@@ -106,6 +106,7 @@ export function MentionAndWikiPopup({
     const totalOptions = matchingPages.length + (canCreateNew ? 1 : 0);
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
         onClose();
@@ -144,7 +145,7 @@ export function MentionAndWikiPopup({
   const tomorrowISO = toLocalIsoDate(tomorrowDate);
 
   return (
-    <div className="mt-1 w-80 rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 z-50 animate-sam-spring-in text-xs">
+    <div className="mt-1 w-80 max-w-full sm:max-w-[calc(100vw-2rem)] rounded-sam-lg bg-sam-elevated border border-sam-border shadow-sam-float p-1.5 z-50 animate-sam-spring-in text-xs">
       <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-sam-ink-muted flex items-center justify-between">
         <span>
           {mode === "WIKI_LINK"

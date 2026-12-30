@@ -393,6 +393,8 @@ export function SamGuestMigrationModal() {
       await importGuestVaults(summary.storage);
       await clearGuestVaultStorage();
       setSummary(null);
+    } catch {
+      showToast("Não foi possível importar suas notas agora. Tente novamente.");
     } finally {
       setMigrating(false);
     }

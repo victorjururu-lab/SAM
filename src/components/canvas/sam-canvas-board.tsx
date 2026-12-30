@@ -1885,6 +1885,15 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
           target.isContentEditable);
       if (inInput) return;
       if (document.querySelector('[role="dialog"]')) return;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const focusInsideOtherPane = Boolean(
+        activeEl &&
+          activeEl !== document.body &&
+          boardRef.current &&
+          !boardRef.current.contains(activeEl) &&
+          activeEl.closest("main")
+      );
+      if (focusInsideOtherPane) return;
       const files = Array.from(e.clipboardData?.files ?? []);
       if (files.length > 0) {
         e.preventDefault();
@@ -2503,7 +2512,7 @@ export function SamCanvasBoard({ page }: { page: SamPage }) {
                       setColorPickerOpen(false);
                     }}
                     style={{ backgroundColor: CARD_COLOR_STYLES[ck].dot }}
-                    className="w-5 h-5 rounded-full border border-white/20 hover:scale-115 transition-transform"
+                    className="w-5 h-5 rounded-full border border-white/20 hover:scale-110 transition-transform"
                     title={CARD_COLOR_STYLES[ck].label}
                   />
                 ))}
