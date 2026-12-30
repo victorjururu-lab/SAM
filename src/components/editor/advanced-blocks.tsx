@@ -222,14 +222,16 @@ export function EquationBlockRenderer({
   const latex = block.props.latex ?? "a^2 + b^2 = c^2";
 
   let renderedHtml = "";
-  try {
-    renderedHtml = katex.renderToString(latex, {
-      displayMode: true,
-      throwOnError: false,
-      output: "html",
-    });
-  } catch {
-    renderedHtml = `<code>${escapeHtml(latex)}</code>`;
+  if (latex.trim()) {
+    try {
+      renderedHtml = katex.renderToString(latex, {
+        displayMode: true,
+        throwOnError: false,
+        output: "html",
+      });
+    } catch {
+      renderedHtml = `<code>${escapeHtml(latex)}</code>`;
+    }
   }
 
   return (
