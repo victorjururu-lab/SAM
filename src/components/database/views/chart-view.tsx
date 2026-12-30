@@ -231,10 +231,13 @@ export function DatabaseChartView({
       {chartType === "BAR" && (
         <div className="space-y-3 py-2">
           {series.map((s) => {
-            const widthPct = Math.max(
-              3,
-              Math.round((Math.abs(s.value) / maxAbsValue) * 100)
-            );
+            const widthPct =
+              s.value === 0
+                ? 0
+                : Math.max(
+                    3,
+                    Math.round((Math.abs(s.value) / maxAbsValue) * 100)
+                  );
             const sharePct =
               totalAbsValue > 0
                 ? Math.round((Math.abs(s.value) / totalAbsValue) * 100)

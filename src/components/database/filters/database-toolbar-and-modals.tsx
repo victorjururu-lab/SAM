@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { useWorkspaceStore } from "@/stores/workspace-store";
+import { samConfirm } from "@/stores/dialog-store";
 import type {
   DatabaseViewType,
   PropertyType,
@@ -167,7 +168,16 @@ export function DatabaseViewsToolbar({
                 {active && views.length > 1 && !v.isLinkedView && (
                   <button
                     type="button"
-                    onClick={() => deleteDatabaseView(v.id)}
+                    onClick={async () => {
+                      const ok = await samConfirm({
+                        title: `Remover visualização "${v.name}"?`,
+                        message:
+                          "Os itens da coleção não serão apagados — apenas esta aba de visualização será removida.",
+                        confirmLabel: "Remover",
+                        danger: true,
+                      });
+                      if (ok) deleteDatabaseView(v.id);
+                    }}
                     className="p-0.5 text-sam-ink-faint hover:text-sam-danger"
                     title="Remover visualização"
                   >

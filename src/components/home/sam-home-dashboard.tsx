@@ -146,18 +146,20 @@ export function SamHomeDashboard() {
     setQuickCapture("");
   };
 
-  const todayLabel = new Date().toLocaleDateString("pt-BR", {
+  const rawTodayLabel = new Date().toLocaleDateString("pt-BR", {
     weekday: "long",
     day: "numeric",
     month: "long",
   });
+  const todayLabel =
+    rawTodayLabel.charAt(0).toUpperCase() + rawTodayLabel.slice(1);
 
   return (
     <div className="h-full overflow-y-auto px-4 md:px-10 py-6 md:py-10">
       <div className="max-w-5xl mx-auto space-y-6 pb-20">
         {/* Saudação */}
         <header className="space-y-1">
-          <div className="text-xs font-medium uppercase tracking-wider text-sam-ink-muted capitalize">
+          <div className="text-xs font-medium tracking-wide text-sam-ink-muted">
             {todayLabel}
             {currentVault ? ` · ${currentVault.name}` : ""}
           </div>
@@ -176,7 +178,7 @@ export function SamHomeDashboard() {
             type="text"
             value={quickCapture}
             onChange={(e) => setQuickCapture(e.target.value)}
-            placeholder="Captura rápida: anote uma ideia, gasto ou lembrete na Nota de Hoje..."
+            placeholder="Ideia, tarefa ou lembrete rápido..."
             className="flex-1 min-w-0 bg-transparent text-sm text-sam-ink-primary placeholder:text-sam-ink-faint focus:outline-none py-1.5"
           />
           <button

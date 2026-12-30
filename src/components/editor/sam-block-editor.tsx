@@ -3006,15 +3006,24 @@ function SingleBlockRow({
           <div className="flex items-center gap-0.5 pt-1 shrink-0 select-none relative">
             <button
               type="button"
-              onClick={() =>
-                addBlock(
+              onClick={() => {
+                const created = addBlock(
                   block.pageId,
                   block.id,
                   "PARAGRAPH",
                   {},
                   block.parentBlockId
-                )
-              }
+                );
+                requestAnimationFrame(() => {
+                  const scopeRoot =
+                    editableRef.current?.closest("[data-sam-editor-root]") ??
+                    document;
+                  const el = scopeRoot.querySelector<HTMLElement>(
+                    `[data-sam-editable="${created.id}"]`
+                  );
+                  if (el) placeCaretAtStart(el, { ensureVisible: true });
+                });
+              }}
               className={cn(
                 "p-0.5 rounded hover:bg-sam-subtle text-sam-ink-muted hover:text-sam-ink-primary transition-opacity",
                 menuOpen

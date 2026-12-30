@@ -1238,12 +1238,15 @@ export function DatabaseCalendarView({
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
-          <span className="font-semibold text-sm text-sam-ink-primary capitalize">
-            {cursorDate.toLocaleDateString("pt-BR", {
-              month: "long",
-              year: "numeric",
-              timeZone: "UTC",
-            })}
+          <span className="font-semibold text-sm text-sam-ink-primary">
+            {(() => {
+              const raw = cursorDate.toLocaleDateString("pt-BR", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              });
+              return raw.charAt(0).toUpperCase() + raw.slice(1);
+            })()}
           </span>
           <button
             type="button"

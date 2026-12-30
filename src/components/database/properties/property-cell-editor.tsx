@@ -444,7 +444,7 @@ export function PropertyCellEditor({
               number: e.target.value === "" ? null : Number(e.target.value),
             })
           }
-          placeholder={compact ? "0" : "Vazio"}
+          placeholder={compact ? "—" : "Vazio"}
           className="w-full bg-transparent text-xs font-mono text-sam-ink-primary focus:outline-none"
         />
         {num !== null &&

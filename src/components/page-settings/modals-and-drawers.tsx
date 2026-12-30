@@ -11,6 +11,13 @@ import {
 import { useWorkspaceStore } from "@/stores/workspace-store";
 import { cn } from "@/lib/utils/cn";
 
+const VERSION_REASON_LABELS: Record<string, string> = {
+  AUTO_SAVE: "Salvo automaticamente",
+  MANUAL_CHECKPOINT: "Salvo manualmente",
+  PRE_RESTORE: "Antes de restaurar",
+  AI_MUTATION: "Alterado pela IA",
+};
+
 export function VersionHistoryModal() {
   const {
     isVersionHistoryOpen,
@@ -102,7 +109,7 @@ export function VersionHistoryModal() {
                         Versão #{ver.versionNumber} — {ver.title}
                       </span>
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-sam-accent-soft text-sam-accent font-medium">
-                        {ver.reason}
+                        {VERSION_REASON_LABELS[ver.reason] ?? ver.reason}
                       </span>
                     </div>
                     <div className="text-[11px] text-sam-ink-muted mt-0.5">
