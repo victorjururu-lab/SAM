@@ -984,7 +984,7 @@ export function DatabaseTimelineView({
       <div className="rounded-sam-lg border border-sam-border bg-sam-elevated overflow-x-auto">
         <div className="flex min-w-max">
           {/* Painel Lateral de Itens */}
-          <div className="w-64 shrink-0 border-r border-sam-border bg-sam-surface/60">
+          <div className="w-36 md:w-64 shrink-0 border-r border-sam-border bg-sam-surface/60">
             <div className="h-11 px-3 flex items-center font-semibold text-xs text-sam-ink-muted border-b border-sam-border">
               Item & Dependências
             </div>
