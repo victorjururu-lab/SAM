@@ -211,6 +211,18 @@ export function WorkspaceTopbar() {
     setLayoutsOpen(false);
   }, [activePageId]);
 
+  React.useEffect(() => {
+    if (!settingsOpen && !layoutsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSettingsOpen(false);
+        setLayoutsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [settingsOpen, layoutsOpen]);
+
   const currentPage = pages.find((p) => p.id === activePageId);
   const pageCommentsCount = currentPage
     ? comments.filter((c) => c.pageId === currentPage.id && !c.isResolved)

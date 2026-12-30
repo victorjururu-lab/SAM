@@ -542,7 +542,7 @@ export function SamGraphView({
                   strokeWidth={2}
                 />
                 <text
-                  y={r + 13}
+                  y={r + (isCurrent || matchesSearch ? 20 : 14)}
                   textAnchor="middle"
                   className="fill-sam-ink-primary text-[10px] font-medium pointer-events-none"
                 >

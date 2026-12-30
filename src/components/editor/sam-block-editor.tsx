@@ -875,6 +875,18 @@ export function SamBlockEditor({
       return;
     }
 
+    const isEditableTarget = ![
+      "DIVIDER",
+      "SIMPLE_TABLE",
+      "EQUATION",
+      "IMAGE",
+      "VIDEO",
+      "AUDIO",
+      "PDF",
+      "BOOKMARK",
+      "DATABASE_EMBED",
+    ].includes(item.type);
+
     if (!cleanText) {
       syncDom("");
       updateBlock(block.id, {
@@ -896,10 +908,30 @@ export function SamBlockEditor({
                 ? { open: true }
                 : {},
       });
+      if (isEditableTarget) {
+        requestAnimationFrame(() => {
+          const scopeRoot =
+            editorRootRef.current ?? document;
+          const el = scopeRoot.querySelector<HTMLElement>(
+            `[data-sam-editable="${block.id}"]`
+          );
+          if (el) placeCaretAtStart(el, { ensureVisible: true });
+        });
+      }
     } else {
       syncDom(cleanedHtml);
       updateBlock(block.id, { html: cleanedHtml, plainText: cleanText });
-      addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
+      const created = addBlock(page.id, block.id, item.type, {}, block.parentBlockId);
+      if (isEditableTarget && created?.id) {
+        requestAnimationFrame(() => {
+          const scopeRoot =
+            editorRootRef.current ?? document;
+          const el = scopeRoot.querySelector<HTMLElement>(
+            `[data-sam-editable="${created.id}"]`
+          );
+          if (el) placeCaretAtStart(el, { ensureVisible: true });
+        });
+      }
     }
   };
 

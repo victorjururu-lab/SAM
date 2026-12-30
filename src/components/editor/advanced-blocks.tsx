@@ -532,7 +532,14 @@ export function SimpleTableBlockRenderer({
           </button>
           <button
             type="button"
-            onClick={() => updateMatrix(rows.map((r) => [...r, ""]))}
+            onClick={() =>
+              updateMatrix(
+                rows.map((r, i) => [
+                  ...r,
+                  hasHeader && i === 0 ? `Coluna ${r.length + 1}` : "",
+                ])
+              )
+            }
             className="px-2 py-0.5 rounded bg-sam-subtle hover:bg-sam-border text-sam-ink-secondary"
           >
             + Coluna
