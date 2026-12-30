@@ -101,16 +101,85 @@ import {
 } from "@/lib/utils/wiki-links";
 import { compareSortOrder } from "@/lib/utils/fractional";
 
-/** Garante que um bloco possa receber foco e caret mesmo quando estava em modo seleção. */
+/** Garante que um bloco possa receber foco sem rolar a página para o topo de blocos longos. */
 function ensureEditableAndFocus(el: HTMLElement) {
   if (el.getAttribute("contenteditable") !== "true") {
     el.setAttribute("contenteditable", "true");
   }
-  el.focus();
+  try {
+    el.focus({ preventScroll: true });
+  } catch {
+    el.focus();
+  }
 }
 
-/** Posiciona o cursor de texto no início ou no final de um elemento editável. */
-function placeCaretAtStart(el: HTMLElement) {
+/** Rola apenas o mínimo necessário para manter a linha do cursor visível (nunca pula para o topo do bloco). */
+function scrollCaretIntoViewIfNeeded(el: HTMLElement, range: Range) {
+  try {
+    const rects = range.getClientRects();
+    const caretRect = rects.length > 0 ? rects[rects.length - 1] : range.getBoundingClientRect();
+    if (!caretRect || (caretRect.width === 0 && caretRect.height === 0)) return;
+    let scroller: HTMLElement | null = el.parentElement;
+    while (scroller) {
+      const style = window.getComputedStyle(scroller);
+      if (
+        (style.overflowY === "auto" || style.overflowY === "scroll") &&
+        scroller.scrollHeight > scroller.clientHeight
+      ) {
+        break;
+      }
+      scroller = scroller.parentElement;
+    }
+    if (!scroller) return;
+    const sRect = scroller.getBoundingClientRect();
+    const pad = 40;
+    if (caretRect.top < sRect.top + pad) {
+      scroller.scrollTop -= sRect.top + pad - caretRect.top;
+    } else if (caretRect.bottom > sRect.bottom - pad) {
+      scroller.scrollTop += caretRect.bottom - (sRect.bottom - pad);
+    }
+  } catch {
+    /* ignora */
+  }
+}
+
+/** Obtém a posição de caractere sob (clientX, clientY) dentro de um elemento (ex.: GlossaryHtmlViewer). */
+function getCharOffsetFromPoint(
+  containerEl: HTMLElement,
+  clientX: number,
+  clientY: number
+): number | null {
+  try {
+    const doc = document as Document & {
+      caretRangeFromPoint?: (x: number, y: number) => Range | null;
+      caretPositionFromPoint?: (
+        x: number,
+        y: number
+      ) => { offsetNode: Node; offset: number } | null;
+    };
+    let range: Range | null = null;
+    if (typeof doc.caretRangeFromPoint === "function") {
+      range = doc.caretRangeFromPoint(clientX, clientY);
+    } else if (typeof doc.caretPositionFromPoint === "function") {
+      const pos = doc.caretPositionFromPoint(clientX, clientY);
+      if (pos) {
+        range = document.createRange();
+        range.setStart(pos.offsetNode, pos.offset);
+        range.collapse(true);
+      }
+    }
+    if (!range || !containerEl.contains(range.startContainer)) return null;
+    const pre = document.createRange();
+    pre.selectNodeContents(containerEl);
+    pre.setEnd(range.startContainer, range.startOffset);
+    return pre.toString().length;
+  } catch {
+    return null;
+  }
+}
+
+/** Posiciona o cursor de texto no início ou no final de um elemento editável sem rolar para o topo do bloco. */
+function placeCaretAtStart(el: HTMLElement, options?: { ensureVisible?: boolean }) {
   try {
     ensureEditableAndFocus(el);
     const range = document.createRange();
@@ -119,12 +188,13 @@ function placeCaretAtStart(el: HTMLElement) {
     const sel = window.getSelection();
     sel?.removeAllRanges();
     sel?.addRange(range);
+    if (options?.ensureVisible) scrollCaretIntoViewIfNeeded(el, range);
   } catch {
     /* ignora */
   }
 }
 
-function placeCaretAtEnd(el: HTMLElement) {
+function placeCaretAtEnd(el: HTMLElement, options?: { ensureVisible?: boolean }) {
   try {
     ensureEditableAndFocus(el);
     const range = document.createRange();
@@ -133,12 +203,17 @@ function placeCaretAtEnd(el: HTMLElement) {
     const sel = window.getSelection();
     sel?.removeAllRanges();
     sel?.addRange(range);
+    if (options?.ensureVisible) scrollCaretIntoViewIfNeeded(el, range);
   } catch {
     /* ignora */
   }
 }
 
-function placeCaretAtCharOffset(el: HTMLElement, targetOffset: number) {
+function placeCaretAtCharOffset(
+  el: HTMLElement,
+  targetOffset: number,
+  options?: { ensureVisible?: boolean }
+) {
   try {
     ensureEditableAndFocus(el);
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -153,14 +228,15 @@ function placeCaretAtCharOffset(el: HTMLElement, targetOffset: number) {
         const sel = window.getSelection();
         sel?.removeAllRanges();
         sel?.addRange(range);
+        if (options?.ensureVisible) scrollCaretIntoViewIfNeeded(el, range);
         return;
       }
       remaining -= len;
       node = walker.nextNode();
     }
-    placeCaretAtEnd(el);
+    placeCaretAtEnd(el, options);
   } catch {
-    placeCaretAtEnd(el);
+    placeCaretAtEnd(el, options);
   }
 }
 
@@ -1509,7 +1585,7 @@ export function SamBlockEditor({
               onDragEnd={handleDragEnd}
               onDragCancel={handleDragCancel}
             >
-              <div className="sam-block-list flex flex-col gap-0.5">
+              <div className="sam-block-list flex flex-col gap-0.5 [overflow-anchor:none]">
                 {rootBlocks.map((blk) => renderBlockTree(blk))}
               </div>
               <DragOverlay dropAnimation={null}>
@@ -1814,14 +1890,24 @@ function SingleBlockRow({
     const safeBlockHtml = sanitizeInlineHtml(block.html);
     if (el.innerHTML === safeBlockHtml) return;
     const isFocused = document.activeElement === el;
-    // Mesmo com o foco no bloco, sincroniza quando houve Ctrl+Z / Ctrl+Y ou inserção externa de link.
+    // Mesmo com o foco no bloco, sincroniza apenas em Ctrl+Z / Ctrl+Y ou quando um link foi inserido externamente
+    // (evita sobrescrever Backspace do usuário ou pular o scroll/cursor para o fim ou topo do bloco).
+    const domLinkCount = el.innerHTML.match(/sam-wiki-link/g)?.length ?? 0;
+    const storeLinkCount = safeBlockHtml.match(/sam-wiki-link/g)?.length ?? 0;
     const externalLinkInsert =
+      !pendingInputDirtyRef.current &&
       safeBlockHtml.includes("sam-wiki-link") &&
-      (el.innerHTML.match(/sam-wiki-link/g)?.length ?? 0) !==
-        (safeBlockHtml.match(/sam-wiki-link/g)?.length ?? 0);
+      storeLinkCount > domLinkCount;
     if (!isFocused || externalLinkInsert || isUndoRedoSync) {
+      const prevCaret = isFocused ? getCaretCharOffset(el) : null;
       el.innerHTML = safeBlockHtml;
-      if (isFocused) placeCaretAtEnd(el);
+      if (isFocused) {
+        if (prevCaret && !externalLinkInsert) {
+          placeCaretAtCharOffset(el, prevCaret.offset);
+        } else {
+          placeCaretAtEnd(el);
+        }
+      }
     }
   }, [block.html, block.type, undoRevision]);
 
@@ -1840,7 +1926,7 @@ function SingleBlockRow({
       const el = scopeRoot.querySelector<HTMLElement>(
         `[data-sam-editable="${created.id}"]`
       );
-      if (el) placeCaretAtStart(el);
+      if (el) placeCaretAtStart(el, { ensureVisible: true });
     });
   };
 
@@ -1987,7 +2073,7 @@ function SingleBlockRow({
         const idx = editables.indexOf(el);
         if (e.key === "ArrowUp" && idx > 0 && isCaretOnFirstLine(el)) {
           e.preventDefault();
-          placeCaretAtEnd(editables[idx - 1]);
+          placeCaretAtEnd(editables[idx - 1], { ensureVisible: true });
           return;
         }
         if (
@@ -1997,7 +2083,7 @@ function SingleBlockRow({
           isCaretOnLastLine(el)
         ) {
           e.preventDefault();
-          placeCaretAtStart(editables[idx + 1]);
+          placeCaretAtStart(editables[idx + 1], { ensureVisible: true });
           return;
         }
       }
@@ -2026,7 +2112,9 @@ function SingleBlockRow({
         if (isEmptyItem) {
           el.innerHTML = "";
           updateBlock(block.id, { type: "PARAGRAPH", html: "", plainText: "" });
-          requestAnimationFrame(() => placeCaretAtStart(el));
+          requestAnimationFrame(() =>
+            placeCaretAtStart(el, { ensureVisible: true })
+          );
           return;
         }
 
@@ -2096,7 +2184,7 @@ function SingleBlockRow({
             if (nextEl.innerHTML !== afterHtml) {
               nextEl.innerHTML = afterHtml;
             }
-            placeCaretAtStart(nextEl);
+            placeCaretAtStart(nextEl, { ensureVisible: true });
           }
         });
         return;
@@ -2187,7 +2275,9 @@ function SingleBlockRow({
             });
             deleteBlocks([block.id]);
             requestAnimationFrame(() => {
-              placeCaretAtCharOffset(prevEl, joinOffset);
+              placeCaretAtCharOffset(prevEl, joinOffset, {
+                ensureVisible: true,
+              });
             });
             return;
           }
@@ -2389,7 +2479,16 @@ function SingleBlockRow({
               if (!readOnly) {
                 const host = editableRef.current;
                 if (host) {
-                  placeCaretAtPoint(host, e.clientX, e.clientY);
+                  const clickedOffset = getCharOffsetFromPoint(
+                    e.currentTarget,
+                    e.clientX,
+                    e.clientY
+                  );
+                  if (clickedOffset !== null) {
+                    placeCaretAtCharOffset(host, clickedOffset);
+                  } else {
+                    placeCaretAtEnd(host);
+                  }
                 }
                 setIsBlockFocused(true);
               }
@@ -2404,7 +2503,6 @@ function SingleBlockRow({
           ref={editableRef}
           data-sam-editable={block.id}
           contentEditable={isBlockFocused && !readOnly}
-          tabIndex={readOnly ? undefined : -1}
           suppressContentEditableWarning
           lang="pt-BR"
           spellCheck={spellcheckConfig.nativeSpellCheck}
